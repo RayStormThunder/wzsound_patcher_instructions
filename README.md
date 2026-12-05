@@ -11,7 +11,7 @@ It also creates a patch instruction folder for SD which creates a folder of all 
 1. Create a Project.
     a. A project folder can be created by either creating a new project or converting a previously modified WZSound.
     b. Creating a new project just creates a folder with the name you give it, to store all future changes.
-    c. Converting a project will ask for a modified WZSound (SD or HD — the version is auto-detected from the file size). It detects which sounds changed by comparing each sound's `rwav_data_hash` against the data tables (no original copy needed) and builds a project from them.
+    c. Converting a project will ask for a modified WZSound (SD or HD — the version is read from the file's header). It detects which sounds changed by comparing each sound's hash with the hashes stored for it in the data table (SD, HD and reduced HD), so no original copy is needed, and builds a project from them.
     d. You can load any of your projects.
 
 2. Select instruction files to get the sounds you want to edit.
@@ -27,13 +27,13 @@ It also creates a patch instruction folder for SD which creates a folder of all 
     b. BRWSD can be modified by BrawlCrate and saved (unlike .brsar files), which makes working on it easy.
 
 4. Patch to SD WZSound.
-    a. The sounds are patched by writing the modified RWAV data directly at the byte offsets recorded in the `DataSD` sound table (no searching of the file, no intermediate patch folder). Every identical copy of a sound (its `rwav_hash_matches`) is patched too. A sound is skipped only if the modified RWAV is larger than the original.
+    a. The sounds are patched at the positions recorded in the `Data` sound table (no searching of the file, no intermediate patch folder). Every identical copy of a sound (its `duplicates`) is patched too. The file is rebuilt around the new data, so a replacement can be larger or smaller than the original.
 
 5. Patch to HD WZSound.
-    a. The same modified RWAVs are patched into the HD WZSound using the offsets from the `DataHD` sound table. Because the offsets come from the data tables, HD patching only needs the HD WZSound (and HD demo files) — it no longer requires the SD files.
+    a. The same modified RWAVs are patched into the HD WZSound using the HD positions from the same table, so HD patching only needs the HD WZSound (and HD demo files) — it does not require the SD files.
 
 ## Notes on instruction files
 
-* An instruction key `Index_NNN` selects every sound whose `wzprogram_index` equals `NNN`; the range values under it filter `rwav_audio_number` (e.g. `6 - 18`).
-* An instruction key `DemoXX_YY_ZZZ` selects sounds from the demo table `DemoXX_YY`; `ZZZ` is the 0-based rank of that demo's sub-tables and the range values filter `rwav_audio_number`.
-* The `DataSD` and `DataHD` folders contain the pre-computed sound tables (offset, size, hash and hash matches for every sound) that drive extraction and patching.
+* An instruction key `Index_NNN` selects every sound whose `wzprogram_index` equals `NNN`; the range values under it filter the sound's SD audio number, `rwav_audio_number_sd` (e.g. `6 - 18`). HD shifts some of its own numbers (`rwav_audio_number_hd`); instructions always use the SD ones.
+* An instruction key `DemoXX_YY_ZZZ` selects sounds from the demo table `DemoXX_YY`; `ZZZ` is the 0-based rank of that demo's sub-tables and the range values filter the audio number.
+* The `Data` folder contains the pre-computed sound tables that drive extraction and patching: one entry per sound with its offset, size and hash in SD, HD and the size-reduced HD, plus the ids of its duplicates. `build_sound_tables.py` writes them; the reduced-HD values come from this program's encoder, so they are rebuilt with that script whenever the encoder's output changes.

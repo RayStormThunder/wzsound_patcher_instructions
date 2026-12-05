@@ -348,7 +348,7 @@ def setup_extraction(working_directory, current_project, allow_cutscenes=None, p
     """Extract the original (unmodified) RWAVs for the project, SD version.
 
     Data-driven: instead of searching the index files, the sound table in
-    ``DataSD`` tells us the exact byte offset/size of every selected sound,
+    ``Data`` tells us the exact SD byte offset/size of every selected sound,
     which is read directly from ``ProgramData/WZSound.brsar`` (and the demo
     ``.brsar`` files for ``Demo`` keys).
     """
@@ -508,7 +508,7 @@ def adjust_instructions_for_extras(instructions: dict) -> dict:
 def setup_extraction_HD(working_directory, current_project, allow_cutscenes=True, progress_ui=None, cancel_flag=None):
     """Extract the original (unmodified) RWAVs for the project, HD version.
 
-    Data-driven and independent of the SD files: the sound table in ``DataHD``
+    Data-driven and independent of the SD files: the sound table in ``Data``
     provides the HD byte offsets/sizes, read directly from
     ``ProgramData/WZSoundHD.brsar`` (and ``ProgramData/demoHD`` for ``Demo``
     keys).  The HD-specific ``adjust_instructions_for_extras`` offsetting is no

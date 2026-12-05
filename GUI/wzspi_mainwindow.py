@@ -1065,8 +1065,8 @@ class WZSPI_MainWindow(QMainWindow):
                         return
 
                 # Step 4: Find changed sounds by comparing each sound's BLAKE2b-64
-                # hash in the imported file to the stored rwav_data_hash. Only the
-                # imported file is needed (no original to diff against).
+                # hash in the imported file to the hashes stored for it (SD, HD and
+                # reduced HD). Only the imported file is needed.
                 progress_dialog = ProgressDialog(self, generated_text_message=f"Scanning {version} WZSound for changes...")
                 progress_dialog.setWindowTitle("Scanning WZSound")
                 cancel_flag = {"cancelled": False}
@@ -1081,23 +1081,18 @@ class WZSPI_MainWindow(QMainWindow):
                                 progress_dialog.ui.label_status.setText(f"{name} ({done}/{total})")
                         QApplication.processEvents()
 
-                # A reduced HD file re-encodes every sound: sounds identical to this
-                # machine's reduced copy are unmodified, and failing that the decoded
-                # audio is compared with whichever original WZSound is available.
-                baselines = []
-                if version == "HD":
-                        reduced = wp.reduced_hd_wzsound_path(self.working_directory)
-                        if os.path.isfile(reduced):
-                                baselines.append(reduced)
+                # A WZSound reduced by a different build of the encoder matches none of
+                # the stored hashes; for that case the decoded audio is compared with
+                # whichever original WZSound is available.
                 same_audio = None
                 for reference_version in (version, "SD" if version == "HD" else "HD"):
                         reference = wp.wzsound_source_path(self.working_directory, reference_version)
                         if os.path.isfile(reference):
-                                same_audio = wp.make_same_audio_check(version, reference_version, reference)
+                                same_audio = wp.make_same_audio_check(reference_version, reference)
                                 break
 
                 changed = wd.diff_changed_keys_by_hash(version, dest_path, progress_cb=_scan_cb, cancel=cancel_flag,
-                                                       baseline_paths=baselines, same_audio=same_audio)
+                                                       same_audio=same_audio)
                 # Capture the real cancel state before close(): ProgressDialog.closeEvent
                 # emits `cancelled`, which would otherwise set the flag on a normal finish.
                 was_cancelled = cancel_flag.get("cancelled")

@@ -96,10 +96,9 @@ def build_index_wavs(version, wzsound_path, common_folder=None, hd_only_folder=N
     Output is grouped into one subfolder per ``wzprogram_index``:
     ``<root>/Index_{wz:04d}/Audio_{au:04d}.wav``.
 
-    For HD the four amiibo-era sounds that only exist in HD are routed to
-    ``hd_only_folder`` (``Indexes/Index_HD``) keeping their raw HD audio number,
-    while every shared sound is renumbered to its SD-equivalent audio number (so
-    HD extraction matches SD).  SD extraction does no remapping.
+    Files are named with the SD audio number, so HD extraction matches SD.  The
+    four sounds that only exist in HD go to ``hd_only_folder``
+    (``Indexes/Index_HD``) under their own HD audio number.
 
     * Pass ``common_folder=None`` to only (re)build the HD-only folder.
 
@@ -112,7 +111,6 @@ def build_index_wavs(version, wzsound_path, common_folder=None, hd_only_folder=N
         return 0
 
     table = wd.load_wzsound_table(version)
-    is_hd = version == "HD"
 
     if common_folder:
         _clear_index_root(common_folder, keep_hd_subdir=True)
@@ -130,17 +128,10 @@ def build_index_wavs(version, wzsound_path, common_folder=None, hd_only_folder=N
             break
 
         wz = entry.get("wzprogram_index")
-        audio = entry.get("rwav_audio_number")
-
-        # Decide destination + the audio number to name the file with.
-        out_audio = audio
-        is_hd_only = False
-        if is_hd and wz is not None and audio is not None:
-            sd_audio = wd.hd_audio_to_sd(wz, audio)
-            if sd_audio is None:
-                is_hd_only = True          # HD-exclusive -> keep raw HD number
-            else:
-                out_audio = sd_audio       # renumber shared sound to match SD
+        out_audio = entry.get("rwav_audio_number")
+        is_hd_only = out_audio is None     # no number in SD numbering
+        if is_hd_only:
+            out_audio = entry.get("version_audio_number")
 
         root = hd_only_folder if is_hd_only else common_folder
         if root is None:
@@ -301,7 +292,7 @@ def plan_reduced_hd(working_directory):
     return do_wz, demo_files, total
 
 
-def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
+def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None, cache=None):
     """Re-encode every RWAV in a BRSAR from PCM to ADPCM, shrinking the file.
 
     No sound content is changed beyond the lossy PCM->ADPCM re-encode; the result
@@ -310,7 +301,9 @@ def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
 
     ``progress_cb(done_sounds, total_sounds, phase)`` reports per-sound progress
     during the encode pass (``phase="Encoding"``) and holds at the total during
-    the rebuild (``phase="Rebuilding"``).  Returns the number of sounds."""
+    the rebuild (``phase="Rebuilding"``).  ``cache`` (a dict) lets several files
+    share the encoded result of sounds they have in common.  Returns the number
+    of sounds."""
     import hashlib
     import brsar_edit as be
 
@@ -320,7 +313,8 @@ def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
         for g in r.iter_groups():
             refs.extend(r.rwar_rwavs(g, handle))
 
-        cache = {}
+        if cache is None:
+            cache = {}
         replacements = {}
         nrefs = len(refs) or 1
         for i, ref in enumerate(refs):
@@ -367,6 +361,7 @@ def build_reduced_hd(working_directory, progress_cb=None, cancel=None):
     do_wz, demo_files, total = plan_reduced_hd(working_directory)
     total = total or 1
     base = [0]
+    cache = {}  # the cutscene files repeat many sounds
 
     def file_cb(done, _file_total, phase):
         if progress_cb:
@@ -376,7 +371,7 @@ def build_reduced_hd(working_directory, progress_cb=None, cancel=None):
         hd_wzsound = wzsound_source_path(working_directory, "HD")
         out_wzsound = reduced_hd_wzsound_path(working_directory)
         os.makedirs(os.path.dirname(out_wzsound), exist_ok=True)
-        n = build_reduced_brsar(hd_wzsound, out_wzsound, progress_cb=file_cb, cancel=cancel)
+        n = build_reduced_brsar(hd_wzsound, out_wzsound, progress_cb=file_cb, cancel=cancel, cache=cache)
         base[0] += n
         if cancel and cancel.get("cancelled"):
             return (False, 0)
@@ -392,7 +387,7 @@ def build_reduced_hd(working_directory, progress_cb=None, cancel=None):
             src = os.path.join(hd_demo, name)
             dst = os.path.join(out_demo, name)
             try:
-                n = build_reduced_brsar(src, dst, progress_cb=file_cb, cancel=cancel)
+                n = build_reduced_brsar(src, dst, progress_cb=file_cb, cancel=cancel, cache=cache)
             except Exception:
                 # A demo whose structure we can't reduce is copied as-is.
                 shutil.copyfile(src, dst)
@@ -662,27 +657,18 @@ def patch_from_wavs(version, modified_folder, manifest, wzsound_path, demo_dir,
 SAME_AUDIO_MIN_SNR_DB = 12.0
 
 
-def make_same_audio_check(import_version, reference_version, reference_path):
+def make_same_audio_check(reference_version, reference_path):
     """Build the ``same_audio(entry, payload)`` test for ``wd.diff_changed_keys_by_hash``.
 
     True when ``payload`` decodes to the same audio as the unmodified sound in
-    ``reference_path`` (an original WZSound, which may be the other version).
+    ``reference_path`` (an original WZSound of ``reference_version``, which may
+    be a different version than the file being scanned).
     """
     np = rwav_converter._np
-
-    def reference_entry(entry):
-        wz, audio = entry.get("wzprogram_index"), entry.get("rwav_audio_number")
-        if wz is None or audio is None:
-            return None
-        if import_version != reference_version:
-            audio = wd.hd_audio_to_sd(wz, audio) if import_version == "HD" else wd.sd_audio_to_hd(wz, audio)
-            if audio is None:
-                return None
-        seeds = wd._wz_index(reference_version).get((wz, audio), [])
-        return seeds[0][1] if seeds else None
+    reference_table = wd.load_wzsound_table(reference_version)
 
     def same_audio(entry, payload):
-        ref = reference_entry(entry)
+        ref = reference_table.get(entry["id"])
         if ref is None:
             return False
         with open(reference_path, "rb") as handle:

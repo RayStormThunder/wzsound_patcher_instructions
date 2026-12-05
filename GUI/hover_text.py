@@ -205,10 +205,10 @@ def get_hover_descriptions() -> dict[str, str]:
         "patch_sd": """
                 <div style='font-size:14pt;'>Patch SD WZSound</div>
                 <div>
-                        Re-encodes each of your replaced ".wav" files to an ADPCM RWAV and writes it
-                        directly into a copy of the SD WZSound at the exact offsets from the DataSD sound
-                        table (including every identical copy). Because it does no searching, it is nearly
-                        instant. Any sound larger than the original is skipped.
+                        Writes each of your replaced sounds (already encoded to ADPCM RWAV) into a
+                        copy of the SD WZSound at the positions recorded in the sound table, including
+                        every identical copy. The file is rebuilt around the new data, so a replacement
+                        can be larger or smaller than the original.
                 </div>
         """,
 

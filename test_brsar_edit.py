@@ -1,5 +1,6 @@
 """Self-contained tests for the BRSAR rebuild primitives (no real game file)."""
 
+import hashlib
 import math
 import os
 import struct
@@ -145,6 +146,17 @@ def test_adpcm_encoder_stays_within_retail_limits():
     assert max(blob[i] & 0x0F for i in range(0, len(blob), rc.BYTES_PER_FRAME)) <= rc.MAX_SCALE
 
 
+def test_adpcm_encoder_output_is_pinned():
+    # The hd_small values in Data/ are this encoder's output for the HD sounds.
+    # If this fails the encoder now produces different bytes: rebuild them with
+    # build_sound_tables.py, then update the hash below.
+    samples = [abs((i * 37) % 4000 - 2000) * 8 - 8000 + (i * 7919) % 601 - 300 for i in range(700)]
+    sound = rc.RwavSound(encoding=rc.ENC_ADPCM, looped=1, sample_rate=32000,
+                         loop_start=123, num_samples=len(samples))
+    sound.channels.append(rc.ChannelData(samples=samples))
+    assert hashlib.blake2b(rc.build_rwav(sound), digest_size=8).hexdigest() == "a7182e83c423129d"
+
+
 def _fake_brsar(groups):
     """Build a minimal RSAR.  ``groups`` is a list of groups, each a list of
     archives, each a list of RWAV bytes.  Two file entries share the first
@@ -269,5 +281,6 @@ if __name__ == "__main__":
     test_adpcm_nibble_addresses()
     test_build_rwav_adpcm_header_matches_retail_layout()
     test_adpcm_encoder_stays_within_retail_limits()
+    test_adpcm_encoder_output_is_pinned()
     test_rebuild_resizes_sounds_in_any_archive()
     print("ALL BRSAR EDIT TESTS PASSED")
