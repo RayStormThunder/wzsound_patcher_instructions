@@ -257,13 +257,60 @@ def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=N
     return written
 
 
+def count_rwav_refs(path):
+    """Number of RWAV sounds a BRSAR contains (across every group's RWAR)."""
+    import brsar_edit as be
+    try:
+        r = be.BrsarReader(path)
+    except Exception:
+        return 0
+    n = 0
+    with open(path, "rb") as handle:
+        for g in r.iter_groups():
+            n += len(r.rwar_rwavs(g, handle))
+    return n
+
+
+def plan_reduced_hd(working_directory):
+    """Decide what still needs reducing.
+
+    Returns ``(do_wzsound, demo_files, total_sounds)`` where ``demo_files`` is a
+    list of demo ``.brsar`` names lacking a reduced copy and ``total_sounds`` is
+    the RWAV count across everything that will be processed (for the progress
+    bar).  WZSound is skipped when its reduced copy already exists, so adding
+    cutscene files later only reduces the demos.
+    """
+    hd_wzsound = wzsound_source_path(working_directory, "HD")
+    out_wzsound = reduced_hd_wzsound_path(working_directory)
+    hd_demo = demo_source_dir(working_directory, "HD")
+    out_demo = reduced_hd_demo_dir(working_directory)
+
+    do_wz = os.path.isfile(hd_wzsound) and not os.path.isfile(out_wzsound)
+
+    demo_files = []
+    if os.path.isdir(hd_demo):
+        for name in sorted(os.listdir(hd_demo)):
+            if name.lower().endswith(".brsar") and not os.path.isfile(os.path.join(out_demo, name)):
+                demo_files.append(name)
+
+    total = 0
+    if do_wz:
+        total += count_rwav_refs(hd_wzsound)
+    for name in demo_files:
+        total += count_rwav_refs(os.path.join(hd_demo, name))
+    return do_wz, demo_files, total
+
+
 def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
     """Re-encode every RWAV in a BRSAR from PCM to ADPCM, shrinking the file.
 
     No sound content is changed beyond the lossy PCM->ADPCM re-encode; the result
     is a smaller but functionally identical archive.  Uses the variable-size
-    rebuild so the smaller sounds stay correctly aligned.  Returns bytes saved.
-    """
+    rebuild so the smaller sounds stay correctly aligned.
+
+    ``progress_cb(done_sounds, total_sounds, phase)`` reports per-sound progress
+    during the encode pass (``phase="Encoding"``) and holds at the total during
+    the rebuild (``phase="Rebuilding"``).  Returns the number of sounds."""
     import hashlib
     import brsar_edit as be
 
@@ -275,7 +322,7 @@ def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
 
         cache = {}
         replacements = {}
-        total = (len(refs) or 1) * 2  # encode pass + rebuild pass
+        nrefs = len(refs) or 1
         for i, ref in enumerate(refs):
             if cancel and cancel.get("cancelled"):
                 return 0
@@ -293,64 +340,68 @@ def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
                 cache[key] = adpcm
             if adpcm is not None:
                 replacements[ref.abs_offset] = adpcm
-            if progress_cb and i % 200 == 0:
-                progress_cb(i, total, "Encoding")
+            if progress_cb and i % 100 == 0:
+                progress_cb(i, nrefs, "Encoding")
 
     if cancel and cancel.get("cancelled"):
         return 0
-    half = len(refs) or 1
 
     def cb(done, tot):
         if progress_cb:
-            progress_cb(half + int(done / (tot or 1) * half), half * 2, "Rebuilding")
+            progress_cb(nrefs, nrefs, "Rebuilding")
 
     be.rebuild_with_replacement(src_path, out_path, replacements,
                                 progress_cb=cb, ignore_missing=True)
-    try:
-        return os.path.getsize(src_path) - os.path.getsize(out_path)
-    except OSError:
-        return 0
+    if progress_cb:
+        progress_cb(nrefs, nrefs, "Rebuilding")
+    return len(refs)
 
 
 def build_reduced_hd(working_directory, progress_cb=None, cancel=None):
-    """One-time build of the size-reduced HD WZSound + demo files.
+    """One-time (or incremental) build of the reduced HD WZSound + demo files.
 
-    Writes ``ProgramData/WZSoundHDsmall/WZSound.brsar`` and
-    ``ProgramData/demoHDsmall/*.brsar``.  No user edits are applied -- this is a
-    pure PCM->ADPCM shrink of the unmodified HD files.
+    Only processes what is missing: if the reduced WZSound already exists it is
+    left alone and just the demo files are reduced.  ``progress_cb(done, total,
+    phase)`` counts *sounds* across everything being processed.  Missing HD demo
+    folder is fine.  Returns ``(did_wzsound, demo_count)``.
     """
-    hd_wzsound = wzsound_source_path(working_directory, "HD")
-    out_wzsound = reduced_hd_wzsound_path(working_directory)
-    hd_demo = demo_source_dir(working_directory, "HD")
-    out_demo = reduced_hd_demo_dir(working_directory)
+    do_wz, demo_files, total = plan_reduced_hd(working_directory)
+    total = total or 1
+    base = [0]
 
-    if os.path.isfile(hd_wzsound):
+    def file_cb(done, _file_total, phase):
+        if progress_cb:
+            progress_cb(min(base[0] + done, total), total, phase)
+
+    if do_wz:
+        hd_wzsound = wzsound_source_path(working_directory, "HD")
+        out_wzsound = reduced_hd_wzsound_path(working_directory)
         os.makedirs(os.path.dirname(out_wzsound), exist_ok=True)
+        n = build_reduced_brsar(hd_wzsound, out_wzsound, progress_cb=file_cb, cancel=cancel)
+        base[0] += n
+        if cancel and cancel.get("cancelled"):
+            return (False, 0)
 
-        def wz_cb(done, total, phase):
-            if progress_cb:
-                progress_cb(done, total, f"WZSound ({phase})")
-
-        build_reduced_brsar(hd_wzsound, out_wzsound, progress_cb=wz_cb, cancel=cancel)
-
-    if os.path.isdir(hd_demo):
+    done_demos = 0
+    if demo_files:
+        hd_demo = demo_source_dir(working_directory, "HD")
+        out_demo = reduced_hd_demo_dir(working_directory)
         os.makedirs(out_demo, exist_ok=True)
-        files = sorted(f for f in os.listdir(hd_demo) if f.lower().endswith(".brsar"))
-        for idx, name in enumerate(files):
+        for name in demo_files:
             if cancel and cancel.get("cancelled"):
                 break
-
-            def demo_cb(done, total, phase, _n=name):
-                if progress_cb:
-                    progress_cb(done, total, f"{_n} ({phase})")
-
+            src = os.path.join(hd_demo, name)
+            dst = os.path.join(out_demo, name)
             try:
-                build_reduced_brsar(os.path.join(hd_demo, name),
-                                    os.path.join(out_demo, name),
-                                    progress_cb=demo_cb, cancel=cancel)
+                n = build_reduced_brsar(src, dst, progress_cb=file_cb, cancel=cancel)
             except Exception:
                 # A demo whose structure we can't reduce is copied as-is.
-                shutil.copyfile(os.path.join(hd_demo, name), os.path.join(out_demo, name))
+                shutil.copyfile(src, dst)
+                n = count_rwav_refs(src)
+            base[0] += n
+            done_demos += 1
+
+    return (do_wz, done_demos)
 
 
 def _wav_filename(key: dict) -> str:

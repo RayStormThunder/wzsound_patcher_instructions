@@ -982,6 +982,12 @@ class WZSPI_MainWindow(QMainWindow):
                         msg += "\n\nErrors:\n" + "\n".join(errors[:10])
                 QMessageBox.information(self, "Cutscene Folder Uploaded", msg)
 
+                # If HD output reduction is on and the WZSound was already reduced,
+                # also build the reduced versions of these newly-added demo files.
+                if version == "HD" and self._reduce_hd_enabled() and self._reduced_hd_ready():
+                        self._run_hd_reduction()
+                        self.update_project_buttons_state()
+
         def on_yaml_focus_in(self, event):
                 self.is_editing_yaml = True
                 self.ui.description_text.setHtml(self.hover_descriptions["text_yaml_edit"])
@@ -1253,6 +1259,66 @@ class WZSPI_MainWindow(QMainWindow):
                 else:
                         print("[INFO] BRWSD folder not found.")
 
+        def _uncheck_reduce_hd(self):
+                self.ui.checkbox_reduce_hd.blockSignals(True)
+                self.ui.checkbox_reduce_hd.setChecked(False)
+                self.ui.checkbox_reduce_hd.blockSignals(False)
+
+        def _run_hd_reduction(self):
+                """Reduce whatever HD files still need it (WZSound and/or demos).
+
+                Returns True on success or when there is nothing to do; False if
+                cancelled or failed.  Captures the cancel state BEFORE closing the
+                dialog (closing emits ``cancelled``).
+                """
+                do_wz, demo_files, total = wp.plan_reduced_hd(self.working_directory)
+                if total == 0:
+                        return True  # already reduced
+
+                demos_only = not do_wz
+                line1 = ("Reducing HD cutscene (demo) files only..." if demos_only
+                         else "Reducing HD WZSound and cutscenes (one time)...")
+
+                progress = ProgressDialog(self, generated_text_message="")
+                progress.setWindowTitle("Reducing HD Output")
+                progress.ui.progressBar.setMaximum(total)
+                progress.ui.progressBar.setValue(0)
+                progress.ui.progressBar.setTextVisible(True)
+                progress.ui.progressBar.setFormat("%p%  (%v / %m sounds)")
+                cancel_flag = {"cancelled": False}
+                progress.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
+
+                def set_text(done):
+                        progress.ui.generated_text.setText(
+                                f"{line1}\nThis can take awhile...\n{done} / {total} sounds")
+
+                set_text(0)
+                progress.show()
+                QApplication.processEvents()
+
+                def cb(done, tot, phase):
+                        progress.ui.progressBar.setMaximum(tot)
+                        progress.ui.progressBar.setValue(min(done, tot))
+                        set_text(min(done, tot))
+                        QApplication.processEvents()
+
+                failed = None
+                try:
+                        wp.build_reduced_hd(self.working_directory, progress_cb=cb, cancel=cancel_flag)
+                except Exception as e:
+                        failed = e
+
+                cancelled = cancel_flag.get("cancelled")  # capture BEFORE close
+                progress.close()
+
+                if failed is not None:
+                        QMessageBox.critical(self, "Reduce Failed",
+                                f"Could not reduce HD output:\n{failed}")
+                        return False
+                if cancelled:
+                        return False
+                return True
+
         def _reduce_hd_flag_path(self):
                 return os.path.join(self.working_directory, "ProgramData", "reduce_hd.txt")
 
@@ -1280,44 +1346,12 @@ class WZSPI_MainWindow(QMainWindow):
                 if not self._has_wzsound("HD"):
                         QMessageBox.warning(self, "No HD WZSound",
                                 "Upload an HD WZSound first before reducing HD output.")
-                        self.ui.checkbox_reduce_hd.blockSignals(True)
-                        self.ui.checkbox_reduce_hd.setChecked(False)
-                        self.ui.checkbox_reduce_hd.blockSignals(False)
+                        self._uncheck_reduce_hd()
                         return
 
-                # First time: do the one-time PCM->ADPCM reduction of the HD files.
-                if not self._reduced_hd_ready():
-                        progress = ProgressDialog(self,
-                                generated_text_message="Reducing HD WZSound and cutscenes (one time)...")
-                        progress.setWindowTitle("Reducing HD Output")
-                        cancel_flag = {"cancelled": False}
-                        progress.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
-                        progress.show()
-                        QApplication.processEvents()
-
-                        def cb(done, total, name):
-                                progress.ui.progressBar.setValue(int((done / total) * 100) if total else 0)
-                                if hasattr(progress.ui, "label_status") and name:
-                                        progress.ui.label_status.setText(name)
-                                QApplication.processEvents()
-
-                        try:
-                                wp.build_reduced_hd(self.working_directory, progress_cb=cb, cancel=cancel_flag)
-                        except Exception as e:
-                                progress.close()
-                                QMessageBox.critical(self, "Reduce Failed", f"Could not reduce HD output:\n{e}")
-                                self.ui.checkbox_reduce_hd.blockSignals(True)
-                                self.ui.checkbox_reduce_hd.setChecked(False)
-                                self.ui.checkbox_reduce_hd.blockSignals(False)
-                                return
-                        progress.close()
-
-                        if cancel_flag.get("cancelled") or not self._reduced_hd_ready():
-                                QMessageBox.information(self, "Cancelled", "HD reduction was cancelled.")
-                                self.ui.checkbox_reduce_hd.blockSignals(True)
-                                self.ui.checkbox_reduce_hd.setChecked(False)
-                                self.ui.checkbox_reduce_hd.blockSignals(False)
-                                return
+                if not self._run_hd_reduction():
+                        self._uncheck_reduce_hd()
+                        return
 
                 try:
                         with open(self._reduce_hd_flag_path(), "w", encoding="utf-8") as f:
