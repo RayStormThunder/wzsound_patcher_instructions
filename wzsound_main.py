@@ -23,7 +23,7 @@ working_directory = os.path.dirname(sys.executable)
 INSTRUCTIONS_FOLDER = os.path.join(working_directory, "Instructions")
 
 # Folders that need to be extracted
-bundled_folders = ["Instructions", "ProgramData"]
+bundled_folders = ["Instructions"]
 
 def check_or_create_version_txt() -> tuple[bool, str]:
 	"""
@@ -191,7 +191,8 @@ def main():
 		window.setWindowTitle(f"WZSound Main - LOCAL - {COMMIT_ID}")
 	window.show()
 
-	check_wzsound_file(window)
+	# No WZSound is required to launch. The UI stays greyed out until the user
+	# uploads an SD or HD WZSound with the upload buttons.
 	sys.exit(app.exec())
 
 if __name__ == "__main__":

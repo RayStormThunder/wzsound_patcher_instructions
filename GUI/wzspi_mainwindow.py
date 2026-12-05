@@ -1,17 +1,23 @@
 # This Python file uses the following encoding: utf-8
 import sys
 import os
+import wzsound_data as wd
+import wav_project as wp
+import rwav_converter
+import winsound
 import re
 import struct
+import tempfile
 import hashlib
 import yaml
 import shutil
 import subprocess
 import ctypes
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QLineEdit, QLabel, QListWidget, QTextEdit, QComboBox
-from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QCursor, QIcon
-from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QTextEdit, QComboBox, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView
+from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QCursor, QIcon, QPixmap, QPainter
+from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt, QUrl
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 # Try importing ui_form from current directory or GUI folder
 try:
@@ -39,15 +45,6 @@ except ImportError:
                 from GUI.ui_missing_brsar_dialog import Ui_Dialog
         except ImportError as e:
                 raise ImportError("Could not import Ui_Dialog from ui_missing_brsar_dialog or GUI.ui_missing_brsar_dialog") from e
-
-# Try importing ui_report from current directory or GUI folder
-try:
-        from ui_report import Ui_Dialog_Report
-except ImportError:
-        try:
-                from GUI.ui_report import Ui_Dialog_Report
-        except ImportError as e:
-                raise ImportError("Could not import Ui_Dialog_Report from ui_report or GUI.ui_report") from e
 
 # Try importing ui_success from current directory or GUI folder
 try:
@@ -80,21 +77,9 @@ except ImportError as e:
         pass
 
 try:
-        from brwsd_creator import build_brwsd_from_unmodified_rwavs
-except ImportError as e:
-        print("failed to import brwsd_creator")
-        pass
-
-try:
-        from extract_brwsd import extract_rwavs, check_modified_vs_unmodified
+        from extract_brwsd import extract_rwavs
 except ImportError as e:
         print("failed to import extract_brwsd")
-        pass
-
-try:
-        from patch_creator import create_patch_file
-except ImportError as e:
-        print("failed to import patch_creator")
         pass
 
 try:
@@ -407,77 +392,6 @@ class MissingBrsarHDDialog(QDialog):
 
 
 
-class ReportDialog(QDialog):
-        def __init__(self, file_path, project_name, too_big_list, exact_match_list, parent=None):
-                super().__init__(parent)
-                self.ui = Ui_Dialog_Report()
-                self.ui.setupUi(self)
-
-                self.too_big_list = too_big_list
-                self.project_name = project_name
-                self.working_directory = file_path  # Alias for clarity
-
-                # Set lists
-                model1 = QStringListModel()
-                model1.setStringList(exact_match_list)
-                self.ui.listView.setModel(model1)
-
-                model2 = QStringListModel()
-                model2.setStringList(too_big_list)
-                self.ui.listView_2.setModel(model2)
-
-                # Disable reset button if there are no "too big" files
-                if not too_big_list:
-                        self.ui.button_reset.setEnabled(False)
-
-                # Connect buttons
-                self.ui.button_close.clicked.connect(self.close)
-                self.ui.button_explorer.clicked.connect(self.open_folder)
-                self.ui.button_reset.clicked.connect(self.reset_modified_files)
-
-                # Set release and project paths
-                self.release_path = os.path.join(file_path, "Releases", project_name)
-                self.projects_path = os.path.join(file_path, "Projects", project_name)
-
-        def open_folder(self):
-                if os.path.exists(self.release_path):
-                        subprocess.Popen(f'explorer "{self.release_path}"')  # Windows
-                else:
-                        QMessageBox.warning(self, "Folder Not Found", f"The path does not exist:\n{self.release_path}")
-
-        def reset_modified_files(self):
-                mod_folder = os.path.join(self.projects_path, "ModifiedRwavs")
-
-                files_deleted = []
-
-                for entry in self.too_big_list:
-                        # Extract base filename before first space
-                        base_name = entry.split(" ")[0]
-
-                        mod_file_path = os.path.join(mod_folder, base_name)
-
-                        if os.path.exists(mod_file_path):
-                                try:
-                                        os.remove(mod_file_path)
-                                        files_deleted.append(base_name)
-                                except Exception as e:
-                                        QMessageBox.warning(self, "Error", f"Failed to delete {base_name}:\n{e}")
-
-                # Update label_6 and disable reset button
-                if files_deleted:
-                        self.ui.label_6.setText("These files have been reset")
-
-                        # Rebuild BRWSD after reset
-                        setup_extraction(self.working_directory, self.project_name)
-                        build_brwsd_from_unmodified_rwavs(self.working_directory, self.project_name)
-
-                        QMessageBox.information(self, "Reset Complete", f"Deleted {len(files_deleted)} file(s) from ModifiedRwavs and rebuilt BRWSD.")
-                else:
-                        QMessageBox.information(self, "No Files Reset", "No matching files were found to delete.")
-
-                # Disable reset button after use
-                self.ui.button_reset.setEnabled(False)
-
 class SuccessDialog(QDialog):
         def __init__(self, file_path, project_name, parent=None):
                 super().__init__(parent)
@@ -496,6 +410,226 @@ class SuccessDialog(QDialog):
                         subprocess.Popen(f'explorer "{self.success_path}"')  # Windows
                 else:
                         QMessageBox.warning(self, "Folder Not Found", f"The path does not exist:\n{self.release_path}")
+
+
+class CropBar(QWidget):
+        """Visual bar: the full sound with the selected (kept) region overlaid.
+
+        The purple region can be dragged left/right to move the selection start.
+        """
+
+        startChanged = Signal(int)
+
+        def __init__(self, total_samples, parent=None):
+                super().__init__(parent)
+                self.total = max(1, total_samples)
+                self.start = 0
+                self.length = self.total
+                self._dragging = False
+                self._drag_dx = 0
+                self.setMinimumHeight(44)
+                self.setCursor(Qt.OpenHandCursor)
+
+        def set_selection(self, start, length):
+                self.start = start
+                self.length = length
+                self.update()
+
+        def _selection_pixels(self):
+                w = self.width()
+                x0 = int(self.start / self.total * w)
+                x1 = int((self.start + self.length) / self.total * w)
+                return x0, max(2, x1 - x0)
+
+        def paintEvent(self, event):
+                painter = QPainter(self)
+                w = self.width()
+                h = self.height()
+                painter.fillRect(0, 0, w, h, QColor(45, 45, 45))
+                # Full sound (gray) bar.
+                painter.fillRect(0, h // 2 - 9, w, 18, QColor(95, 95, 95))
+                # Selected region (purple) overlay.
+                x0, wsel = self._selection_pixels()
+                painter.fillRect(x0, h // 2 - 13, wsel, 26, QColor(137, 80, 186))
+                painter.end()
+
+        def mousePressEvent(self, event):
+                x0, wsel = self._selection_pixels()
+                x = event.position().x()
+                if x0 <= x <= x0 + wsel:
+                        self._dragging = True
+                        self._drag_dx = x - x0
+                        self.setCursor(Qt.ClosedHandCursor)
+
+        def mouseMoveEvent(self, event):
+                if not self._dragging:
+                        return
+                w = max(1, self.width())
+                new_x0 = event.position().x() - self._drag_dx
+                new_start = int(round(new_x0 / w * self.total))
+                new_start = max(0, min(new_start, self.total - self.length))
+                if new_start != self.start:
+                        self.start = new_start
+                        self.update()
+                        self.startChanged.emit(new_start)
+
+        def mouseReleaseEvent(self, event):
+                self._dragging = False
+                self.setCursor(Qt.OpenHandCursor)
+
+
+class CropDialog(QDialog):
+        """Trim a too-large sound to a region that fits the original slot."""
+
+        def __init__(self, wav_bytes, max_samples, sample_rate, total_samples, parent=None):
+                super().__init__(parent)
+                self.setWindowTitle("Sound Too Large - Trim To Fit")
+                self.resize(460, 220)
+                self.wav_bytes = wav_bytes
+                self.sample_rate = max(1, sample_rate)
+                self.total = max(1, total_samples)
+                self.max_samples = max(1, min(max_samples, total_samples))
+                self._start = 0
+                self.result_wav = None
+                self._temp = None
+
+                self.audio_output = QAudioOutput()
+                self.player = QMediaPlayer()
+                self.player.setAudioOutput(self.audio_output)
+
+                layout = QVBoxLayout(self)
+                layout.addWidget(QLabel(
+                        "This sound is larger than the original and cannot be used as-is.\n"
+                        f"Trim it to at most {self.max_samples / self.sample_rate:.2f}s "
+                        f"(full length is {self.total / self.sample_rate:.2f}s). "
+                        "Drag the purple region to move it, use Length to shrink it, play it, then Cut."
+                ))
+
+                self.bar = CropBar(self.total)
+                self.bar.startChanged.connect(self._on_bar_start)
+                layout.addWidget(self.bar)
+
+                len_row = QHBoxLayout()
+                len_row.addWidget(QLabel("Length:"))
+                self.len_slider = QSlider(Qt.Horizontal)
+                self.len_slider.setRange(1, self.max_samples)
+                self.len_slider.setValue(self.max_samples)
+                self.len_label = QLabel()
+                len_row.addWidget(self.len_slider, 1)
+                len_row.addWidget(self.len_label)
+                layout.addLayout(len_row)
+
+                # Player row (same controls as the main player's bottom row).
+                player_row = QHBoxLayout()
+                self.play_btn = QPushButton("\u25B6")
+                self.play_btn.setFixedWidth(32)
+                self.play_btn.setToolTip("Play")
+                self.pause_btn = QPushButton("\u23F8")
+                self.pause_btn.setFixedWidth(32)
+                self.pause_btn.setToolTip("Pause")
+                self.seek_slider = QSlider(Qt.Horizontal)
+                self.seek_slider.setRange(0, 0)
+                self.time_label = QLabel("0.00s / 0.00s")
+                player_row.addWidget(self.play_btn)
+                player_row.addWidget(self.pause_btn)
+                player_row.addWidget(self.seek_slider, 1)
+                player_row.addWidget(self.time_label)
+                layout.addLayout(player_row)
+
+                action_row = QHBoxLayout()
+                cut_btn = QPushButton("Cut To Selection")
+                cancel_btn = QPushButton("Cancel")
+                action_row.addStretch(1)
+                action_row.addWidget(cancel_btn)
+                action_row.addWidget(cut_btn)
+                layout.addLayout(action_row)
+
+                self.len_slider.valueChanged.connect(self._update)
+                self.play_btn.clicked.connect(self._play_selection)
+                self.pause_btn.clicked.connect(self.player.pause)
+                self.seek_slider.sliderMoved.connect(self.player.setPosition)
+                self.player.positionChanged.connect(self._on_crop_position)
+                self.player.durationChanged.connect(self._on_crop_duration)
+                cut_btn.clicked.connect(self._cut)
+                cancel_btn.clicked.connect(self.reject)
+                self._update()
+
+        @staticmethod
+        def _fmt(ms):
+                if ms < 0:
+                        ms = 0
+                return f"{ms / 1000:.2f}s"
+
+        def _selection(self):
+                length = self.len_slider.value()
+                start = self._start
+                if start + length > self.total:
+                        start = self.total - length
+                return max(0, start), length
+
+        def _on_bar_start(self, start):
+                self._start = max(0, min(start, self.total - self.len_slider.value()))
+                self._selection_changed()
+
+        def _update(self):
+                # Keep the start within range when the length changes.
+                self._start = max(0, min(self._start, self.total - self.len_slider.value()))
+                self._selection_changed()
+
+        def _selection_changed(self):
+                start, length = self._selection()
+                self.bar.set_selection(start, length)
+                self.len_label.setText(f"{length / self.sample_rate:.2f}s")
+                # The selection changed: stop playback and show the new length.
+                self.player.stop()
+                self.seek_slider.setValue(0)
+                self.time_label.setText(f"0.00s / {length / self.sample_rate:.2f}s")
+
+        def _play_selection(self):
+                start, length = self._selection()
+                try:
+                        cropped = rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
+                except Exception:
+                        return
+                self.player.stop()
+                self._cleanup_temp()
+                fd, self._temp = tempfile.mkstemp(suffix=".wav")
+                os.close(fd)
+                with open(self._temp, "wb") as f:
+                        f.write(cropped)
+                self.player.setSource(QUrl.fromLocalFile(self._temp))
+                self.player.play()
+
+        def _on_crop_position(self, position):
+                if not self.seek_slider.isSliderDown():
+                        self.seek_slider.setValue(position)
+                self.time_label.setText(f"{self._fmt(position)} / {self._fmt(self.player.duration())}")
+
+        def _on_crop_duration(self, duration):
+                self.seek_slider.setRange(0, duration)
+                self.time_label.setText(f"{self._fmt(self.player.position())} / {self._fmt(duration)}")
+
+        def _cut(self):
+                start, length = self._selection()
+                try:
+                        self.result_wav = rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
+                except Exception as e:
+                        QMessageBox.critical(self, "Error", f"Could not trim the sound:\n{e}")
+                        return
+                self.accept()
+
+        def _cleanup_temp(self):
+                if self._temp and os.path.isfile(self._temp):
+                        try:
+                                os.remove(self._temp)
+                        except OSError:
+                                pass
+                self._temp = None
+
+        def closeEvent(self, event):
+                self.player.stop()
+                self._cleanup_temp()
+                super().closeEvent(event)
 
 
 class YamlHighlighter(QSyntaxHighlighter):
@@ -568,9 +702,10 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.button_create_brwsd.clicked.connect(
                         lambda: self.create_brwsd(keep_dialog=True)
                 )
-                self.ui.button_create_wzsound.clicked.connect(self.create_wzsound)
-                self.ui.button_upload_sd_cutscene.clicked.connect(lambda: self.create_cutscenes())
-                self.ui.button_upload_hd_cutscene.clicked.connect(lambda: self.create_cutscenes_hd())
+                self.ui.button_upload_sd_cutscene.clicked.connect(lambda: self.upload_sd_wzsound())
+                self.ui.button_upload_hd_cutscene.clicked.connect(lambda: self.upload_hd_wzsound())
+                self.ui.button_upload_sd_cutscene_folder.clicked.connect(lambda: self.upload_cutscene_folder("SD"))
+                self.ui.button_upload_hd_cutscene_folder.clicked.connect(lambda: self.upload_cutscene_folder("HD"))
 
                 # Connect patch_sd to run_patch
                 self.ui.patch_sd.clicked.connect(self.run_patch)
@@ -580,10 +715,17 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.list_options.itemSelectionChanged.connect(lambda: self.ui.list_project.clearSelection())
                 self.ui.list_project.itemSelectionChanged.connect(lambda: self.ui.list_options.clearSelection())
 
+                # Let the user drag to reorder the project instructions (= priority),
+                # saving the new order and refreshing the grouped sound list.
+                self.ui.list_project.setDragEnabled(True)
+                self.ui.list_project.setAcceptDrops(True)
+                self.ui.list_project.setDragDropMode(QAbstractItemView.InternalMove)
+                self.ui.list_project.setDefaultDropAction(Qt.MoveAction)
+                self.ui.list_project.model().rowsMoved.connect(self._on_project_list_reordered)
+
                 self.ui.load_sd.clicked.connect(self.open_modified_sd_wzsound)
                 self.ui.load_hd.clicked.connect(self.open_modified_hd_wzsound)
                 self.ui.button_load_brwsd_folder.clicked.connect(self.open_brwsd)
-                self.ui.button_load_instructions_folder.clicked.connect(self.open_instructions)
                 self.ui.combo_allow_cutscene.currentIndexChanged.connect(
                         self.on_allow_cutscene_changed
                 )
@@ -592,6 +734,7 @@ class WZSPI_MainWindow(QMainWindow):
 
                 # Set up the project name and disable buttons by default
                 self.project_name = None
+                self._build_player_panel()
                 self.update_project_buttons_state()
 
                 # Timer to update button state every second
@@ -657,35 +800,28 @@ class WZSPI_MainWindow(QMainWindow):
 
         def update_cutscene_ui_state(self):
                 # Paths
-                sd_demo = os.path.join(self.working_directory, "ProgramData", "demo")
-                hd_demo = os.path.join(self.working_directory, "ProgramData", "demoHD")
+                sd_demo = wp.demo_source_dir(self.working_directory, "SD")
+                hd_demo = wp.demo_source_dir(self.working_directory, "HD")
 
                 has_sd_demo = os.path.isdir(sd_demo)
                 has_hd_demo = os.path.isdir(hd_demo)
+                has_sd_wz = self._has_wzsound("SD")
+                has_hd_wz = self._has_wzsound("HD")
 
-                # Defaults
-                self.ui.combo_allow_cutscene.setEnabled(False)
-                self.ui.combo_allow_cutscene.setVisible(False)
+                # Per version there are two buttons sharing one slot:
+                #   * "Upload XX WZSound"        -> shown until that WZSound is uploaded
+                #   * "Upload XX Cutscene Folder" -> shown once the WZSound exists but the
+                #                                    cutscene (demo) folder has not been added
+                self.ui.button_upload_sd_cutscene.setVisible(not has_sd_wz)
+                self.ui.button_upload_sd_cutscene_folder.setVisible(has_sd_wz and not has_sd_demo)
 
-                self.ui.button_upload_sd_cutscene.setVisible(True)
-                self.ui.button_upload_hd_cutscene.setVisible(True)
+                self.ui.button_upload_hd_cutscene.setVisible(not has_hd_wz)
+                self.ui.button_upload_hd_cutscene_folder.setVisible(has_hd_wz and not has_hd_demo)
 
-                # --- SD cutscene logic ---
-                if has_sd_demo:
-                        # SD cutscene folder already exists
-                        self.ui.button_upload_sd_cutscene.setVisible(False)
-                        self.ui.combo_allow_cutscene.setVisible(True)
-                else:
-                        if IS_PROJECT_LOADED:
-                                self.ui.combo_allow_cutscene.setEnabled(True)
-
-                # --- HD cutscene logic ---
-                if has_hd_demo:
-                        self.ui.button_upload_hd_cutscene.setVisible(False)
-                        self.ui.combo_allow_cutscene.setVisible(True)
-                else:
-                        if IS_PROJECT_LOADED:
-                                self.ui.combo_allow_cutscene.setEnabled(True)
+                # The allow/disallow combo only matters once a cutscene folder exists.
+                has_any_demo = has_sd_demo or has_hd_demo
+                self.ui.combo_allow_cutscene.setVisible(has_any_demo)
+                self.ui.combo_allow_cutscene.setEnabled(has_any_demo and IS_PROJECT_LOADED)
 
         def on_allow_cutscene_changed(self, index: int):
                 global ALLOW_CUTSCENES
@@ -713,26 +849,74 @@ class WZSPI_MainWindow(QMainWindow):
                         # Fail-safe default
                         return True
 
-        def create_cutscenes(self):
-                # Folder picker
+        def upload_sd_wzsound(self):
+                self._upload_wzsound("SD")
+
+        def upload_hd_wzsound(self):
+                self._upload_wzsound("HD")
+
+        def _upload_wzsound(self, version):
+                file_path, _ = QFileDialog.getOpenFileName(
+                        self, f"Select {version} WZSound.brsar", self.working_directory, "BRSAR Files (*.brsar)")
+                if not file_path:
+                        return
+
+                dest = wp.wzsound_source_path(self.working_directory, version)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                try:
+                        shutil.copy2(file_path, dest)
+                except Exception as e:
+                        QMessageBox.critical(self, "Error", f"Failed to copy WZSound:\n{e}")
+                        return
+
+                indexes = os.path.join(self.working_directory, "Indexes")
+                index_hd = os.path.join(indexes, "Index_HD")
+                have_index = os.path.isdir(indexes) and any(
+                        name.startswith("Index_") and name != "Index_HD"
+                        and os.path.isdir(os.path.join(indexes, name))
+                        for name in os.listdir(indexes))
+
+                progress = ProgressDialog(self, generated_text_message=f"Extracting {version} sound effects to WAV...")
+                progress.setWindowTitle("Building Index")
+                cancel_flag = {"cancelled": False}
+                progress.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
+                progress.show()
+                QApplication.processEvents()
+
+                def cb(done, total, name):
+                        progress.ui.progressBar.setValue(int((done / total) * 100) if total else 0)
+                        if hasattr(progress.ui, "label_status") and name:
+                                progress.ui.label_status.setText(f"Decoding: {name}")
+                        QApplication.processEvents()
+
+                try:
+                        if version == "SD":
+                                if not have_index:
+                                        wp.build_index_wavs("SD", dest, common_folder=indexes,
+                                                            progress_cb=cb, cancel=cancel_flag)
+                        else:
+                                wp.build_index_wavs("HD", dest,
+                                        common_folder=None if have_index else indexes,
+                                        hd_only_folder=index_hd, progress_cb=cb, cancel=cancel_flag)
+                finally:
+                        progress.close()
+
+                self.update_project_buttons_state()
+                self.update_cutscene_ui_state()
+                QMessageBox.information(self, "WZSound Uploaded",
+                        f"{version} WZSound uploaded. You can now patch to {version}.")
+
+        def upload_cutscene_folder(self, version):
+                """Copy a folder of demo (cutscene) .brsar files into ProgramData.
+
+                This enables patching the cutscene/demo sounds for that version.
+                """
                 src_dir = QFileDialog.getExistingDirectory(
-                        self,
-                        "Select folder demo folder containing SD .brsar files",
-                        self.working_directory
-                )
+                        self, f"Select the {version} cutscene (demo) folder containing .brsar files",
+                        self.working_directory)
                 if not src_dir:
                         return
 
-                # Destinations
-                programdata_demo = os.path.join(self.working_directory, "ProgramData", "demo")
-                flat_out = os.path.join(self.working_directory, "IndexesSD")  # <- no /demo
-                temp_root = os.path.join(flat_out, "_tmp_extract")
-
-                os.makedirs(programdata_demo, exist_ok=True)
-                os.makedirs(flat_out, exist_ok=True)
-                os.makedirs(temp_root, exist_ok=True)
-
-                # Find .brsar files (recursive)
                 brsar_files = []
                 for root, _, files in os.walk(src_dir):
                         for fn in files:
@@ -740,243 +924,61 @@ class WZSPI_MainWindow(QMainWindow):
                                         brsar_files.append(os.path.join(root, fn))
 
                 if not brsar_files:
-                        QMessageBox.information(self, "No Files Found", "No .brsar files were found in that folder.")
+                        QMessageBox.information(self, "No Files Found",
+                                "No .brsar files were found in that folder.")
                         return
+
+                demo_dir = wp.demo_source_dir(self.working_directory, version)
+                os.makedirs(demo_dir, exist_ok=True)
 
                 copied = 0
-                extracted = 0
-                moved = 0
                 errors = []
-
-                # ---- COPY PHASE ----
                 for src_path in brsar_files:
                         try:
-                                dest_path = os.path.join(programdata_demo, os.path.basename(src_path))
-                                shutil.copy2(src_path, dest_path)
+                                shutil.copy2(src_path, os.path.join(demo_dir, os.path.basename(src_path)))
                                 copied += 1
                         except Exception as e:
-                                errors.append(f"Copy failed: {os.path.basename(src_path)} → {e}")
+                                errors.append(f"{os.path.basename(src_path)} -> {e}")
 
-                # ---- EXTRACTION + FLATTEN PHASE ----
-                for fn in os.listdir(programdata_demo):
-                        if not fn.lower().endswith(".brsar"):
-                                continue
+                # Decode the demo sounds to WAV into working_directory/Demo (sibling of Indexes).
+                # SD and HD demos share the same layout, so only extract on the first
+                # cutscene folder uploaded; later uploads just copy their .brsar files.
+                demo_out = os.path.join(self.working_directory, wp.DEMO_DIR)
+                have_demo = os.path.isdir(demo_out) and any(
+                        os.path.isdir(os.path.join(demo_out, name)) for name in os.listdir(demo_out))
 
-                        brsar_path = os.path.join(programdata_demo, fn)
-                        brsar_stem = os.path.splitext(fn)[0]
-
-                        # Extract into temp subfolder
-                        temp_folder_rel = os.path.join("IndexesSD", "_tmp_extract", brsar_stem)  # <- no /demo
-                        temp_folder_abs = os.path.join(self.working_directory, temp_folder_rel)
-
-                        try:
-                                # Ensure clean temp folder
-                                if os.path.exists(temp_folder_abs):
-                                        shutil.rmtree(temp_folder_abs)
-                                os.makedirs(temp_folder_abs, exist_ok=True)
-
-                                extract_rwar_files(
-                                        brsar_path,
-                                        self.working_directory,
-                                        target_folder=temp_folder_rel
-                                )
-                                extracted += 1
-
-                                # Move extracted files into flat_out
-                                for out_name in os.listdir(temp_folder_abs):
-                                        src_out = os.path.join(temp_folder_abs, out_name)
-
-                                        if not os.path.isfile(src_out):
-                                                continue
-
-                                        # out_name example: "Index_025_621.brwsd"
-                                        out_stem, out_ext = os.path.splitext(out_name)
-
-                                        # Remove "Index_" prefix if present, keep the rest (e.g. "025_621")
-                                        if out_stem.startswith("Index_"):
-                                                out_stem = out_stem[len("Index_"):]
-
-                                        # Final name: "CutsceneA_025_621.brwsd"
-                                        flat_name = f"{brsar_stem}_{out_stem}{out_ext}"
-                                        dst_out = os.path.join(flat_out, flat_name)
-
-                                        # If exists, suffix
-                                        if os.path.exists(dst_out):
-                                                base, ext = os.path.splitext(flat_name)
-                                                n = 2
-                                                while True:
-                                                        alt = os.path.join(flat_out, f"{base}_{n}{ext}")
-                                                        if not os.path.exists(alt):
-                                                                dst_out = alt
-                                                                break
-                                                        n += 1
-
-                                        shutil.move(src_out, dst_out)
-                                        moved += 1
-
-                        except Exception as e:
-                                errors.append(f"Extract/flatten failed: {fn} → {e}")
-
-                # Cleanup temp
-                try:
-                        if os.path.exists(temp_root):
-                                shutil.rmtree(temp_root)
-                except Exception:
-                        pass
-
-                try:
-                        remove_duplicate_files(flat_out)
-                except Exception as e:
-                        errors.append(f"Duplicate cleanup failed → {e}")
-
-                msg = (
-                        f"Copied: {copied} .brsar file(s)\n"
-                        f"Extracted: {extracted} archive(s)\n"
-                        f"Flattened files moved: {moved}\n\n"
-                        f"Flat output folder:\n{flat_out}"
-                )
-
-                if errors:
-                        msg += "\n\nErrors:\n" + "\n".join(errors[:10])
-                        if len(errors) > 10:
-                                msg += f"\n...and {len(errors) - 10} more"
-
-                QMessageBox.information(self, "Cutscene Extraction Complete", msg)
-                self.update_cutscene_ui_state()
-
-
-        def create_cutscenes_hd(self):
-                # Folder picker
-                src_dir = QFileDialog.getExistingDirectory(
-                        self,
-                        "Select folder demo folder containing HD .brsar files",
-                        self.working_directory
-                )
-                if not src_dir:
-                        return
-
-                # Destinations
-                programdata_demo = os.path.join(self.working_directory, "ProgramData", "demoHD")
-                flat_out = os.path.join(self.working_directory, "IndexesHD")  # <- no /demo
-                temp_root = os.path.join(flat_out, "_tmp_extract")
-
-                os.makedirs(programdata_demo, exist_ok=True)
-                os.makedirs(flat_out, exist_ok=True)
-                os.makedirs(temp_root, exist_ok=True)
-
-                # Find .brsar files (recursive)
-                brsar_files = []
-                for root, _, files in os.walk(src_dir):
-                        for fn in files:
-                                if fn.lower().endswith(".brsar"):
-                                        brsar_files.append(os.path.join(root, fn))
-
-                if not brsar_files:
-                        QMessageBox.information(self, "No Files Found", "No .brsar files were found in that folder.")
-                        return
-
-                copied = 0
                 extracted = 0
-                moved = 0
-                errors = []
+                if not have_demo:
+                        progress = ProgressDialog(self, generated_text_message=f"Extracting {version} cutscene sounds to WAV...")
+                        progress.setWindowTitle("Extracting Cutscenes")
+                        cancel_flag = {"cancelled": False}
+                        progress.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
+                        progress.show()
+                        QApplication.processEvents()
 
-                # ---- COPY PHASE ----
-                for src_path in brsar_files:
-                        try:
-                                dest_path = os.path.join(programdata_demo, os.path.basename(src_path))
-                                shutil.copy2(src_path, dest_path)
-                                copied += 1
-                        except Exception as e:
-                                errors.append(f"Copy failed: {os.path.basename(src_path)} → {e}")
-
-                # ---- EXTRACTION + FLATTEN PHASE ----
-                for fn in os.listdir(programdata_demo):
-                        if not fn.lower().endswith(".brsar"):
-                                continue
-
-                        brsar_path = os.path.join(programdata_demo, fn)
-                        brsar_stem = os.path.splitext(fn)[0]
-
-                        # Extract into temp subfolder
-                        temp_folder_rel = os.path.join("IndexesHD", "_tmp_extract", brsar_stem)  # <- no /demo
-                        temp_folder_abs = os.path.join(self.working_directory, temp_folder_rel)
+                        def cb(done, total, name):
+                                progress.ui.progressBar.setValue(int((done / total) * 100) if total else 0)
+                                if hasattr(progress.ui, "label_status") and name:
+                                        progress.ui.label_status.setText(f"Decoding: {name}")
+                                QApplication.processEvents()
 
                         try:
-                                # Ensure clean temp folder
-                                if os.path.exists(temp_folder_abs):
-                                        shutil.rmtree(temp_folder_abs)
-                                os.makedirs(temp_folder_abs, exist_ok=True)
+                                extracted = wp.build_demo_wavs(version, demo_dir, demo_out,
+                                                               progress_cb=cb, cancel=cancel_flag)
+                        finally:
+                                progress.close()
 
-                                extract_rwar_files(
-                                        brsar_path,
-                                        self.working_directory,
-                                        target_folder=temp_folder_rel
-                                )
-                                extracted += 1
+                self.update_cutscene_ui_state()
+                self.update_project_buttons_state()
 
-                                # Move extracted files into flat_out
-                                for out_name in os.listdir(temp_folder_abs):
-                                        src_out = os.path.join(temp_folder_abs, out_name)
-
-                                        if not os.path.isfile(src_out):
-                                                continue
-
-                                        # out_name example: "Index_025_621.brwsd"
-                                        out_stem, out_ext = os.path.splitext(out_name)
-
-                                        # Remove "Index_" prefix if present, keep the rest (e.g. "025_621")
-                                        if out_stem.startswith("Index_"):
-                                                out_stem = out_stem[len("Index_"):]
-
-                                        # Final name: "CutsceneA_025_621.brwsd"
-                                        flat_name = f"{brsar_stem}_{out_stem}{out_ext}"
-                                        dst_out = os.path.join(flat_out, flat_name)
-
-                                        # If exists, suffix
-                                        if os.path.exists(dst_out):
-                                                base, ext = os.path.splitext(flat_name)
-                                                n = 2
-                                                while True:
-                                                        alt = os.path.join(flat_out, f"{base}_{n}{ext}")
-                                                        if not os.path.exists(alt):
-                                                                dst_out = alt
-                                                                break
-                                                        n += 1
-
-                                        shutil.move(src_out, dst_out)
-                                        moved += 1
-
-                        except Exception as e:
-                                errors.append(f"Extract/flatten failed: {fn} → {e}")
-
-                # Cleanup temp
-                try:
-                        if os.path.exists(temp_root):
-                                shutil.rmtree(temp_root)
-                except Exception:
-                        pass
-
-                try:
-                        remove_duplicate_files(flat_out)
-                except Exception as e:
-                        errors.append(f"Duplicate cleanup failed → {e}")
-
-                msg = (
-                        f"Copied: {copied} .brsar file(s)\n"
-                        f"Extracted: {extracted} archive(s)\n"
-                        f"Flattened files moved: {moved}\n\n"
-                        f"Flat output folder:\n{flat_out}"
-                )
-
+                msg = f"Copied {copied} cutscene .brsar file(s) for {version}."
+                if have_demo:
+                        msg += "\nDemo WAVs already extracted (shared across SD/HD)."
+                else:
+                        msg += f"\nExtracted {extracted} WAV sound(s) to the Demo folder."
                 if errors:
                         msg += "\n\nErrors:\n" + "\n".join(errors[:10])
-                        if len(errors) > 10:
-                                msg += f"\n...and {len(errors) - 10} more"
-
-                QMessageBox.information(self, "Cutscene Extraction Complete", msg)
-                self.update_cutscene_ui_state()
-
-
+                QMessageBox.information(self, "Cutscene Folder Uploaded", msg)
 
         def on_yaml_focus_in(self, event):
                 self.is_editing_yaml = True
@@ -1026,121 +1028,142 @@ class WZSPI_MainWindow(QMainWindow):
                         QMessageBox.critical(self, "Error", f"Failed to create project folder:\n{e}")
                         return
 
-                # Step 2: Ask user to provide the modified WZSound.brsar
-                file_path, _ = QFileDialog.getOpenFileName(self, "Select Modified SD WZSound.brsar", "", "BRSAR Files (*.brsar)")
+                # Step 2: Ask user to provide the modified WZSound.brsar (SD or HD)
+                file_path, _ = QFileDialog.getOpenFileName(self, "Select Modified WZSound.brsar (SD or HD)", "", "BRSAR Files (*.brsar)")
                 if not file_path:
                         QMessageBox.information(self, "Cancelled", "No file selected.")
                         return
 
-                # Step 3: Copy the selected file into the project folder and extract RWARs with progress
-                try:
-                        modified_dir = os.path.join(project_dir, "InputWZSoundSD")
-                        os.makedirs(modified_dir, exist_ok=True)
+                # Auto-detect the version from the file size (HD is well over 1 GB).
+                version = wd.detect_wzsound_version(file_path)
 
-                        # Copy to ModifiedWZSound/WZSound.brsar
+                # Step 3: Copy the imported file into the project.
+                try:
+                        modified_dir = os.path.join(project_dir, f"InputWZSound{version}")
+                        os.makedirs(modified_dir, exist_ok=True)
                         dest_path = os.path.join(modified_dir, "WZSound.brsar")
                         shutil.copy(file_path, dest_path)
-                        print(f"[INFO] Copied modified WZSound to: {dest_path}")
-
-                        # Show progress dialog
-                        progress_dialog = ProgressDialog(self, generated_text_message="Extracting RWAR files...")
-                        progress_dialog.setWindowTitle("Extracting RWAR")
-                        cancel_flag = {"cancelled": False}
-                        progress_dialog.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
-                        progress_dialog.show()
-                        QApplication.processEvents()
-
-                        target_folder = os.path.join("Projects", project_name, "Indexes")
-                        extract_rwar_files(
-                                dest_path,
-                                self.working_directory,
-                                target_folder=target_folder,
-                                progress_ui=progress_dialog.ui,
-                                cancel_flag=cancel_flag
-                        )
-
-                        progress_dialog.close()
-
+                        print(f"[INFO] Copied modified {version} WZSound to: {dest_path}")
                 except Exception as e:
                         QMessageBox.critical(self, "Error", f"Failed to copy file:\n{e}")
                         return
 
-
-                # Step 4: You can store the instruction file name, or continue processing here
-                print(f"[SUCCESS] Project setup complete for '{project_name}' with instruction file '{instruction_file}'")
-
-                # Step 5: Compare Indexes and generate instruction YAML
-                modified_indexes = os.path.join(project_dir, "Indexes")
-                original_indexes = os.path.join(self.working_directory, "IndexesSD")
-                instruction_output_dir = os.path.join(self.working_directory, "Instructions")
-
-                instruction_path = extract_differences_and_create_instruction(
-                        modified_folder=modified_indexes,
-                        original_folder=original_indexes,
-                        output_directory=instruction_output_dir,
-                        instruction_filename=f"{instruction_file}.yaml"
-                )
-
-                print(f"[SUCCESS] Instruction file created at: {instruction_path}")
-
-                # Step 6: Write 'instructions.yaml' in the project folder
-                instruction_list_path = os.path.join(project_dir, "instructions.yaml")
-                instruction_name_without_ext = instruction_file  # because we never added .yaml to this variable
-
-                try:
-                        with open(instruction_list_path, "w") as f:
-                                yaml.dump([instruction_name_without_ext.replace("_", " ")], f, default_flow_style=False)
-                        print(f"[INFO] Wrote instructions.yaml to: {instruction_list_path}")
-                except Exception as e:
-                        QMessageBox.critical(self, "Error", f"Failed to write instructions.yaml:\n{e}")
-                        return
-
-                # Step 7: Generate converted BRWSD using final project name
-                self.create_brwsd_converted(project_name)
-
-        def create_brwsd_converted(self, project_name):
-                project_dir = os.path.join(self.working_directory, "Projects", project_name)
-                allow_cutscenes = self.read_cutscenes_flag(project_dir)
-
-                progress_dialog = ProgressDialog(
-                        self,
-                        generated_text_message="Starting BRWSD Creation..."
-                )
-                progress_dialog.setWindowTitle("Creating BRWSD")
+                # Step 4: Find changed sounds by comparing each sound's BLAKE2b-64
+                # hash in the imported file to the stored rwav_data_hash. Only the
+                # imported file is needed (no original to diff against).
+                progress_dialog = ProgressDialog(self, generated_text_message=f"Scanning {version} WZSound for changes...")
+                progress_dialog.setWindowTitle("Scanning WZSound")
                 cancel_flag = {"cancelled": False}
                 progress_dialog.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
                 progress_dialog.show()
                 QApplication.processEvents()
 
-                extract_rwavs(
-                        self.working_directory,
-                        project_name,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
+                def _scan_cb(done, total, name):
+                        pct = int((done / total) * 100) if total else 0
+                        progress_dialog.ui.progressBar.setValue(pct)
+                        if hasattr(progress_dialog.ui, "label_status"):
+                                progress_dialog.ui.label_status.setText(f"{name} ({done}/{total})")
+                        QApplication.processEvents()
 
-                setup_extraction(
-                        self.working_directory,
-                        project_name,
-                        allow_cutscenes=allow_cutscenes,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
+                changed = wd.diff_changed_keys_by_hash(version, dest_path, progress_cb=_scan_cb, cancel=cancel_flag)
+                # Capture the real cancel state before close(): ProgressDialog.closeEvent
+                # emits `cancelled`, which would otherwise set the flag on a normal finish.
+                was_cancelled = cancel_flag.get("cancelled")
+                progress_dialog.close()
 
-                setup_extraction_converted(
-                        self.working_directory,
-                        project_name,
-                        allow_cutscenes=allow_cutscenes,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
+                if was_cancelled:
+                        QMessageBox.information(self, "Cancelled", "Conversion cancelled.")
+                        return
 
-                build_brwsd_from_unmodified_rwavs(
-                        self.working_directory,
-                        project_name,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
+                if not changed:
+                        QMessageBox.information(self, "No Changes Found",
+                                "No modified sounds were detected in that WZSound.")
+                        return
+
+                instruction_data = wd.changed_keys_to_instructions(changed)
+
+                instruction_output_dir = os.path.join(self.working_directory, "Instructions")
+                os.makedirs(instruction_output_dir, exist_ok=True)
+                instruction_path = os.path.join(instruction_output_dir, f"{instruction_file}.yaml")
+                with open(instruction_path, "w", encoding="utf-8") as f:
+                        yaml.dump(instruction_data, f, sort_keys=True, default_flow_style=False, allow_unicode=True)
+
+                print(f"[SUCCESS] Detected {version}; {len(changed)} changed sound(s). Instruction file: {instruction_path}")
+
+                # Step 5: Write 'instructions.yaml' in the project folder
+                instruction_list_path = os.path.join(project_dir, "instructions.yaml")
+                try:
+                        with open(instruction_list_path, "w") as f:
+                                yaml.dump([instruction_file.replace("_", " ")], f, default_flow_style=False)
+                        print(f"[INFO] Wrote instructions.yaml to: {instruction_list_path}")
+                except Exception as e:
+                        QMessageBox.critical(self, "Error", f"Failed to write instructions.yaml:\n{e}")
+                        return
+
+                # Step 6: Generate converted BRWSD for the detected version.
+                self.create_brwsd_converted(project_name, version)
+
+        def _version_paths(self, version):
+                return (wp.wzsound_source_path(self.working_directory, version),
+                        wp.demo_source_dir(self.working_directory, version))
+
+        def create_brwsd_converted(self, project_name, version="SD"):
+                project_dir = os.path.join(self.working_directory, "Projects", project_name)
+                allow_cutscenes = self.read_cutscenes_flag(project_dir)
+
+                # The import's own version is used to read the imported file; the
+                # originals are re-extracted from whichever UNMODIFIED file the user
+                # actually has (it may be the other version).
+                import_version = version
+                import_wzsound, import_demo = self._version_paths(import_version)
+                other_version = "SD" if import_version == "HD" else "HD"
+
+                if os.path.isfile(import_wzsound):
+                        original_version = import_version
+                else:
+                        other_wzsound, _ = self._version_paths(other_version)
+                        if os.path.isfile(other_wzsound):
+                                original_version = other_version
+                        else:
+                                QMessageBox.critical(self, "Missing WZSound",
+                                        "You need an unmodified SD or HD WZSound to convert a project.")
+                                return
+
+                unmodified_wzsound, unmodified_demo = self._version_paths(original_version)
+                imported = os.path.join(project_dir, f"InputWZSound{import_version}", "WZSound.brsar")
+                original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
+                modified_dir = os.path.join(project_dir, wp.MODIFIED_DIR)
+
+                progress_dialog = ProgressDialog(
+                        self,
+                        generated_text_message="Building project sounds..."
                 )
+                progress_dialog.setWindowTitle("Creating Project Sounds")
+                cancel_flag = {"cancelled": False}
+                progress_dialog.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
+                progress_dialog.show()
+                QApplication.processEvents()
+
+                from rwav_extract import read_project_instructions, merge_yaml_rules
+                entries = read_project_instructions(self.working_directory, project_name)
+                instructions = merge_yaml_rules(self.working_directory, entries, allow_cutscenes)
+
+                def cb(done, total, name):
+                        progress_dialog.ui.progressBar.setValue(int((done / total) * 100) if total else 0)
+                        if hasattr(progress_dialog.ui, "label_status"):
+                                progress_dialog.ui.label_status.setText(f"Decoding: {name}")
+                        QApplication.processEvents()
+
+                wp.build_converted_project(
+                        import_version, original_version, instructions,
+                        imported, import_demo,
+                        unmodified_wzsound, unmodified_demo,
+                        original_dir, modified_dir,
+                        progress_cb=cb, cancel=cancel_flag,
+                )
+                self._write_project_version(project_dir, original_version)
+                # Create the patch instruction files automatically for the project.
+                wp.write_patch_instructions(project_dir)
 
                 progress_dialog.close()
 
@@ -1149,6 +1172,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.project_name = project_name
                 self.ui.label_project.setText(self.project_name.replace("_", " ").title())
                 self.setup_project()
+                self.populate_sound_rows()
+                self.update_project_buttons_state()
 
                 dialog.exec()
 
@@ -1169,7 +1194,7 @@ class WZSPI_MainWindow(QMainWindow):
                 layout.addWidget(project_input)
                 layout.addWidget(QLabel("Instruction File Name (Should be a short description of the types of sounds you edited):"))
                 layout.addWidget(instruction_input)
-                layout.addWidget(QLabel("Submit an SD WZSound file that IS MODIFIED with sound effects already replaced in it"))
+                layout.addWidget(QLabel("Submit a WZSound file (SD or HD) that IS MODIFIED with sound effects already replaced in it. The version is detected automatically."))
                 layout.addWidget(submit_button)
 
                 def on_submit():
@@ -1226,265 +1251,72 @@ class WZSPI_MainWindow(QMainWindow):
                 else:
                         print("[INFO] BRWSD folder not found.")
 
-        def open_instructions(self):
-                file_path = os.path.join(self.working_directory, "Releases", self.project_name)
-                if os.path.exists(file_path):
-                        subprocess.Popen(f'explorer "{file_path}"')
-                else:
-                        print("[INFO] Instructions file not found.")
-
         def handle_patch_hd_click(self):
-                self.create_brwsd()
-                indexes_hd_path = os.path.join(self.working_directory, "IndexesHD")
-
-                # If IndexesHD missing, require HD WZSound and extract IndexesHD normally
-                if not os.path.exists(indexes_hd_path):
-                        dialog = MissingBrsarHDDialog(self.working_directory, self)
-                        if dialog.exec() != QDialog.Accepted:
-                                print("User cancelled HD WZSound selection.")
-                                return
-                        else:
-                                print("HD WZSound provided.")
-
-                # Proceed with the actual HD patch logic
-                self.run_hd_patch()
-
-        def run_hd_patch(self):
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
-                allow_cutscenes = self.read_cutscenes_flag(project_dir)
+                original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
 
-                progress_dialog = ProgressDialog(
-                        self,
-                        generated_text_message="Extracting RWAV files (HD)..."
-                )
-                progress_dialog.setWindowTitle("Extracting (HD)")
-                cancel_flag = {'cancelled': False}
-                progress_dialog.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
+                if not wd.load_manifest(original_dir):
+                        QMessageBox.warning(self, "No Project Sounds",
+                                "Create the project sounds before patching HD.")
+                        return
 
-                progress_dialog.show()
-                QApplication.processEvents()
+                # Require only the HD WZSound (independent of the SD files).
+                hd_wzsound = wp.wzsound_source_path(self.working_directory, "HD")
+                if not os.path.isfile(hd_wzsound):
+                        QMessageBox.warning(self, "No HD WZSound",
+                                "Upload an HD WZSound first (Upload HD WZSound) before patching HD.")
+                        return
 
-                project_name = self.project_name
-                setup_extraction_HD(
-                        self.working_directory,
-                        project_name,
-                        allow_cutscenes=allow_cutscenes,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
-
-                progress_dialog.close()
-
-                self.patch_hd_wzsound(self.working_directory, project_name)
+                self.patch_hd_wzsound(self.working_directory, self.project_name)
 
         def patch_hd_wzsound(self, working_directory, project_name):
-                # ---- PATHS ----
-                project_folder = os.path.join(working_directory, "Projects", project_name)
+                # Write the pre-encoded ADPCM rwavs into a copy of WZSoundHD using
+                # the HD instruction file (independent of the SD files).
+                project_dir = os.path.join(working_directory, "Projects", project_name)
 
-                hd_output_folder = os.path.join(project_folder, "ModifiedWZSoundHD")
-                os.makedirs(hd_output_folder, exist_ok=True)
+                hd_wzsound = wp.wzsound_source_path(working_directory, "HD")
+                hd_demo_dir = wp.demo_source_dir(working_directory, "HD")
 
-                source_wz_hd = os.path.join(working_directory, "ProgramData", "WZSoundHD.brsar")
-                source_demo_dir = os.path.join(working_directory, "ProgramData", "demoHD")
+                out_root = os.path.join(project_dir, "ModifiedWZSoundHD")
+                out_wzsound = os.path.join(out_root, "WZSound.brsar")
+                out_demo_dir = os.path.join(out_root, "demo")
 
-                unmodified_folder = os.path.join(project_folder, "UnmodifiedRwavsHD")
-                modified_folder = os.path.join(project_folder, "ModifiedRwavs")
-
-                if not os.path.isfile(source_wz_hd):
-                        print(f"[ERROR] Missing HD source file: {source_wz_hd}")
-                        return
-                if not os.path.isdir(unmodified_folder):
-                        print(f"[ERROR] Missing folder: {unmodified_folder}")
-                        return
-                if not os.path.isdir(modified_folder):
-                        print(f"[ERROR] Missing folder: {modified_folder}")
+                if not os.path.isfile(hd_wzsound):
+                        QMessageBox.critical(self, "Missing File",
+                                f"HD WZSound not found:\n{hd_wzsound}")
                         return
 
-                # ---- BUILD TARGET LIST (WZSoundHD + demoHD/*.brsar) ----
-                targets: list[tuple[str, str]] = []  # (label, full_path)
-                targets.append(("WZSound.brsar", source_wz_hd))
-
-                if os.path.isdir(source_demo_dir):
-                        for fn in sorted(os.listdir(source_demo_dir)):
-                                if fn.lower().endswith(".brsar"):
-                                        targets.append((fn, os.path.join(source_demo_dir, fn)))
-
-                if not targets:
-                        print("[ERROR] No target .brsar files found.")
+                if not wp.load_modified_manifest(project_dir):
+                        QMessageBox.warning(self, "No Replaced Sounds",
+                                "Replace at least one sound before patching.")
                         return
 
-                # ---- LOAD UNMOD+MOD RWAV PAIRS (ONLY WHERE MOD EXISTS) ----
-                rwav_pairs: list[tuple[str, bytes, bytes]] = []  # (filename, unmod_data, mod_data)
+                os.makedirs(out_root, exist_ok=True)
 
-                unmod_names = [f for f in sorted(os.listdir(unmodified_folder)) if f.lower().endswith(".rwav")]
-                if not unmod_names:
-                        print("[WARNING] No unmodified RWAVs found in UnmodifiedRwavsHD.")
-                        return
-
-                for fn in unmod_names:
-                        unmod_path = os.path.join(unmodified_folder, fn)
-                        mod_path = os.path.join(modified_folder, fn)
-
-                        # Only usable if a modified version exists
-                        if not os.path.isfile(mod_path):
-                                continue
-
-                        try:
-                                with open(unmod_path, "rb") as f:
-                                        unmod_data = f.read()
-                                with open(mod_path, "rb") as f:
-                                        mod_data = f.read()
-                        except Exception:
-                                continue
-
-                        # Safety: we only support overwrite-with-pad (mod <= unmod)
-                        if len(mod_data) > len(unmod_data):
-                                continue
-
-                        rwav_pairs.append((fn, unmod_data, mod_data))
-
-                if not rwav_pairs:
-                        print("[WARNING] No RWAV pairs to patch (no matching modified files, or size checks failed).")
-                        return
-
-                # ---- SCAN TARGETS FOR RWAV HEADERS ----
-                RWAV_MAGIC = b"RWAV\xFE\xFF\x01\x02"
-
-                # label -> {"path": str, "offsets": list[int]}
-                target_rwav_index: dict[str, dict] = {}
-
-                for label, path in targets:
-                        try:
-                                with open(path, "rb") as f:
-                                        data = f.read()
-                        except Exception as e:
-                                print(f"[WARN] Could not read {label}: {e}")
-                                target_rwav_index[label] = {"path": path, "offsets": []}
-                                continue
-
-                        offsets: list[int] = []
-                        start = 0
-                        while True:
-                                i = data.find(RWAV_MAGIC, start)
-                                if i == -1:
-                                        break
-                                offsets.append(i)
-                                start = i + 1
-
-                        target_rwav_index[label] = {"path": path, "offsets": offsets}
-
-                # ---- COUNT TOTAL RWAVS (FOR PROGRESS) ----
-                total_rwavs = sum(len(info["offsets"]) for info in target_rwav_index.values())
-                if total_rwavs == 0:
-                        print("[WARNING] No RWAV headers found in any target file.")
-                        return
-
-                # ---- PROGRESS DIALOG ----
-                progress_dialog = ProgressDialog(
-                        self,
-                        generated_text_message="Patching HD WZSound..."
-                )
+                progress_dialog = ProgressDialog(self, generated_text_message="Patching HD WZSound...")
                 progress_dialog.setWindowTitle("Patching HD WZSound")
-                progress_dialog.ui.progressBar.setMaximum(total_rwavs)
-                progress_dialog.ui.progressBar.setValue(0)
+                cancel_flag = {"cancelled": False}
+                progress_dialog.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
                 progress_dialog.show()
                 QApplication.processEvents()
 
-                step = 0
+                def cb(done, total, name):
+                        percent = int((done / total) * 100) if total else 0
+                        progress_dialog.ui.progressBar.setValue(percent)
+                        if hasattr(progress_dialog.ui, "label_status"):
+                                progress_dialog.ui.label_status.setText(f"Patching: {name}")
+                        QApplication.processEvents()
 
-                def try_patch_at_offset(data: bytearray, offset: int) -> bool:
-                        """
-                        Checks if ANY unmodified RWAV matches EXACTLY at this offset.
-                        If match -> overwrite with modified data (and pad zeros to unmod length).
-                        Returns True if changed.
-                        """
-                        for fn, unmod_data, mod_data in rwav_pairs:
-                                end_unmod = offset + len(unmod_data)
-                                if end_unmod > len(data):
-                                        continue
-
-                                if data[offset:end_unmod] != unmod_data:
-                                        continue
-
-                                # Match found: override bytes
-                                data[offset:offset + len(mod_data)] = mod_data
-
-                                # Zero out any remaining bytes if mod is smaller
-                                remaining = len(unmod_data) - len(mod_data)
-                                if remaining > 0:
-                                        data[offset + len(mod_data):end_unmod] = b"\x00" * remaining
-
-                                return True
-
-                        return False
-
-                # ---- PATCH ALL TARGETS ----
-                out_demo_dir = os.path.join(hd_output_folder, "demo")
-                wrote_any_demo = False
-
-                for label, path in targets:
-                        try:
-                                with open(path, "rb") as f:
-                                        data = bytearray(f.read())
-                        except Exception as e:
-                                print(f"[WARN] Could not read target for patching {label}: {e}")
-
-                                # Still advance progress for this target's headers
-                                step += len(target_rwav_index.get(label, {}).get("offsets", []))
-                                if hasattr(progress_dialog.ui, "progressBar"):
-                                        progress_dialog.ui.progressBar.setValue(step)
-                                QApplication.processEvents()
-                                continue
-
-                        changed = False
-                        offsets = target_rwav_index.get(label, {}).get("offsets", [])
-
-                        for off in offsets:
-                                if hasattr(progress_dialog.ui, "label_status"):
-                                        progress_dialog.ui.label_status.setText(f"{label} | RWAV @ 0x{off:X}")
-
-                                # Attempt patch at this RWAV header
-                                if try_patch_at_offset(data, off):
-                                        changed = True
-
-                                # Progress increments PER RWAV HEADER processed (match or not)
-                                step += 1
-                                if hasattr(progress_dialog.ui, "progressBar"):
-                                        progress_dialog.ui.progressBar.setValue(step)
-                                QApplication.processEvents()
-
-                        # ---- WRITE OUTPUT RULES ----
-                        if label == "WZSound.brsar":
-                                # Always output WZSound
-                                out_path = os.path.join(hd_output_folder, "WZSound.brsar")
-                                try:
-                                        with open(out_path, "wb") as f:
-                                                f.write(data)
-                                except Exception as e:
-                                        progress_dialog.close()
-                                        print(f"[ERROR] Could not write patched WZSound: {e}")
-                                        return
-                        else:
-                                # Demo: only write if changed
-                                if not changed:
-                                        continue
-
-                                os.makedirs(out_demo_dir, exist_ok=True)
-                                out_path = os.path.join(out_demo_dir, label)
-                                try:
-                                        with open(out_path, "wb") as f:
-                                                f.write(data)
-                                        wrote_any_demo = True
-                                except Exception as e:
-                                        print(f"[ERROR] Could not write patched demo file {label}: {e}")
-
-                # Remove empty demo dir if nothing written
-                if not wrote_any_demo:
-                        try:
-                                if os.path.isdir(out_demo_dir) and not os.listdir(out_demo_dir):
-                                        os.rmdir(out_demo_dir)
-                        except Exception:
-                                pass
+                wp.patch_from_instructions(
+                        "HD",
+                        project_dir,
+                        hd_wzsound,
+                        hd_demo_dir,
+                        out_wzsound,
+                        out_demo_dir=out_demo_dir,
+                        progress_cb=cb,
+                        cancel=cancel_flag,
+                )
 
                 progress_dialog.close()
                 self.show_confirmation_hd()
@@ -1492,6 +1324,14 @@ class WZSPI_MainWindow(QMainWindow):
 
 
         def run_patch(self):
+                project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
+                original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
+
+                if not wd.load_manifest(original_dir):
+                        QMessageBox.warning(self, "No Project Sounds",
+                                "Create the project sounds first.")
+                        return
+
                 progress_dialog = ProgressDialog(
                         self,
                         generated_text_message="Applying patch to SD WZSound.brsar..."
@@ -1510,9 +1350,18 @@ class WZSPI_MainWindow(QMainWindow):
                         cancel_flag=cancel_flag
                 )
 
+                # Capture the real cancel state before close() (closeEvent emits cancelled).
+                was_cancelled = cancel_flag.get("cancelled")
                 progress_dialog.close()
                 if completed:
                         self.show_confirmation()
+                elif not was_cancelled:
+                        QMessageBox.warning(
+                                self,
+                                "SD Patch Not Applied",
+                                "Could not apply the SD patch.\n\n"
+                                "Make sure you have replaced at least one sound, then try again.",
+                        )
 
         def show_confirmation(self):
             msg_box = QMessageBox(self)
@@ -1612,6 +1461,8 @@ class WZSPI_MainWindow(QMainWindow):
 
                         IS_PROJECT_LOADED = True
                         self.ui.combo_allow_cutscene.setEnabled(True)
+                        self.populate_sound_rows()
+                        self.update_project_buttons_state()
                         print(f"Loaded project: {self.project_name}")
 
 
@@ -1776,6 +1627,22 @@ class WZSPI_MainWindow(QMainWindow):
                         QMessageBox.critical(self, "Save Error", f"Failed to save instructions.yaml:\n{e}")
 
 
+        def _save_project_instruction_order(self):
+                if not getattr(self, "project_name", None):
+                        return
+                path = os.path.join(self.working_directory, "Projects", self.project_name, "instructions.yaml")
+                names = [self.ui.list_project.item(i).text() for i in range(self.ui.list_project.count())]
+                try:
+                        with open(path, "w", encoding="utf-8") as f:
+                                yaml.safe_dump(names, f, sort_keys=False, allow_unicode=True)
+                except Exception as e:
+                        print(f"[WARN] Failed to save instruction order: {e}")
+
+        def _on_project_list_reordered(self, *args):
+                self._save_project_instruction_order()
+                if getattr(self, "project_name", None):
+                        self.populate_sound_rows()
+
         def cancel_changes(self):
                 self.ui.stacked_pages.setCurrentIndex(0)
                 self.ui.text_yaml_edit.setPlainText("")
@@ -1817,78 +1684,462 @@ class WZSPI_MainWindow(QMainWindow):
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
                 allow_cutscenes = self.read_cutscenes_flag(project_dir)
 
-                progress_dialog = ProgressDialog(self, generated_text_message="Starting BRWSD Creation...")
-                progress_dialog.setWindowTitle("Creating BRWSD")
+                progress_dialog = ProgressDialog(self, generated_text_message="Extracting sound effects to WAV...")
+                progress_dialog.setWindowTitle("Creating Project Sounds")
                 cancel_flag = {"cancelled": False}
                 progress_dialog.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
                 progress_dialog.show()
                 QApplication.processEvents()
 
-                extract_rwavs(
-                        self.working_directory,
-                        self.project_name,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
+                try:
+                        self.build_project_wavs(progress_dialog.ui, cancel_flag)
+                finally:
+                        progress_dialog.close()
 
-                setup_extraction(
-                        self.working_directory,
-                        self.project_name,
-                        allow_cutscenes=allow_cutscenes,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
-
-                build_brwsd_from_unmodified_rwavs(
-                        self.working_directory,
-                        self.project_name,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
-
-                progress_dialog.close()
+                self.populate_sound_rows()
+                self.update_project_buttons_state()
 
                 if keep_dialog:
                     dialog = SuccessDialog(self.working_directory, self.project_name, self)
                     dialog.exec()
 
-        def create_wzsound(self):
-                self.create_brwsd()
-                extract_rwavs(self.working_directory, self.project_name)
-                too_big_list, exact_match_list = check_modified_vs_unmodified(self.working_directory, self.project_name)
+        def build_project_wavs(self, progress_ui=None, cancel_flag=None):
+                """Decode the project's selected sounds to OriginalWavs/*.wav using whichever WZSound is available."""
+                from rwav_extract import read_project_instructions, merge_yaml_rules
 
-                progress_dialog = ProgressDialog(
-                        self,
-                        generated_text_message="Creating patch file, please wait..."
-                )
-                cancel_flag = {'cancelled': False}
+                project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
+                allow_cutscenes = self.read_cutscenes_flag(project_dir)
 
-                # Connect close signal to update cancel_flag
-                progress_dialog.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
+                entries = read_project_instructions(self.working_directory, self.project_name)
+                instructions = merge_yaml_rules(self.working_directory, entries, allow_cutscenes)
 
-                progress_dialog.show()
-                QApplication.processEvents()
+                # Prefer SD if available, otherwise fall back to the HD WZSound.
+                version = "SD" if self._has_wzsound("SD") else "HD"
+                wzsound_path = wp.wzsound_source_path(self.working_directory, version)
+                demo_dir = wp.demo_source_dir(self.working_directory, version)
+                out_folder = os.path.join(project_dir, wp.ORIGINAL_DIR)
 
-                completed = create_patch_file(
-                        self.working_directory,
-                        self.project_name,
-                        too_big_list,
-                        exact_match_list,
-                        progress_ui=progress_dialog.ui,
-                        cancel_flag=cancel_flag
-                )
+                def cb(done, total, name):
+                        if progress_ui:
+                                progress_ui.progressBar.setValue(int((done / total) * 100) if total else 0)
+                                if hasattr(progress_ui, "label_status"):
+                                        progress_ui.label_status.setText(f"Decoding: {name}")
+                                QApplication.processEvents()
 
-                progress_dialog.close()
+                wp.build_original_wavs(version, instructions, wzsound_path, demo_dir, out_folder,
+                                       progress_cb=cb, cancel=cancel_flag)
+                self._write_project_version(project_dir, version)
+                # Refresh enabled/disabled flags in the patch instruction files.
+                wp.write_patch_instructions(project_dir)
 
+        def _write_project_version(self, project_dir, version):
+                try:
+                        with open(os.path.join(project_dir, "project_version.txt"), "w", encoding="utf-8") as f:
+                                f.write(version)
+                except OSError:
+                        pass
 
-                if not completed:
-                        QMessageBox.critical(self, "Cancelled", "Operation cancelled by user.")
+        def _project_version(self):
+                if not self.project_name:
+                        return "SD"
+                path = os.path.join(self.working_directory, "Projects", self.project_name, "project_version.txt")
+                try:
+                        with open(path, "r", encoding="utf-8") as f:
+                                v = f.read().strip()
+                                return v if v in ("SD", "HD") else "SD"
+                except OSError:
+                        return "SD"
+
+        def _project_manifest(self):
+                original = os.path.join(self.working_directory, "Projects", self.project_name, wp.ORIGINAL_DIR)
+                return wd.load_manifest(original)
+
+        # ---- Player panel (shared editor shown below the sound list) ---------- #
+
+        def _build_player_panel(self):
+                self.selected_filename = None
+                self._source = "original"
+                self._row_buttons = {}
+                self._row_meta = {}
+                self._groups = []
+                self._row_group = None
+
+                # Count header shown directly above the sound list.
+                self.count_label = QLabel("0/0 replaced")
+                self.count_label.setStyleSheet("padding: 2px 4px; font-weight: bold;")
+                self.ui.verticalLayout_2.insertWidget(1, self.count_label)
+
+                self.audio_output = QAudioOutput()
+                self.media_player = QMediaPlayer()
+                self.media_player.setAudioOutput(self.audio_output)
+                self.media_player.positionChanged.connect(self._on_position_changed)
+                self.media_player.durationChanged.connect(self._on_duration_changed)
+
+                panel = QFrame()
+                panel.setObjectName("player_panel")
+                panel.setFrameShape(QFrame.StyledPanel)
+                vbox = QVBoxLayout(panel)
+                vbox.setContentsMargins(6, 4, 6, 4)
+                vbox.setSpacing(4)
+
+                # Row 1: Original/Modified toggle + Replace
+                row1 = QHBoxLayout()
+                self.radio_original = QRadioButton("Original")
+                self.radio_modified = QRadioButton("Modified")
+                self.radio_original.setChecked(True)
+                self._source_group = QButtonGroup(self)
+                self._source_group.addButton(self.radio_original)
+                self._source_group.addButton(self.radio_modified)
+                self.radio_original.toggled.connect(lambda on: self._set_source("original") if on else None)
+                self.radio_modified.toggled.connect(lambda on: self._set_source("modified") if on else None)
+                self.panel_replace = QPushButton("Replace")
+                self.panel_replace.clicked.connect(self._replace_selected)
+                row1.addWidget(self.radio_original)
+                row1.addWidget(self.radio_modified)
+                row1.addStretch(1)
+                row1.addWidget(self.panel_replace)
+
+                # Row 2: play / pause / seek bar / timestamps
+                row2 = QHBoxLayout()
+                self.btn_play = QPushButton("\u25B6")
+                self.btn_play.setFixedWidth(32)
+                self.btn_play.setToolTip("Play")
+                self.btn_play.clicked.connect(self.media_player.play)
+                self.btn_pause = QPushButton("\u23F8")
+                self.btn_pause.setFixedWidth(32)
+                self.btn_pause.setToolTip("Pause")
+                self.btn_pause.clicked.connect(self.media_player.pause)
+                self.seek_slider = QSlider(Qt.Horizontal)
+                self.seek_slider.setRange(0, 0)
+                self.seek_slider.sliderMoved.connect(self.media_player.setPosition)
+                self.time_label = QLabel("0:00 / 0:00")
+                row2.addWidget(self.btn_play)
+                row2.addWidget(self.btn_pause)
+                row2.addWidget(self.seek_slider, 1)
+                row2.addWidget(self.time_label)
+
+                vbox.addLayout(row1)
+                vbox.addLayout(row2)
+
+                self.player_panel = panel
+                self.ui.verticalLayout_2.addWidget(panel)
+                panel.setVisible(False)
+
+        def _status_icon(self, replaced):
+                pix = QPixmap(14, 14)
+                pix.fill(Qt.transparent)
+                painter = QPainter(pix)
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(60, 200, 90) if replaced else QColor(210, 70, 70))
+                painter.drawEllipse(2, 2, 10, 10)
+                painter.end()
+                return QIcon(pix)
+
+        def populate_sound_rows(self):
+                """Fill the sound list with one clickable row per sound effect."""
+                container = self.ui.scrollAreaWidgetContents
+                layout = container.layout()
+                if layout is None:
+                        layout = QVBoxLayout(container)
+                        layout.setContentsMargins(4, 4, 4, 4)
+                        layout.setSpacing(1)
+                while layout.count():
+                        item = layout.takeAt(0)
+                        w = item.widget()
+                        if w is not None:
+                                w.deleteLater()
+
+                self._row_buttons = {}
+                self._row_meta = {}
+                self._groups = []
+                self._row_group = QButtonGroup(self)
+                self._row_group.setExclusive(True)
+                self.selected_filename = None
+                if hasattr(self, "player_panel"):
+                        self.media_player.stop()
+                        self.player_panel.setVisible(False)
+
+                if not self.project_name:
+                        self._update_count_label()
                         return
 
-                dialog = ReportDialog(self.working_directory, self.project_name, too_big_list, exact_match_list, self)
-                dialog.exec()
+                project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
+                original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
+                modified_dir = os.path.join(project_dir, wp.MODIFIED_DIR)
+                manifest = wd.load_manifest(original_dir)
+                if not manifest:
+                        self._update_count_label()
+                        return
 
-                print("[SUCCESS] Create SD Patch Instructions")
+                version = self._project_version()
+                self._original_dir = original_dir
+                self._modified_dir = modified_dir
+                self._manifest = manifest
+
+                meta_rows = {r["filename"]: r for r in wp.rows(manifest, version)}
+
+                groups = self._compute_instruction_groups(manifest, version)
+                # Each sound belongs to only the FIRST group (by list order) that
+                # selects it; later groups don't repeat it, and groups that end up
+                # empty get no dropdown.
+                grouped = set()
+                for name, filenames in groups:
+                        unique = [f for f in filenames if f not in grouped]
+                        if not unique:
+                                continue
+                        grouped.update(unique)
+                        self._add_sound_group(layout, name, unique, meta_rows)
+
+                leftover = [f for f in sorted(manifest) if f not in grouped]
+                if leftover:
+                        self._add_sound_group(layout, "Other", leftover, meta_rows)
+
+                layout.addStretch(1)
+                self._update_count_label()
+
+        def _compute_instruction_groups(self, manifest, version):
+                """Return ordered ``[(instruction_name, [filenames])]`` for the project."""
+                from rwav_extract import merge_yaml_rules
+                project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
+                allow_cutscenes = self.read_cutscenes_flag(project_dir)
+                instructions_yaml = os.path.join(project_dir, "instructions.yaml")
+
+                selected = []
+                if os.path.isfile(instructions_yaml):
+                        try:
+                                with open(instructions_yaml, "r", encoding="utf-8") as f:
+                                        selected = yaml.safe_load(f) or []
+                        except Exception:
+                                selected = []
+
+                groups = []
+                for name in selected:
+                        name = str(name).strip()
+                        if not name:
+                                continue
+                        try:
+                                instr = merge_yaml_rules(self.working_directory, [name], allow_cutscenes)
+                        except Exception:
+                                instr = {}
+                        filenames = wp.filenames_for_instructions(version, instr, manifest)
+                        groups.append((name, filenames))
+                return groups
+
+        def _add_sound_group(self, layout, name, filenames, meta_rows):
+                header = QPushButton()
+                header.setCheckable(True)
+                header.setChecked(True)
+                header.setStyleSheet(
+                        "QPushButton { text-align: left; padding: 4px 6px; font-weight: bold; "
+                        "background-color: #2a2a2a; border: none; }"
+                )
+                container = QWidget()
+                vbox = QVBoxLayout(container)
+                vbox.setContentsMargins(14, 0, 0, 4)
+                vbox.setSpacing(1)
+
+                for filename in filenames:
+                        row = meta_rows.get(filename)
+                        if row is None:
+                                continue
+                        vbox.addWidget(self._make_row_button(filename, row))
+
+                record = {"name": name, "filenames": filenames, "header": header, "container": container}
+                self._groups.append(record)
+
+                def toggle(checked, rec=record):
+                        rec["container"].setVisible(checked)
+                        self._set_group_header(rec)
+                header.toggled.connect(toggle)
+
+                layout.addWidget(header)
+                layout.addWidget(container)
+                self._set_group_header(record)
+
+        def _make_row_button(self, filename, row):
+                mod_path = os.path.join(self._modified_dir, filename)
+                has_mod = os.path.isfile(mod_path)
+                btn = QPushButton(row["compact_name"])
+                btn.setToolTip(row["display_name"])
+                btn.setCheckable(True)
+                btn.setIcon(self._status_icon(has_mod))
+                btn.setStyleSheet("QPushButton { text-align: left; padding: 3px 6px; }")
+                btn.clicked.connect(lambda _=False, fn=filename: self.select_sound(fn))
+                self._row_group.addButton(btn)
+                self._row_buttons.setdefault(filename, []).append(btn)
+                self._row_meta.setdefault(filename, {
+                        "original_size": row["original_size"],
+                        "orig_path": os.path.join(self._original_dir, filename),
+                        "mod_path": mod_path,
+                        "keys": self._manifest[filename],
+                })
+                return btn
+
+        def _set_group_header(self, record):
+                arrow = "\u25BC" if record["header"].isChecked() else "\u25B6"
+                total = len(record["filenames"])
+                modified = sum(1 for f in record["filenames"]
+                               if os.path.isfile(os.path.join(self._modified_dir, f)))
+                record["header"].setText(f"{arrow} {record['name']} - {modified}/{total}")
+
+        def _update_group_counts(self):
+                for record in getattr(self, "_groups", []):
+                        self._set_group_header(record)
+
+        def _update_count_label(self):
+                if not hasattr(self, "count_label"):
+                        return
+                total = len(self._row_meta)
+                modified = sum(1 for meta in self._row_meta.values() if os.path.isfile(meta["mod_path"]))
+                self.count_label.setText(f"{modified}/{total} replaced")
+
+        def select_sound(self, filename):
+                if filename not in self._row_meta:
+                        return
+                self.selected_filename = filename
+                meta = self._row_meta[filename]
+                has_mod = os.path.isfile(meta["mod_path"])
+
+                buttons = self._row_buttons.get(filename, [])
+                if buttons and not any(b.isChecked() for b in buttons):
+                        buttons[0].setChecked(True)
+
+                # Default to Modified when a replacement exists, else Original.
+                # (Does not trigger playback.)
+                self.radio_original.blockSignals(True)
+                self.radio_modified.blockSignals(True)
+                self.radio_modified.setEnabled(has_mod)
+                if has_mod:
+                        self.radio_modified.setChecked(True)
+                        self._source = "modified"
+                else:
+                        self.radio_original.setChecked(True)
+                        self._source = "original"
+                self.radio_original.blockSignals(False)
+                self.radio_modified.blockSignals(False)
+
+                self.player_panel.setVisible(True)
+                self._load_media(autoplay=False)
+
+        def _set_source(self, source):
+                # Only switches which version will play; it does not auto-play.
+                self._source = source
+                if self.selected_filename:
+                        self._load_media(autoplay=False)
+
+        def _load_media(self, autoplay=False):
+                if not self.selected_filename:
+                        return
+                meta = self._row_meta[self.selected_filename]
+                if self._source == "modified" and os.path.isfile(meta["mod_path"]):
+                        path = meta["mod_path"]
+                else:
+                        path = meta["orig_path"]
+                self.media_player.stop()
+                self.media_player.setSource(QUrl.fromLocalFile(os.path.abspath(path)))
+                self._update_time_label()
+                if autoplay:
+                        self.media_player.play()
+
+        @staticmethod
+        def _format_time(ms):
+                if ms < 0:
+                        ms = 0
+                return f"{ms / 1000:.2f}s"
+
+        def _update_time_label(self):
+                cur = self.media_player.position()
+                dur = self.media_player.duration()
+                self.time_label.setText(f"{self._format_time(cur)} / {self._format_time(dur)}")
+
+        def _on_position_changed(self, position):
+                if not self.seek_slider.isSliderDown():
+                        self.seek_slider.setValue(position)
+                self._update_time_label()
+
+        def _on_duration_changed(self, duration):
+                self.seek_slider.setRange(0, duration)
+                self._update_time_label()
+
+        def _refresh_row_icon(self, filename):
+                if filename not in self._row_meta:
+                        return
+                has_mod = os.path.isfile(self._row_meta[filename]["mod_path"])
+                for btn in self._row_buttons.get(filename, []):
+                        btn.setIcon(self._status_icon(has_mod))
+
+        def _replace_selected(self):
+                if not self.selected_filename:
+                        return
+                filename = self.selected_filename
+                stem = os.path.splitext(filename)[0]
+                meta = self._row_meta[filename]
+                keys = meta["keys"]
+                # Always compare against the SD slot size, regardless of SD/HD.
+                sd_size = wp.sd_slot_size(keys)
+
+                file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement WAV", "", "WAV Files (*.wav)")
+                if not file_path:
+                        return
+
+                try:
+                        with open(file_path, "rb") as f:
+                                wav_bytes = f.read()
+                        rwav_bytes = rwav_converter.wav_bytes_to_rwav(wav_bytes)
+                except Exception as e:
+                        QMessageBox.critical(self, "Invalid WAV",
+                                f"Could not read that WAV (must be 16-bit PCM):\n{e}")
+                        return
+
+                # Too big: offer the crop tool to trim it down to a fitting region.
+                if len(rwav_bytes) > sd_size:
+                        try:
+                                sample_rate, channels, total_samples = rwav_converter.wav_info(wav_bytes)
+                        except Exception as e:
+                                QMessageBox.critical(self, "Invalid WAV", f"Could not read that WAV:\n{e}")
+                                return
+                        max_samples = wp.max_samples_for_size(sd_size, channels)
+                        if max_samples <= 0:
+                                QMessageBox.warning(self, "Too Large",
+                                        "This sound cannot fit the original even when trimmed.")
+                                return
+                        dialog = CropDialog(wav_bytes, max_samples, sample_rate, total_samples, self)
+                        if dialog.exec() != QDialog.Accepted or dialog.result_wav is None:
+                                return
+                        wav_bytes = dialog.result_wav
+                        try:
+                                rwav_bytes = rwav_converter.wav_bytes_to_rwav(wav_bytes)
+                        except Exception as e:
+                                QMessageBox.critical(self, "Error", f"Could not encode the trimmed sound:\n{e}")
+                                return
+                        if len(rwav_bytes) > sd_size:
+                                QMessageBox.warning(self, "Still Too Large",
+                                        "The trimmed sound still does not fit. Trim it shorter.")
+                                return
+
+                project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
+                modified_dir = os.path.join(project_dir, wp.MODIFIED_DIR)
+                os.makedirs(modified_dir, exist_ok=True)
+                try:
+                        # The WAV (for playback) and the pre-encoded ADPCM rwav (for patching).
+                        with open(meta["mod_path"], "wb") as f:
+                                f.write(wav_bytes)
+                        wp.save_modified_rwav(project_dir, stem, keys, rwav_bytes)
+                except Exception as e:
+                        QMessageBox.critical(self, "Error", f"Failed to save replacement:\n{e}")
+                        return
+
+                self._refresh_row_icon(filename)
+                self._update_count_label()
+                self._update_group_counts()
+                self.radio_modified.blockSignals(True)
+                self.radio_modified.setEnabled(True)
+                self.radio_modified.setChecked(True)
+                self.radio_modified.blockSignals(False)
+                self._source = "modified"
+                self._load_media(autoplay=False)
+                self.update_project_buttons_state()
 
         def setup_project(self):
                 # Clear both lists
@@ -1900,7 +2151,7 @@ class WZSPI_MainWindow(QMainWindow):
                 project_path = os.path.join(self.working_directory, "Projects", self.project_name)
                 instructions_yaml_path = os.path.join(project_path, "instructions.yaml")
 
-                # Read selected instructions from project
+                # Read selected instructions from project (ORDER MATTERS -> keep a list).
                 selected_instructions = []
                 if os.path.exists(instructions_yaml_path):
                         try:
@@ -1910,8 +2161,14 @@ class WZSPI_MainWindow(QMainWindow):
                                 QMessageBox.critical(self, "Error", f"Failed to load instructions.yaml:\n{e}")
                                 return
 
-                # Normalize selected instructions (in case someone edited it)
-                selected_set = set(item.strip() for item in selected_instructions)
+                # Ordered, de-duplicated list of selected names.
+                selected_order = []
+                seen = set()
+                for item in selected_instructions:
+                        name = str(item).strip()
+                        if name and name not in seen:
+                                seen.add(name)
+                                selected_order.append(name)
 
                 # All instruction files
                 if not os.path.exists(instructions_path):
@@ -1926,14 +2183,14 @@ class WZSPI_MainWindow(QMainWindow):
                         for f in yaml_files
                 }
 
-                # Remove invalid entries from instructions.yaml
-                filtered_instructions = [name for name in selected_set if name in valid_set]
+                # Keep only valid entries, preserving the saved order.
+                filtered_instructions = [name for name in selected_order if name in valid_set]
 
-                # Rewrite instructions.yaml if it changed
-                if set(filtered_instructions) != selected_set:
+                # Rewrite instructions.yaml if it changed (keep the order).
+                if filtered_instructions != selected_order:
                         try:
                                 with open(instructions_yaml_path, "w", encoding="utf-8") as f:
-                                        yaml.safe_dump(sorted(filtered_instructions), f)
+                                        yaml.safe_dump(filtered_instructions, f, sort_keys=False, allow_unicode=True)
                         except Exception as e:
                                 QMessageBox.critical(self, "Error", f"Failed to update instructions.yaml:\n{e}")
                                 return
@@ -1942,18 +2199,40 @@ class WZSPI_MainWindow(QMainWindow):
                         QMessageBox.information(self, "No Files", "No YAML files found in Instructions.")
                         return
 
-                # Split between project list and available options
-                for file in yaml_files:
-                        name_no_ext = os.path.splitext(file)[0]
-                        formatted_name = name_no_ext.replace("_", " ").title()
+                selected_set = set(filtered_instructions)
 
-                        if formatted_name in selected_set:
-                                self.ui.list_project.addItem(formatted_name)
-                        else:
+                # Project list: in the saved order.
+                for name in filtered_instructions:
+                        self.ui.list_project.addItem(name)
+
+                # Options list: the remaining instruction files, in folder order.
+                for file in yaml_files:
+                        formatted_name = os.path.splitext(file)[0].replace("_", " ").title()
+                        if formatted_name not in selected_set:
                                 self.ui.list_options.addItem(formatted_name)
 
 
+        def _sd_wzsound_file(self):
+                return wp.wzsound_source_path(self.working_directory, "SD")
+
+        def _hd_wzsound_file(self):
+                return wp.wzsound_source_path(self.working_directory, "HD")
+
+        def _has_wzsound(self, version):
+                path = self._sd_wzsound_file() if version == "SD" else self._hd_wzsound_file()
+                return os.path.exists(path)
+
+        def _has_any_wzsound(self):
+                return self._has_wzsound("SD") or self._has_wzsound("HD")
+
         def update_project_buttons_state(self):
+                has_any_wzsound = self._has_any_wzsound()
+
+                # Gate top-level actions on having at least one WZSound uploaded.
+                self.ui.button_create_project.setEnabled(has_any_wzsound)
+                self.ui.button_load_project.setEnabled(has_any_wzsound)
+                self.ui.button_convert_project.setEnabled(has_any_wzsound)
+
                 is_enabled = bool(self.project_name) and bool(self.working_directory)
 
                 self.ui.button_move.setEnabled(is_enabled)
@@ -1963,15 +2242,18 @@ class WZSPI_MainWindow(QMainWindow):
                         project_name = self.project_name
 
                         # Paths
-                        brwsd_path = os.path.join(working_directory, "Projects", project_name, "your_project.brwsd")
+                        original_dir = os.path.join(working_directory, "Projects", project_name, wp.ORIGINAL_DIR)
+                        modified_dir = os.path.join(working_directory, "Projects", project_name, wp.MODIFIED_DIR)
                         instructions_path = os.path.join(working_directory, "Projects", project_name, "instructions.yaml")
                         hd_wzsound_path = os.path.join(working_directory, "Projects", project_name, "ModifiedWZSoundHD", "WZSound.brsar")
                         sd_wzsound_path = os.path.join(working_directory, "Projects", project_name, "ModifiedWZSoundSD", "WZSound.brsar")
-                        patch_path = os.path.join(working_directory, "Releases", project_name, "WZSoundPatchInstructions", "wzsound_instructions.patch")
 
                         # Existence checks
-                        brwsd_exists = os.path.exists(brwsd_path)
-                        patch_exists = os.path.exists(patch_path)
+                        sounds_exist = bool(wd.load_manifest(original_dir))
+                        rwav_dir = os.path.join(working_directory, "Projects", project_name, wp.MODIFIED_RWAV_DIR)
+                        has_modified = os.path.isdir(rwav_dir) and any(
+                                f.lower().endswith(".rwav") for f in os.listdir(rwav_dir)
+                        )
                         hd_exists = os.path.exists(hd_wzsound_path)
                         sd_exists = os.path.exists(sd_wzsound_path)
 
@@ -1982,12 +2264,9 @@ class WZSPI_MainWindow(QMainWindow):
                                         if content and content != "[]":
                                                 instructions_exists = True
 
-                        self.ui.button_load_brwsd_folder.setEnabled(brwsd_exists)
-                        self.ui.patch_hd.setEnabled(brwsd_exists)
-                        self.ui.button_create_wzsound.setEnabled(brwsd_exists)
-
-                        self.ui.button_load_instructions_folder.setEnabled(patch_exists)
-                        self.ui.patch_sd.setEnabled(patch_exists)
+                        self.ui.button_load_brwsd_folder.setEnabled(sounds_exist)
+                        self.ui.patch_hd.setEnabled(sounds_exist and has_modified and self._has_wzsound("HD"))
+                        self.ui.patch_sd.setEnabled(sounds_exist and has_modified and self._has_wzsound("SD"))
                         self.ui.load_sd.setEnabled(sd_exists)
                         self.ui.load_hd.setEnabled(hd_exists)
 
@@ -1997,12 +2276,10 @@ class WZSPI_MainWindow(QMainWindow):
                         # Disable all dependent buttons if project_name or working_directory is None
                         self.ui.button_load_brwsd_folder.setEnabled(False)
                         self.ui.patch_hd.setEnabled(False)
-                        self.ui.button_load_instructions_folder.setEnabled(False)
                         self.ui.patch_sd.setEnabled(False)
                         self.ui.load_sd.setEnabled(False)
                         self.ui.load_hd.setEnabled(False)
                         self.ui.button_create_brwsd.setEnabled(False)
-                        self.ui.button_create_wzsound.setEnabled(False)
 
 if __name__ == "__main__":
         app = QApplication(sys.argv)

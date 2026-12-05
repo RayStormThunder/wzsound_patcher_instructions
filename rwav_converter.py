@@ -1,0 +1,595 @@
+"""Standalone RWAV <-> WAV converter.
+
+This is a self-contained utility (not wired into the patcher yet).  It can:
+
+* Decode an NW4R ``RWAV`` file (PCM8, PCM16 or DSP-ADPCM) to a standard
+  16-bit PCM ``.wav``.
+* Encode a 16-bit PCM ``.wav`` back into an ``RWAV`` (DSP-ADPCM by default,
+  or lossless PCM16 with ``--pcm16``).
+
+The RWAV binary layout follows BrawlCrate's ``RWAV.cs``:
+
+    RWAV (0x20)  : NW4RCommonHeader + info/data offset+length
+    INFO         : 'INFO' + size + WaveInfo + channel table + per-channel
+                   ChannelInfo + (for ADPCM) ADPCMInfo
+    DATA         : 'DATA' + size + per-channel sample data (0x20 aligned)
+
+DSP-ADPCM is the Nintendo GameCube/Wii 4-bit ADPCM codec: 8-byte frames whose
+first byte is ``(coef_index << 4) | scale_exponent`` followed by 14 signed
+4-bit samples.  Decoding is exact; encoding simulates the decoder per sample so
+the output is always a valid, drift-free stream.
+
+Usage:
+    python rwav_converter.py decode  input.rwav  output.wav
+    python rwav_converter.py encode  input.wav   output.rwav [--pcm16] [--loop N]
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import struct
+import sys
+import wave
+from dataclasses import dataclass, field
+
+# Encoding ids (AudioFormatInfo._encoding)
+ENC_PCM8 = 0
+ENC_PCM16 = 1
+ENC_ADPCM = 2
+
+SAMPLES_PER_FRAME = 14
+NIBBLES_PER_FRAME = 16
+BYTES_PER_FRAME = 8
+
+
+def _clamp16(value: int) -> int:
+    if value > 32767:
+        return 32767
+    if value < -32768:
+        return -32768
+    return value
+
+
+def _clamp_short(value: int) -> int:
+    return max(-32768, min(32767, int(value)))
+
+
+def _align(value: int, alignment: int) -> int:
+    rem = value % alignment
+    return value if rem == 0 else value + (alignment - rem)
+
+
+def nibbles_from_samples(num_samples: int) -> int:
+    """ADPCM nibble count for a sample count (BrawlCrate WaveInfo.Set)."""
+    return (8 * num_samples + 16) // 7
+
+
+def samples_from_nibbles(nibbles: int) -> int:
+    """Sample count for an ADPCM nibble count (BrawlCrate WaveInfo.Get)."""
+    return nibbles // 16 * 14 + (nibbles % 16 - 2)
+
+
+# --------------------------------------------------------------------------- #
+# Parsed representation                                                        #
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class ChannelData:
+    coefs: list = field(default_factory=lambda: [0] * 16)  # 8 (c1,c2) pairs
+    ps: int = 0
+    yn1: int = 0
+    yn2: int = 0
+    lps: int = 0
+    lyn1: int = 0
+    lyn2: int = 0
+    samples: list = field(default_factory=list)            # decoded int16 PCM
+
+
+@dataclass
+class RwavSound:
+    encoding: int = ENC_ADPCM
+    looped: int = 0
+    sample_rate: int = 32000
+    loop_start: int = 0
+    num_samples: int = 0
+    channels: list = field(default_factory=list)           # list[ChannelData]
+
+
+# --------------------------------------------------------------------------- #
+# DSP-ADPCM codec                                                              #
+# --------------------------------------------------------------------------- #
+
+def decode_dsp_adpcm(data: bytes, start: int, num_samples: int, coefs, yn1=0, yn2=0):
+    out = []
+    hist1, hist2 = yn1, yn2
+    pos = start
+    produced = 0
+    while produced < num_samples:
+        header = data[pos]
+        pos += 1
+        scale = 1 << (header & 0x0F)
+        coef_index = (header >> 4) & 0x0F
+        c1 = coefs[coef_index * 2]
+        c2 = coefs[coef_index * 2 + 1]
+        for s in range(SAMPLES_PER_FRAME):
+            if produced >= num_samples:
+                break
+            if s % 2 == 0:
+                nibble = (data[pos] >> 4) & 0x0F
+            else:
+                nibble = data[pos] & 0x0F
+                pos += 1
+            if nibble >= 8:
+                nibble -= 16
+            value = (((nibble * scale) << 11) + 1024 + c1 * hist1 + c2 * hist2) >> 11
+            value = _clamp16(value)
+            hist2 = hist1
+            hist1 = value
+            out.append(value)
+            produced += 1
+        # Advance past the trailing byte of a frame that ended on an even sample.
+        if produced < num_samples and (num_samples - (produced - 0)) and False:
+            pass
+    return out
+
+
+def _encode_frame(frame_samples, hist1, hist2, coef_pairs):
+    """Pick the (coef, scale, nibbles) that best reproduce one frame.
+
+    Returns (header_byte, data_bytes(7), new_hist1, new_hist2).
+    """
+    best = None
+    for coef_index, (c1, c2) in enumerate(coef_pairs):
+        # Pick a starting scale from the largest residual for this predictor.
+        max_residual = 0
+        h1, h2 = hist1, hist2
+        for target in frame_samples:
+            predictor = (c1 * h1 + c2 * h2) >> 11
+            residual = target - predictor
+            if abs(residual) > abs(max_residual):
+                max_residual = residual
+            h2 = h1
+            h1 = target  # rough history for scale estimation
+        scale = 0
+        limit = abs(max_residual)
+        while scale < 15 and limit > 7:
+            scale += 1
+            limit >>= 1
+
+        for trial_scale in (scale, min(scale + 1, 15), max(scale - 1, 0)):
+            h1, h2 = hist1, hist2
+            nibbles = []
+            error = 0
+            step = (1 << trial_scale) << 11
+            for target in frame_samples:
+                predictor = c1 * h1 + c2 * h2
+                base = (target << 11) - 1024 - predictor
+                nibble = int(round(base / step)) if step else 0
+                if nibble < -8:
+                    nibble = -8
+                elif nibble > 7:
+                    nibble = 7
+                value = (((nibble * (1 << trial_scale)) << 11) + 1024 + predictor) >> 11
+                value = _clamp16(value)
+                error += (value - target) * (value - target)
+                h2 = h1
+                h1 = value
+                nibbles.append(nibble & 0x0F)
+            if best is None or error < best[0]:
+                best = (error, coef_index, trial_scale, nibbles, h1, h2)
+
+    _err, coef_index, scale, nibbles, new_h1, new_h2 = best
+    while len(nibbles) < SAMPLES_PER_FRAME:
+        nibbles.append(0)
+    header = ((coef_index & 0x0F) << 4) | (scale & 0x0F)
+    body = bytes(((nibbles[2 * k] << 4) | nibbles[2 * k + 1]) for k in range(7))
+    return header, body, new_h1, new_h2
+
+
+def encode_dsp_adpcm(samples, coefs):
+    """Encode PCM16 samples to DSP-ADPCM bytes using the given 16-short coefs."""
+    coef_pairs = [(coefs[i * 2], coefs[i * 2 + 1]) for i in range(8)]
+    out = bytearray()
+    hist1 = hist2 = 0
+    first_header = 0
+    for start in range(0, len(samples), SAMPLES_PER_FRAME):
+        frame = samples[start:start + SAMPLES_PER_FRAME]
+        header, body, hist1, hist2 = _encode_frame(frame, hist1, hist2, coef_pairs)
+        if start == 0:
+            first_header = header
+        out.append(header)
+        out.extend(body)
+    return bytes(out), first_header
+
+
+def compute_coefficients(samples):
+    """Build 8 predictor pairs (16 shorts) for a channel.
+
+    Uses the optimal global order-2 linear predictor plus a spread of fixed
+    predictors; the per-frame search chooses the best for each frame.
+    """
+    r0 = r1 = r2 = 0
+    prev1 = prev2 = 0
+    for x in samples:
+        r0 += x * x
+        r1 += x * prev1
+        r2 += x * prev2
+        prev2 = prev1
+        prev1 = x
+
+    pairs = [
+        (0, 0),
+        (2048, 0),
+        (0, 2048),
+        (4096, -2048),
+        (3072, -1536),
+        (2048, -1024),
+    ]
+
+    det = r0 * r0 - r1 * r1
+    if r0 > 0 and det != 0:
+        a1 = (r1 * r0 - r2 * r1) / det
+        a2 = (r0 * r2 - r1 * r1) / det
+        pairs.append((_clamp_short(round(a1 * 2048)), _clamp_short(round(a2 * 2048))))
+        pairs.append((_clamp_short(round((r1 / r0) * 2048)), 0))
+    else:
+        pairs.append((2048, 0))
+        pairs.append((0, 0))
+
+    pairs = pairs[:8]
+    while len(pairs) < 8:
+        pairs.append((0, 0))
+
+    coefs = []
+    for c1, c2 in pairs:
+        coefs.append(c1)
+        coefs.append(c2)
+    return coefs
+
+
+# --------------------------------------------------------------------------- #
+# RWAV parsing                                                                 #
+# --------------------------------------------------------------------------- #
+
+def _u16(b, o):
+    return struct.unpack_from(">H", b, o)[0]
+
+
+def _s16(b, o):
+    return struct.unpack_from(">h", b, o)[0]
+
+
+def _u32(b, o):
+    return struct.unpack_from(">I", b, o)[0]
+
+
+def _s32(b, o):
+    return struct.unpack_from(">i", b, o)[0]
+
+
+def read_rwav(data: bytes) -> RwavSound:
+    if data[:4] != b"RWAV":
+        raise ValueError("Not an RWAV file (missing 'RWAV' magic).")
+
+    info_off = _u32(data, 0x10)
+    data_off = _u32(data, 0x18)
+
+    wi = info_off + 8  # WaveInfo base; offsets inside WaveInfo are relative to it.
+    encoding = data[wi + 0]
+    looped = data[wi + 1]
+    channels = data[wi + 2]
+    sample_rate = _u16(data, wi + 4)
+    loop_start = _s32(data, wi + 8)
+    nibbles = _s32(data, wi + 0x0C)
+    channel_table_off = _u32(data, wi + 0x10)
+
+    if encoding == ENC_ADPCM:
+        num_samples = samples_from_nibbles(nibbles)
+    else:
+        num_samples = nibbles
+
+    sound = RwavSound(
+        encoding=encoding,
+        looped=looped,
+        sample_rate=sample_rate,
+        loop_start=loop_start,
+        num_samples=num_samples,
+    )
+
+    sample_base = data_off + 8  # DATA block content
+    for c in range(channels):
+        channel_info_off = _u32(data, wi + channel_table_off + c * 4)
+        ci = wi + channel_info_off
+        channel_data_off = _s32(data, ci + 0x00)
+        adpcm_info_off = _s32(data, ci + 0x04)
+
+        chan = ChannelData()
+        start = sample_base + channel_data_off
+
+        if encoding == ENC_ADPCM:
+            ai = wi + adpcm_info_off
+            chan.coefs = [_s16(data, ai + 2 * i) for i in range(16)]
+            chan.ps = _s16(data, ai + 0x22)
+            chan.yn1 = _s16(data, ai + 0x24)
+            chan.yn2 = _s16(data, ai + 0x26)
+            chan.lps = _s16(data, ai + 0x28)
+            chan.lyn1 = _s16(data, ai + 0x2A)
+            chan.lyn2 = _s16(data, ai + 0x2C)
+            chan.samples = decode_dsp_adpcm(data, start, num_samples, chan.coefs,
+                                            chan.yn1, chan.yn2)
+        elif encoding == ENC_PCM16:
+            chan.samples = [_s16(data, start + 2 * i) for i in range(num_samples)]
+        elif encoding == ENC_PCM8:
+            chan.samples = []
+            for i in range(num_samples):
+                v = data[start + i]
+                if v >= 128:
+                    v -= 256
+                chan.samples.append(v << 8)
+        else:
+            raise ValueError(f"Unsupported RWAV encoding: {encoding}")
+
+        sound.channels.append(chan)
+
+    return sound
+
+
+# --------------------------------------------------------------------------- #
+# RWAV building                                                                #
+# --------------------------------------------------------------------------- #
+
+def build_rwav(sound: RwavSound) -> bytes:
+    channels = sound.channels
+    num_channels = len(channels)
+    num_samples = sound.num_samples
+    encoding = sound.encoding
+
+    # --- Encode / lay out per-channel sample data ---
+    channel_blobs = []
+    adpcm_meta = []  # (coefs, ps, yn1, yn2, lps, lyn1, lyn2)
+    if encoding == ENC_ADPCM:
+        for chan in channels:
+            coefs = chan.coefs if any(chan.coefs) else compute_coefficients(chan.samples)
+            blob, first_header = encode_dsp_adpcm(chan.samples, coefs)
+            channel_blobs.append(blob)
+            adpcm_meta.append((coefs, first_header, 0, 0, 0, 0, 0))
+    elif encoding == ENC_PCM16:
+        for chan in channels:
+            channel_blobs.append(b"".join(struct.pack(">h", _clamp16(s)) for s in chan.samples))
+    elif encoding == ENC_PCM8:
+        for chan in channels:
+            channel_blobs.append(bytes((_clamp16(s) >> 8) & 0xFF for s in chan.samples))
+    else:
+        raise ValueError(f"Unsupported encoding for build: {encoding}")
+
+    # --- INFO layout (offsets relative to WaveInfo start) ---
+    wave_info_size = 0x1C
+    table_off = wave_info_size                       # 0x1C
+    table_size = num_channels * 4
+    channel_info_off = table_off + table_size
+    channel_info_size = 0x1C
+    adpcm_info_size = 0x30 if encoding == ENC_ADPCM else 0
+
+    channel_info_offsets = []
+    adpcm_info_offsets = []
+    cursor = channel_info_off
+    for _c in range(num_channels):
+        channel_info_offsets.append(cursor)
+        cursor += channel_info_size
+    for _c in range(num_channels):
+        adpcm_info_offsets.append(cursor if encoding == ENC_ADPCM else 0)
+        cursor += adpcm_info_size
+
+    info_content_size = cursor  # size of WaveInfo region (relative bytes)
+
+    # INFO block = 8-byte header + info_content, then pad so DATA aligns to 0x20.
+    info_block_unpadded = 8 + info_content_size
+    info_off = 0x20
+    data_off = _align(info_off + info_block_unpadded, 0x20)
+    info_length = data_off - info_off
+    wave_info_start = info_off + 8
+    data_location = data_off - wave_info_start  # points to DATA block from WaveInfo
+
+    # --- Channel sample offsets within DATA content ---
+    channel_data_offsets = []
+    off = 0
+    for blob in channel_blobs:
+        channel_data_offsets.append(off)
+        off += len(blob)
+    data_content = b"".join(channel_blobs)
+
+    data_block_unpadded = 8 + len(data_content)
+    data_length = _align(data_block_unpadded, 0x20)
+    file_size = data_off + data_length
+
+    # --- Assemble INFO ---
+    info = bytearray(info_length)
+    struct.pack_into(">4sI", info, 0, b"INFO", info_length)
+    w = 8  # WaveInfo start within info bytearray
+    nibbles = nibbles_from_samples(num_samples) if encoding == ENC_ADPCM else num_samples
+    info[w + 0] = encoding
+    info[w + 1] = 1 if sound.looped else 0
+    info[w + 2] = num_channels
+    info[w + 3] = 0
+    struct.pack_into(">H", info, w + 4, sound.sample_rate & 0xFFFF)
+    info[w + 6] = 0  # data location type: offset
+    info[w + 7] = 0
+    struct.pack_into(">i", info, w + 8, sound.loop_start if sound.looped else 0)
+    struct.pack_into(">i", info, w + 0x0C, nibbles)
+    struct.pack_into(">I", info, w + 0x10, table_off)
+    struct.pack_into(">I", info, w + 0x14, data_location)
+    struct.pack_into(">I", info, w + 0x18, 0)
+
+    for c in range(num_channels):
+        struct.pack_into(">I", info, w + table_off + c * 4, channel_info_offsets[c])
+
+    for c in range(num_channels):
+        ci = w + channel_info_offsets[c]
+        struct.pack_into(">i", info, ci + 0x00, channel_data_offsets[c])
+        struct.pack_into(">i", info, ci + 0x04, adpcm_info_offsets[c] if encoding == ENC_ADPCM else 0)
+        for k, vol_off in enumerate((0x08, 0x0C, 0x10, 0x14)):
+            struct.pack_into(">i", info, ci + vol_off, 1)
+        struct.pack_into(">i", info, ci + 0x18, 0)
+
+    if encoding == ENC_ADPCM:
+        for c in range(num_channels):
+            coefs, ps, yn1, yn2, lps, lyn1, lyn2 = adpcm_meta[c]
+            ai = w + adpcm_info_offsets[c]
+            for i in range(16):
+                struct.pack_into(">h", info, ai + 2 * i, _clamp_short(coefs[i]))
+            struct.pack_into(">H", info, ai + 0x20, 0)          # gain
+            struct.pack_into(">h", info, ai + 0x22, ps)         # predictor/scale
+            struct.pack_into(">h", info, ai + 0x24, yn1)
+            struct.pack_into(">h", info, ai + 0x26, yn2)
+            struct.pack_into(">h", info, ai + 0x28, lps)
+            struct.pack_into(">h", info, ai + 0x2A, lyn1)
+            struct.pack_into(">h", info, ai + 0x2C, lyn2)
+            struct.pack_into(">h", info, ai + 0x2E, 0)          # pad
+
+    # --- Assemble DATA ---
+    data_block = bytearray(data_length)
+    struct.pack_into(">4sI", data_block, 0, b"DATA", data_length)
+    data_block[8:8 + len(data_content)] = data_content
+
+    # --- Assemble RWAV header ---
+    header = bytearray(0x20)
+    struct.pack_into(">4sHHIHH", header, 0, b"RWAV", 0xFEFF, 0x0102, file_size, 0x20, 2)
+    struct.pack_into(">IIII", header, 0x10, info_off, info_length, data_off, data_length)
+
+    return bytes(header) + bytes(info) + bytes(data_block)
+
+
+# --------------------------------------------------------------------------- #
+# WAV I/O                                                                      #
+# --------------------------------------------------------------------------- #
+
+def _write_wav(sound: RwavSound, dst) -> None:
+    num_channels = len(sound.channels)
+    num_samples = sound.num_samples
+
+    interleaved = bytearray()
+    for i in range(num_samples):
+        for chan in sound.channels:
+            s = chan.samples[i] if i < len(chan.samples) else 0
+            interleaved += struct.pack("<h", _clamp16(s))
+
+    with wave.open(dst, "wb") as w:
+        w.setnchannels(num_channels)
+        w.setsampwidth(2)
+        w.setframerate(sound.sample_rate)
+        w.writeframes(bytes(interleaved))
+
+
+def rwav_bytes_to_wav(rwav_bytes: bytes, wav_path: str) -> None:
+    _write_wav(read_rwav(rwav_bytes), wav_path)
+
+
+def rwav_to_wav_bytes(rwav_bytes: bytes) -> bytes:
+    """Decode an RWAV (bytes) to a 16-bit PCM WAV (bytes)."""
+    buf = io.BytesIO()
+    _write_wav(read_rwav(rwav_bytes), buf)
+    return buf.getvalue()
+
+
+def _read_wav(src):
+    with wave.open(src, "rb") as w:
+        num_channels = w.getnchannels()
+        sample_width = w.getsampwidth()
+        sample_rate = w.getframerate()
+        num_samples = w.getnframes()
+        raw = w.readframes(num_samples)
+
+    if sample_width != 2:
+        raise ValueError("Only 16-bit PCM WAV input is supported.")
+
+    channels = [ChannelData() for _ in range(num_channels)]
+    for i in range(num_samples):
+        base = i * num_channels * 2
+        for c in range(num_channels):
+            channels[c].samples.append(struct.unpack_from("<h", raw, base + c * 2)[0])
+    return sample_rate, num_samples, channels
+
+
+def _build_from_wav(src, encoding: int, loop_start: int) -> bytes:
+    sample_rate, num_samples, channels = _read_wav(src)
+    sound = RwavSound(
+        encoding=encoding,
+        looped=1 if loop_start >= 0 else 0,
+        sample_rate=sample_rate,
+        loop_start=loop_start if loop_start >= 0 else 0,
+        num_samples=num_samples,
+        channels=channels,
+    )
+    return build_rwav(sound)
+
+
+def wav_to_rwav_bytes(wav_path: str, encoding: int = ENC_ADPCM, loop_start: int = -1) -> bytes:
+    return _build_from_wav(wav_path, encoding, loop_start)
+
+
+def wav_bytes_to_rwav(wav_bytes: bytes, encoding: int = ENC_ADPCM, loop_start: int = -1) -> bytes:
+    """Encode a WAV (bytes) into an RWAV (bytes)."""
+    return _build_from_wav(io.BytesIO(wav_bytes), encoding, loop_start)
+
+
+def wav_info(wav_bytes: bytes):
+    """Return ``(sample_rate, channels, num_samples)`` for a WAV (bytes)."""
+    sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+    return sample_rate, len(channels), num_samples
+
+
+def crop_wav_bytes(wav_bytes: bytes, start: int, length: int) -> bytes:
+    """Return a WAV (bytes) containing only samples ``[start, start+length)``."""
+    sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+    start = max(0, min(start, num_samples))
+    end = max(start, min(start + length, num_samples))
+    for chan in channels:
+        chan.samples = chan.samples[start:end]
+    sound = RwavSound(
+        encoding=ENC_PCM16,
+        sample_rate=sample_rate,
+        num_samples=end - start,
+        channels=channels,
+    )
+    buf = io.BytesIO()
+    _write_wav(sound, buf)
+    return buf.getvalue()
+
+
+# --------------------------------------------------------------------------- #
+# CLI                                                                          #
+# --------------------------------------------------------------------------- #
+
+def main(argv):
+    parser = argparse.ArgumentParser(description="Convert between RWAV and WAV.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_dec = sub.add_parser("decode", help="RWAV -> WAV")
+    p_dec.add_argument("input")
+    p_dec.add_argument("output")
+
+    p_enc = sub.add_parser("encode", help="WAV -> RWAV")
+    p_enc.add_argument("input")
+    p_enc.add_argument("output")
+    p_enc.add_argument("--pcm16", action="store_true", help="Store lossless PCM16 instead of ADPCM")
+    p_enc.add_argument("--loop", type=int, default=-1, help="Loop start sample (enables looping)")
+
+    args = parser.parse_args(argv)
+
+    if args.command == "decode":
+        with open(args.input, "rb") as f:
+            rwav_bytes_to_wav(f.read(), args.output)
+        print(f"Decoded {args.input} -> {args.output}")
+    elif args.command == "encode":
+        encoding = ENC_PCM16 if args.pcm16 else ENC_ADPCM
+        out = wav_to_rwav_bytes(args.input, encoding=encoding, loop_start=args.loop)
+        with open(args.output, "wb") as f:
+            f.write(out)
+        print(f"Encoded {args.input} -> {args.output} ({len(out)} bytes)")
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

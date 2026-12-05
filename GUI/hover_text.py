@@ -22,24 +22,24 @@ def get_hover_descriptions() -> dict[str, str]:
         """,
 
         "button_convert_project": """
-                <div style='font-size:14pt;'>Convert SD Project</div>
+                <div style='font-size:14pt;'>Convert Modified WZSound to Project</div>
                 <div>
-                        This button lets you convert a previously modified WZSound into a project folder.
-                        Use this if you've already edited a WZSound file in the past and want to bring that work
-                        into the patcher system without starting over.
+                        This button lets you convert a previously modified WZSound (SD or HD) into a project
+                        folder. Use this if you've already edited a WZSound file in the past and want to bring
+                        that work into the patcher system without starting over. The version (SD or HD) is
+                        detected automatically from the file size.
                 </div>
                 <br>
                 <div>
-                        This will also create an 'RWAV Instruction' file which is basically a file that says
-                        what Index and Audio[#] your sounds were found at. It will the automatically make a
-                        BRWSD Project with that information. And unlike '<b>Create SD Project</b>' it will
-                        automatically fill the BRWSD Project with sounds you have already replaced.
+                        It finds your changes by comparing each sound's data hash in your file against the
+                        known original, so no original copy is needed. It then creates an 'RWAV Instruction'
+                        file describing which sounds changed and automatically builds a BRWSD Project already
+                        filled with the sounds you replaced.
                 </div>
                 <br>
                 <div>
-                        From there you can either add more 'RWAV Instruction' files to your project and replace
-                        even more sounds. You could also '<b>Create SD WZSound Patcher Instructions</b>' or
-                        you could '<b>Patch HD WZSound.</b>'
+                        From there you can add more 'RWAV Instruction' files to replace even more sounds, then
+                        '<b>Patch SD WZSound</b>' or '<b>Patch HD WZSound.</b>'
                 </div>
         """,
 
@@ -180,67 +180,35 @@ def get_hover_descriptions() -> dict[str, str]:
         """,
 
         "button_create_brwsd": """
-                <div style='font-size:14pt;'>Create BRWSD</div>
+                <div style='font-size:14pt;'>Setup Project</div>
                 <div>
-                        Creates a new BRWSD file based on the current included RWAV Extraction Instructions.
-                        This will look at the instructions that are included and extract all of those RWAVs
-                        into a file called, 'your_project.brwsd.' You can then open up that file in Brawlcrate.
-                        You can replace sound effects and save the project to come back to later.
+                        Extracts every sound effect from the current RWAV Extraction Instructions and
+                        decodes it to a ".wav" file in the project's "OriginalWavs" folder. It then fills
+                        the list below with one row per sound effect.
                 </div>
                 <br>
                 <div>
-                        Once opened in Brawlcrate, you can listen to all the sound effects and then replace them
-                        with the sound effects you think it should have. It is important to note that SIZE of the
-                        sound effect can not be EQUAL to or GREATER than the sound effect you are replacing.
-                        When you are clicked on a sound effect. You can see a field called, 'Uncompressed Size (Bytes).'
-                        The file you replace it with must have a smaller size than that value.
-                </div>
-                <br>
-                <div>
-                        If you do replace a sound effect with a sound effect that is larger in size than the original,
-                        my program will just not replace that and can even warn you about what sound effects are too large.
+                        For each row you can play the original sound, press "Replace" to swap in your own
+                        ".wav", and play your replacement. A replacement is only accepted if, once encoded
+                        back to ADPCM, it is not larger than the original sound effect.
                 </div>
         """,
 
         "button_load_brwsd_folder": """
-                <div style='font-size:14pt;'>Load BRWSD Folder</div>
+                <div style='font-size:14pt;'>Load Project Folder</div>
                 <div>
-                        This just opens the folder in which, 'your_project.brwsd' lies.
-                </div>
-        """,
-
-        "button_create_wzsound": """
-                <div style='font-size:14pt;'>Create WZSound</div>
-                <div>
-                        This will take whatever sound effects are in, 'your_project.brwsd,' and figure out at
-                        what place in WZSound should that sound effect be inserted. Once it finds where every RWAV
-                        should go. It will create a folder with every RWAV that is modified and not too large along
-                        with an instruction file on where those RWAVs should be inserted at. Once completed, a window
-                        will pop up showing you every RWAV that you haven't edited yet as well as every RWAV that was
-                        too large. If there are any files that were too large, it will allow you to reset those sound effects
-                        back to their original sound effects in the, 'your_project.brwsd,' file.
-                </div>
-                <br>
-                <div>
-                        The goal of this is to be able to easily and quickly patch the WZSound file with only the
-                        RWAVs you are changing and a patch file. After this step is completed, '<b>Patch SD WZSound</b>,'
-                        should be nearly instant.
-                </div>
-        """,
-
-        "button_load_instructions_folder": """
-                <div style='font-size:14pt;'>Load Instructions Folder</div>
-                <div>
-                        This just opens the folder in which, 'WZSoundPatchInstructions' folder lies.
+                        This just opens the project folder (which contains the "OriginalWavs" and
+                        "ModifiedWavs" sound folders).
                 </div>
         """,
 
         "patch_sd": """
                 <div style='font-size:14pt;'>Patch SD WZSound</div>
                 <div>
-                        This will insert the RWAV files from your project directly into the WZSound file
-                        as described by the patch file. Because this does no searching, it should be
-                        incredibly fast.
+                        Re-encodes each of your replaced ".wav" files to an ADPCM RWAV and writes it
+                        directly into a copy of the SD WZSound at the exact offsets from the DataSD sound
+                        table (including every identical copy). Because it does no searching, it is nearly
+                        instant. Any sound larger than the original is skipped.
                 </div>
         """,
 

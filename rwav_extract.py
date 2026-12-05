@@ -7,6 +7,23 @@ import hashlib
 
 from PySide6.QtWidgets import QApplication
 
+import wzsound_data as wd
+
+
+def _progress_callback(progress_ui, label="Extracting"):
+    """Build a progress callback for wzsound_data from a Qt progress UI."""
+    if progress_ui is None:
+        return None
+
+    def _cb(done, total, name):
+        percent = int((done / total) * 100) if total else 0
+        progress_ui.progressBar.setValue(percent)
+        if hasattr(progress_ui, "label_status"):
+            progress_ui.label_status.setText(f"{label}: {name}")
+        QApplication.processEvents()
+
+    return _cb
+
 def delete_duplicate_rwavs(output_folder, progress_ui=None, cancel_flag=None):
     seen = {}
     duplicates_to_delete = []
@@ -328,59 +345,96 @@ def read_project_instructions(filepath, folder_name):
         return []
 
 def setup_extraction(working_directory, current_project, allow_cutscenes=None, progress_ui=None, cancel_flag=None):
+    """Extract the original (unmodified) RWAVs for the project, SD version.
+
+    Data-driven: instead of searching the index files, the sound table in
+    ``DataSD`` tells us the exact byte offset/size of every selected sound,
+    which is read directly from ``ProgramData/WZSound.brsar`` (and the demo
+    ``.brsar`` files for ``Demo`` keys).
+    """
     entries = read_project_instructions(working_directory, current_project)
     instructions = merge_yaml_rules(working_directory, entries, allow_cutscenes)
-    index_folder = os.path.join(working_directory, "IndexesSD")
-    extract_rwav_from_instructions(working_directory, current_project, instructions, index_folder, progress_ui=progress_ui, cancel_flag=cancel_flag)
+
+    program_data = os.path.join(working_directory, "ProgramData")
+    wzsound_path = os.path.join(program_data, "WZSound.brsar")
+    demo_dir = os.path.join(program_data, "demo")
+    output_folder = os.path.join(working_directory, "Projects", current_project, "UnmodifiedRwavsSD")
 
     if progress_ui:
-        progress_ui.generated_text.setText("Removing duplicates...")
+        progress_ui.generated_text.setText("Extracting RWAVs (SD)...")
         progress_ui.progressBar.setValue(0)
         QApplication.processEvents()
 
-    output_folder = os.path.join(working_directory, "Projects", current_project, "UnmodifiedRwavsSD")
-    delete_duplicate_rwavs(output_folder, progress_ui=progress_ui, cancel_flag=cancel_flag)
+    wd.extract_unmodified(
+        "SD",
+        instructions,
+        wzsound_path,
+        demo_dir,
+        output_folder,
+        progress_cb=_progress_callback(progress_ui, "Extracting (SD)"),
+        cancel=cancel_flag,
+    )
 
-def setup_extraction_converted(working_directory, current_project, allow_cutscenes=True, progress_ui=None, cancel_flag=None):
+def setup_extraction_converted(working_directory, current_project, version="SD", allow_cutscenes=True, progress_ui=None, cancel_flag=None):
+    """Build UnmodifiedRwavsSD + ModifiedRwavs for a converted project.
+
+    Works for SD or HD.  ``ModifiedRwavs`` is read from the user's imported
+    WZSound.  ``UnmodifiedRwavsSD`` (which also holds the manifest that both
+    patch buttons read) is read from the matching original in ProgramData when
+    available, otherwise it falls back to the imported file so conversion still
+    works without the original.
+    """
     if progress_ui:
-        progress_ui.generated_text.setText("Reading patch instructions (Converted)...")
+        progress_ui.generated_text.setText("Extracting RWAVs (Converted)...")
+        progress_ui.progressBar.setValue(0)
         QApplication.processEvents()
 
     entries = read_project_instructions(working_directory, current_project)
+    instructions = merge_yaml_rules(working_directory, entries, allow_cutscenes=allow_cutscenes)
 
-    instructions = merge_yaml_rules(
-        working_directory,
-        entries,
-        allow_cutscenes=allow_cutscenes
-    )
+    project_dir = os.path.join(working_directory, "Projects", current_project)
+    input_wzsound = os.path.join(project_dir, f"InputWZSound{version}", "WZSound.brsar")
+    modified_path = os.path.join(project_dir, "ModifiedRwavs")
+    unmodified_path = os.path.join(project_dir, "UnmodifiedRwavsSD")
 
-    if progress_ui:
-        progress_ui.generated_text.setText("Extracting RWAVs from Modified Indexes...")
-        progress_ui.progressBar.setValue(0)
-        QApplication.processEvents()
+    program_data = os.path.join(working_directory, "ProgramData")
+    if version == "HD":
+        original_wzsound = os.path.join(program_data, "WZSoundHD.brsar")
+        demo_dir = os.path.join(program_data, "demoHD")
+    else:
+        original_wzsound = os.path.join(program_data, "WZSound.brsar")
+        demo_dir = os.path.join(program_data, "demo")
 
-    index_folder = os.path.join(working_directory, "Projects", current_project, "Indexes")
-    extract_rwav_from_instructions(
-        working_directory,
-        current_project,
+    # Baseline: prefer the real original; fall back to the imported file.
+    baseline_source = original_wzsound if os.path.isfile(original_wzsound) else input_wzsound
+    wd.extract_unmodified(
+        version,
         instructions,
-        index_folder,
-        output="ModifiedRwavs",
-        progress_ui=progress_ui,
-        cancel_flag=cancel_flag
+        baseline_source,
+        demo_dir,
+        unmodified_path,
+        progress_cb=_progress_callback(progress_ui, "Extracting baseline"),
+        cancel=cancel_flag,
     )
 
-    # Cleanup step
-    unmodified_path = os.path.join(working_directory, "Projects", current_project, "UnmodifiedRwavsSD")
-    modified_path = os.path.join(working_directory, "Projects", current_project, "ModifiedRwavs")
+    # The user's edits come from the imported WZSound.
+    wd.extract_unmodified(
+        version,
+        instructions,
+        input_wzsound,
+        demo_dir,
+        modified_path,
+        progress_cb=_progress_callback(progress_ui, "Extracting edits"),
+        cancel=cancel_flag,
+    )
 
+    # Keep only edits that have a matching baseline slot.
     try:
         unmodified_files = set(os.listdir(unmodified_path))
         for filename in os.listdir(modified_path):
-            if filename not in unmodified_files:
-                file_to_delete = os.path.join(modified_path, filename)
-                os.remove(file_to_delete)
-    except Exception as e:
+            if filename.lower().endswith(".rwav") and filename not in unmodified_files:
+                os.remove(os.path.join(modified_path, filename))
+    except OSError as e:
         print(f"[ERROR] During cleanup of ModifiedRwavs: {e}")
 
     if progress_ui:
@@ -452,41 +506,34 @@ def adjust_instructions_for_extras(instructions: dict) -> dict:
     return adjusted
 
 def setup_extraction_HD(working_directory, current_project, allow_cutscenes=True, progress_ui=None, cancel_flag=None):
+    """Extract the original (unmodified) RWAVs for the project, HD version.
+
+    Data-driven and independent of the SD files: the sound table in ``DataHD``
+    provides the HD byte offsets/sizes, read directly from
+    ``ProgramData/WZSoundHD.brsar`` (and ``ProgramData/demoHD`` for ``Demo``
+    keys).  The HD-specific ``adjust_instructions_for_extras`` offsetting is no
+    longer needed because the HD table already uses HD numbering.
+    """
     entries = read_project_instructions(working_directory, current_project)
+    instructions = merge_yaml_rules(working_directory, entries, allow_cutscenes=allow_cutscenes)
+
+    program_data = os.path.join(working_directory, "ProgramData")
+    wzsound_path = os.path.join(program_data, "WZSoundHD.brsar")
+    demo_dir = os.path.join(program_data, "demoHD")
+    output_folder = os.path.join(working_directory, "Projects", current_project, "UnmodifiedRwavsHD")
 
     if progress_ui and hasattr(progress_ui, "generated_text"):
-        progress_ui.generated_text.setText("Merging instructions for HD extraction...")
-        QApplication.processEvents()
-
-    instructions = merge_yaml_rules(
-        working_directory,
-        entries,
-        allow_cutscenes=allow_cutscenes
-    )
-
-    instructions = adjust_instructions_for_extras(instructions)
-
-    index_folder = os.path.join(working_directory, "IndexesHD")
-
-    if progress_ui and hasattr(progress_ui, "generated_text"):
-        progress_ui.generated_text.setText("Extracting RWAV files from HD indexes...")
-        QApplication.processEvents()
-
-    extract_rwav_from_instructions(
-        working_directory,
-        current_project,
-        instructions,
-        index_folder,
-        "UnmodifiedRwavsHD",
-        progress_ui=progress_ui,
-        cancel_flag=cancel_flag
-    )
-
-    if progress_ui and hasattr(progress_ui, "generated_text"):
-        progress_ui.generated_text.setText("Removing duplicate RWAV files...")
+        progress_ui.generated_text.setText("Extracting RWAVs (HD)...")
         if hasattr(progress_ui, "progressBar"):
             progress_ui.progressBar.setValue(0)
         QApplication.processEvents()
 
-    output_folder = os.path.join(working_directory, "Projects", current_project, "UnmodifiedRwavsHD")
-    delete_duplicate_rwavs(output_folder, progress_ui=progress_ui, cancel_flag=cancel_flag)
+    wd.extract_unmodified(
+        "HD",
+        instructions,
+        wzsound_path,
+        demo_dir,
+        output_folder,
+        progress_cb=_progress_callback(progress_ui, "Extracting (HD)"),
+        cancel=cancel_flag,
+    )

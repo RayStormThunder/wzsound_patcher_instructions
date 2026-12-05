@@ -62,7 +62,8 @@ jobs:
             --add-data "WZ.ico;." ^
             --add-data "Instructions;Instructions" ^
             --add-data "GUI;GUI" ^
-            --add-data "ProgramData;ProgramData" ^
+            --add-data "DataSD;DataSD" ^
+            --add-data "DataHD;DataHD" ^
             wzsound_main.py
 
       - name: Move Executable to Release Folder
