@@ -130,10 +130,24 @@ def test_build_rwav_adpcm_header_matches_retail_layout():
     assert mid["lyn"] == (recon[16], recon[15])
 
 
+def test_adpcm_encoder_stays_within_retail_limits():
+    # A full-scale square wave pushes the scale up; a pure tone pulls the fitted
+    # predictor onto the stability limit.
+    samples = [30000 if (i // 3) % 2 else -30000 for i in range(280)]
+    samples += [int(12000 * math.sin(i * 0.09)) for i in range(560)]
+    coefs = rc.compute_coefficients(samples)
+    for k in range(8):
+        radius = rc._pole_radius(coefs[2 * k] / 2048, coefs[2 * k + 1] / 2048)
+        assert radius <= rc.MAX_POLE_RADIUS + 0.002, (k, coefs[2 * k], coefs[2 * k + 1], radius)
+    blob, _ = rc.encode_dsp_adpcm(samples, coefs)
+    assert max(blob[i] & 0x0F for i in range(0, len(blob), rc.BYTES_PER_FRAME)) <= rc.MAX_SCALE
+
+
 if __name__ == "__main__":
     test_pad_rwav()
     test_build_rwar_layout()
     test_build_rwar_single()
     test_adpcm_nibble_addresses()
     test_build_rwav_adpcm_header_matches_retail_layout()
+    test_adpcm_encoder_stays_within_retail_limits()
     print("ALL BRSAR EDIT TESTS PASSED")

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import math
 import struct
 import sys
 import wave
@@ -46,6 +47,11 @@ ENC_ADPCM = 2
 SAMPLES_PER_FRAME = 14
 NIBBLES_PER_FRAME = 16
 BYTES_PER_FRAME = 8
+
+# Limits observed in every retail SD stream: the scale exponent never exceeds
+# 12 and no predictor sits on the stability limit.
+MAX_SCALE = 12
+MAX_POLE_RADIUS = 0.985
 
 
 def _clamp16(value: int) -> int:
@@ -165,11 +171,11 @@ def _encode_frame(frame_samples, hist1, hist2, coef_pairs):
             h1 = target  # rough history for scale estimation
         scale = 0
         limit = abs(max_residual)
-        while scale < 15 and limit > 7:
+        while scale < MAX_SCALE and limit > 7:
             scale += 1
             limit >>= 1
 
-        for trial_scale in (scale, min(scale + 1, 15), max(scale - 1, 0)):
+        for trial_scale in (scale, min(scale + 1, MAX_SCALE), max(scale - 1, 0)):
             h1, h2 = hist1, hist2
             nibbles = []
             error = 0
@@ -252,8 +258,8 @@ def _search_coef_scale_np(s, coef_pairs):
         rp = _np.concatenate([_np.abs(resid), _np.zeros(pad, dtype=_np.int64)]).reshape(nframes, SAMPLES_PER_FRAME)
         scale = _np.zeros(nframes, dtype=_np.int64)
         limit = rp.max(axis=1).copy()
-        for _ in range(15):
-            m = (scale < 15) & (limit > 7)
+        for _ in range(MAX_SCALE):
+            m = (scale < MAX_SCALE) & (limit > 7)
             scale[m] += 1
             limit[m] >>= 1
         sc = _np.repeat(scale, SAMPLES_PER_FRAME)[:N]
@@ -289,7 +295,7 @@ def _encode_dsp_adpcm_np(samples, coefs):
         frame = sl[fi * SAMPLES_PER_FRAME:(fi + 1) * SAMPLES_PER_FRAME]
         # Exact pass with quantised feedback; refine the scale by +/-1.
         best = None
-        for ts in (est, min(est + 1, 15), max(est - 1, 0)):
+        for ts in (est, min(est + 1, MAX_SCALE), max(est - 1, 0)):
             h1, h2 = hist1, hist2
             nibbles = []
             error = 0
@@ -319,48 +325,106 @@ def _encode_dsp_adpcm_np(samples, coefs):
     return bytes(out), first_header
 
 
+def _pole_radius(a1: float, a2: float) -> float:
+    """Largest pole magnitude of the predictor y[n] = a1*y[n-1] + a2*y[n-2]."""
+    disc = a1 * a1 + 4.0 * a2
+    if disc >= 0:
+        root = math.sqrt(disc)
+        return max(abs(a1 + root), abs(a1 - root)) / 2.0
+    return math.sqrt(-a2)
+
+
+def _stabilise(a1: float, a2: float):
+    """Pull a predictor's poles inside ``MAX_POLE_RADIUS`` so decoder state
+    errors (e.g. at a loop wrap) die out instead of persisting or growing."""
+    radius = _pole_radius(a1, a2)
+    if radius > MAX_POLE_RADIUS:
+        g = MAX_POLE_RADIUS / radius
+        return a1 * g, a2 * g * g
+    return a1, a2
+
+
+def _fit_predictors_np(samples):
+    """Fit 8 predictors to the sound: split-and-refine (LBG) where every frame
+    is assigned to the predictor with the least prediction error and each
+    predictor is re-solved over its frames."""
+    x = _np.asarray(samples, dtype=_np.float64)
+    frames = len(x) // SAMPLES_PER_FRAME
+    if frames == 0:
+        return None
+    n = frames * SAMPLES_PER_FRAME
+    x0 = x[:n]
+    x1 = _np.concatenate(([0.0], x[:n - 1]))
+    x2 = _np.concatenate(([0.0, 0.0], x[:n - 2]))
+
+    def per_frame(values):
+        return values.reshape(frames, SAMPLES_PER_FRAME).sum(axis=1)
+
+    c00, r1, r2 = per_frame(x0 * x0), per_frame(x0 * x1), per_frame(x0 * x2)
+    m11, m12, m22 = per_frame(x1 * x1), per_frame(x1 * x2), per_frame(x2 * x2)
+
+    def solve(mask):
+        s_r1, s_r2 = float(r1[mask].sum()), float(r2[mask].sum())
+        s11, s12, s22 = float(m11[mask].sum()), float(m12[mask].sum()), float(m22[mask].sum())
+        det = s11 * s22 - s12 * s12
+        if det > 1e-9 * max(s11 * s22, 1.0):
+            return _stabilise((s_r1 * s22 - s_r2 * s12) / det, (s_r2 * s11 - s_r1 * s12) / det)
+        if s11 > 0:
+            return _stabilise(s_r1 / s11, 0.0)
+        return 0.0, 0.0
+
+    book = [solve(slice(None))]
+    while True:
+        for _ in range(6):
+            a1 = _np.array([b[0] for b in book])[:, None]
+            a2 = _np.array([b[1] for b in book])[:, None]
+            err = c00 - 2.0 * (a1 * r1 + a2 * r2) + a1 * a1 * m11 + 2.0 * a1 * a2 * m12 + a2 * a2 * m22
+            assign = err.argmin(axis=0)
+            for k in range(len(book)):
+                mask = assign == k
+                if mask.any():
+                    book[k] = solve(mask)
+        if len(book) >= 8:
+            return book
+        book = [_stabilise(a1 + d, a2 - d / 2) for a1, a2 in book for d in (0.02, -0.02)]
+
+
 def compute_coefficients(samples):
     """Build 8 predictor pairs (16 shorts) for a channel.
 
-    Uses the optimal global order-2 linear predictor plus a spread of fixed
-    predictors; the per-frame search chooses the best for each frame.
+    Every predictor is stable (poles inside ``MAX_POLE_RADIUS``), like the
+    retail encoder's, so a decoder whose history differs slightly from the
+    encoder's recovers instead of drifting.
     """
-    r0 = r1 = r2 = 0
-    prev1 = prev2 = 0
-    for x in samples:
-        r0 += x * x
-        r1 += x * prev1
-        r2 += x * prev2
-        prev2 = prev1
-        prev1 = x
+    book = None
+    if _np is not None and len(samples) >= SAMPLES_PER_FRAME:
+        try:
+            book = _fit_predictors_np(samples)
+        except Exception:
+            book = None
 
-    pairs = [
-        (0, 0),
-        (2048, 0),
-        (0, 2048),
-        (4096, -2048),
-        (3072, -1536),
-        (2048, -1024),
-    ]
-
-    det = r0 * r0 - r1 * r1
-    if r0 > 0 and det != 0:
-        a1 = (r1 * r0 - r2 * r1) / det
-        a2 = (r0 * r2 - r1 * r1) / det
-        pairs.append((_clamp_short(round(a1 * 2048)), _clamp_short(round(a2 * 2048))))
-        pairs.append((_clamp_short(round((r1 / r0) * 2048)), 0))
-    else:
-        pairs.append((2048, 0))
-        pairs.append((0, 0))
-
-    pairs = pairs[:8]
-    while len(pairs) < 8:
-        pairs.append((0, 0))
+    if book is None:
+        r0 = r1 = r2 = 0
+        prev1 = prev2 = 0
+        for x in samples:
+            r0 += x * x
+            r1 += x * prev1
+            r2 += x * prev2
+            prev2 = prev1
+            prev1 = x
+        book = [(0.0, 0.0), (0.9, 0.0), (1.8, -0.85), (1.5, -0.6), (1.0, -0.5), (0.0, -0.9)]
+        det = r0 * r0 - r1 * r1
+        if r0 > 0 and det != 0:
+            book.append(((r1 * r0 - r2 * r1) / det, (r0 * r2 - r1 * r1) / det))
+            book.append((r1 / r0, 0.0))
+        else:
+            book.extend([(0.5, 0.0), (1.2, -0.4)])
+        book = [_stabilise(a1, a2) for a1, a2 in book]
 
     coefs = []
-    for c1, c2 in pairs:
-        coefs.append(c1)
-        coefs.append(c2)
+    for a1, a2 in book[:8]:
+        coefs.append(_clamp_short(round(a1 * 2048)))
+        coefs.append(_clamp_short(round(a2 * 2048)))
     return coefs
 
 
