@@ -398,6 +398,11 @@ def read_rwav(data: bytes) -> RwavSound:
     else:
         num_samples = nibbles
 
+    # For ADPCM the loop_start field is a NIBBLE address; normalise it to a
+    # sample index so RwavSound.loop_start is always in samples.
+    if encoding == ENC_ADPCM and looped:
+        loop_start = samples_from_nibbles(loop_start)
+
     sound = RwavSound(
         encoding=encoding,
         looped=looped,
@@ -465,7 +470,10 @@ def build_rwav(sound: RwavSound) -> bytes:
             # reconstructed samples just before loop_start to resume cleanly.
             lps = lyn1 = lyn2 = 0
             if sound.looped and 0 < sound.loop_start < num_samples:
-                ls = sound.loop_start
+                # The hardware resumes at the sample that the stored nibble loop
+                # address decodes to, so compute the context at that exact sample.
+                ls = samples_from_nibbles(nibbles_from_samples(sound.loop_start))
+                ls = max(0, min(ls, num_samples - 1))
                 frame_byte = (ls // SAMPLES_PER_FRAME) * BYTES_PER_FRAME
                 lps = blob[frame_byte] if frame_byte < len(blob) else first_header
                 recon = decode_dsp_adpcm(blob, 0, ls, coefs, 0, 0)
@@ -534,7 +542,13 @@ def build_rwav(sound: RwavSound) -> bytes:
     struct.pack_into(">H", info, w + 4, sound.sample_rate & 0xFFFF)
     info[w + 6] = 0  # data location type: offset
     info[w + 7] = 0
-    struct.pack_into(">i", info, w + 8, sound.loop_start if sound.looped else 0)
+    # loop_start is kept in samples; ADPCM stores it as a nibble address.
+    if sound.looped:
+        loop_field = (nibbles_from_samples(sound.loop_start)
+                      if encoding == ENC_ADPCM else sound.loop_start)
+    else:
+        loop_field = 0
+    struct.pack_into(">i", info, w + 8, loop_field)
     struct.pack_into(">i", info, w + 0x0C, nibbles)
     struct.pack_into(">I", info, w + 0x10, table_off)
     struct.pack_into(">I", info, w + 0x14, data_location)
