@@ -461,8 +461,18 @@ def build_rwav(sound: RwavSound) -> bytes:
         for chan in channels:
             coefs = chan.coefs if any(chan.coefs) else compute_coefficients(chan.samples)
             blob, first_header = encode_dsp_adpcm(chan.samples, coefs)
+            # Loop context: the decoder needs the predictor/scale byte and the two
+            # reconstructed samples just before loop_start to resume cleanly.
+            lps = lyn1 = lyn2 = 0
+            if sound.looped and 0 < sound.loop_start < num_samples:
+                ls = sound.loop_start
+                frame_byte = (ls // SAMPLES_PER_FRAME) * BYTES_PER_FRAME
+                lps = blob[frame_byte] if frame_byte < len(blob) else first_header
+                recon = decode_dsp_adpcm(blob, 0, ls, coefs, 0, 0)
+                lyn1 = _clamp16(recon[ls - 1]) if ls >= 1 and ls - 1 < len(recon) else 0
+                lyn2 = _clamp16(recon[ls - 2]) if ls >= 2 and ls - 2 < len(recon) else 0
             channel_blobs.append(blob)
-            adpcm_meta.append((coefs, first_header, 0, 0, 0, 0, 0))
+            adpcm_meta.append((coefs, first_header, 0, 0, lps, lyn1, lyn2))
     elif encoding == ENC_PCM16:
         for chan in channels:
             channel_blobs.append(b"".join(struct.pack(">h", _clamp16(s)) for s in chan.samples))
@@ -567,6 +577,22 @@ def build_rwav(sound: RwavSound) -> bytes:
     struct.pack_into(">IIII", header, 0x10, info_off, info_length, data_off, data_length)
 
     return bytes(header) + bytes(info) + bytes(data_block)
+
+
+def reencode_rwav_adpcm(rwav_bytes: bytes) -> bytes:
+    """Re-encode an RWAV to DSP-ADPCM in place, preserving loop info.
+
+    Used by the HD "reduce" step: PCM sounds become ADPCM (smaller) while the
+    ``looped`` flag, ``loop_start`` and the per-channel loop context are kept, so
+    looping still works.  Returns the original bytes if it is already ADPCM.
+    """
+    sound = read_rwav(rwav_bytes)
+    if sound.encoding == ENC_ADPCM:
+        return rwav_bytes
+    sound.encoding = ENC_ADPCM
+    for chan in sound.channels:
+        chan.coefs = [0] * 16  # force coefficient recompute
+    return build_rwav(sound)
 
 
 # --------------------------------------------------------------------------- #

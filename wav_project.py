@@ -332,8 +332,7 @@ def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
             adpcm = cache.get(key, "miss")
             if adpcm == "miss":
                 try:
-                    wav = rwav_converter.rwav_to_wav_bytes(rwav)
-                    enc = rwav_converter.wav_bytes_to_rwav(wav)
+                    enc = rwav_converter.reencode_rwav_adpcm(rwav)
                     adpcm = enc if len(enc) < len(rwav) else None
                 except Exception:
                     adpcm = None
@@ -1040,5 +1039,109 @@ def patch_from_instructions_anysize(version, project_dir, wzsound_path, demo_dir
             if buffer is not None:
                 with open(os.path.join(out_demo_dir, name + ".brsar"), "wb") as handle:
                     handle.write(buffer)
+
+    return summary
+
+
+def build_offset_map(orig_path, reduced_path):
+    """Map every original RWAV offset to its offset in a reduced copy.
+
+    The reduce preserves group/RWAV structure (same counts), only sizes change,
+    so matching by position gives ``{orig_abs_offset: reduced_abs_offset}``.
+    """
+    import brsar_edit as be
+    ro = be.BrsarReader(orig_path)
+    rr = be.BrsarReader(reduced_path)
+    mapping = {}
+    with open(orig_path, "rb") as fo, open(reduced_path, "rb") as fr:
+        for g_o, g_r in zip(ro.iter_groups(), rr.iter_groups()):
+            refs_o = ro.rwar_rwavs(g_o, fo)
+            refs_r = rr.rwar_rwavs(g_r, fr)
+            for a, b in zip(refs_o, refs_r):
+                mapping[a.abs_offset] = b.abs_offset
+    return mapping
+
+
+def patch_reduced_hd(project_dir, orig_wzsound, reduced_wzsound, orig_demo_dir,
+                     reduced_demo_dir, out_wzsound, out_demo_dir=None,
+                     progress_cb=None, cancel=None):
+    """Patch the size-reduced HD files.
+
+    The reduced files have different RWAV offsets than the HD data table, so each
+    target offset is remapped (original -> reduced) by position before the
+    variable-size rebuild.  Both the WZSound and any reduced demo files are
+    rebuilt (any size allowed).
+    """
+    import brsar_edit as be
+
+    manifest = load_modified_manifest(project_dir)
+    instructions = read_patch_instructions(project_dir, "HD")
+    folder = _modified_rwav_dir(project_dir)
+    enabled = [
+        stem for stem, info in instructions.items()
+        if info.get("enabled") and os.path.isfile(os.path.join(folder, stem + ".rwav"))
+    ]
+
+    summary = {"patched": 0, "locations": 0, "too_big": [], "missing": 0}
+
+    wz_map = build_offset_map(orig_wzsound, reduced_wzsound) \
+        if os.path.isfile(orig_wzsound) and os.path.isfile(reduced_wzsound) else {}
+
+    wz_replacements = {}
+    demo_replacements = {}   # demo_name -> {reduced_off: rwav}
+    demo_maps = {}
+
+    def demo_map(name):
+        if name not in demo_maps:
+            o = os.path.join(orig_demo_dir, name + ".brsar") if orig_demo_dir else None
+            r = os.path.join(reduced_demo_dir, name + ".brsar") if reduced_demo_dir else None
+            demo_maps[name] = build_offset_map(o, r) if o and r and os.path.isfile(o) and os.path.isfile(r) else {}
+        return demo_maps[name]
+
+    for stem in sorted(enabled):
+        if cancel and cancel.get("cancelled"):
+            break
+        with open(os.path.join(folder, stem + ".rwav"), "rb") as handle:
+            rwav = handle.read()
+        wrote = False
+        for target, offset, _size in _resolve_targets("HD", manifest.get(stem, [])):
+            if target is None:
+                real = wz_map.get(offset)
+                if real is not None:
+                    wz_replacements[real] = rwav
+                    summary["locations"] += 1
+                    wrote = True
+            else:
+                real = demo_map(target).get(offset)
+                if real is not None:
+                    demo_replacements.setdefault(target, {})[real] = rwav
+                    summary["locations"] += 1
+                    wrote = True
+        if wrote:
+            summary["patched"] += 1
+
+    # Rebuild the WZSound.
+    if reduced_wzsound and os.path.isfile(reduced_wzsound) and out_wzsound:
+        os.makedirs(os.path.dirname(out_wzsound), exist_ok=True)
+        if wz_replacements:
+            def cb(done, total):
+                if progress_cb:
+                    progress_cb(done, total, "Rebuilding WZSound")
+            missing = be.rebuild_with_replacement(
+                reduced_wzsound, out_wzsound, wz_replacements,
+                progress_cb=cb, ignore_missing=True)
+            summary["missing"] += len(missing)
+        else:
+            shutil.copyfile(reduced_wzsound, out_wzsound)
+
+    # Rebuild each changed demo file.
+    if out_demo_dir and demo_replacements:
+        os.makedirs(out_demo_dir, exist_ok=True)
+        for name, reps in demo_replacements.items():
+            src = os.path.join(reduced_demo_dir, name + ".brsar")
+            if os.path.isfile(src):
+                be.rebuild_with_replacement(
+                    src, os.path.join(out_demo_dir, name + ".brsar"),
+                    reps, ignore_missing=True)
 
     return summary

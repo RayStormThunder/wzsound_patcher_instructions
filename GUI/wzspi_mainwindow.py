@@ -1423,16 +1423,29 @@ class WZSPI_MainWindow(QMainWindow):
                                 progress_dialog.ui.label_status.setText(f"Patching: {name}")
                         QApplication.processEvents()
 
-                wp.patch_from_instructions_anysize(
-                        "HD",
-                        project_dir,
-                        hd_wzsound,
-                        hd_demo_dir,
-                        out_wzsound,
-                        out_demo_dir=out_demo_dir,
-                        progress_cb=cb,
-                        cancel=cancel_flag,
-                )
+                if use_reduced:
+                        wp.patch_reduced_hd(
+                                project_dir,
+                                wp.wzsound_source_path(working_directory, "HD"),
+                                hd_wzsound,
+                                wp.demo_source_dir(working_directory, "HD"),
+                                hd_demo_dir,
+                                out_wzsound,
+                                out_demo_dir=out_demo_dir,
+                                progress_cb=cb,
+                                cancel=cancel_flag,
+                        )
+                else:
+                        wp.patch_from_instructions_anysize(
+                                "HD",
+                                project_dir,
+                                hd_wzsound,
+                                hd_demo_dir,
+                                out_wzsound,
+                                out_demo_dir=out_demo_dir,
+                                progress_cb=cb,
+                                cancel=cancel_flag,
+                        )
 
                 progress_dialog.close()
                 self.show_confirmation_hd()
