@@ -260,6 +260,95 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "button_move": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "button_upload_sd_cutscene_folder": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "button_upload_hd_cutscene_folder": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "checkbox_reduce_hd": """
+                <div style='font-size:14pt;'>[CHANGE] Checkbox</div>
+        """,
+
+        # Sound list: one header per instruction file, one row per sound.
+        "sound_group_header": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "sound_row_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        # Player panel under the sound list.
+        "radio_original": """
+                <div style='font-size:14pt;'>[CHANGE] Radio Button</div>
+        """,
+
+        "radio_modified": """
+                <div style='font-size:14pt;'>[CHANGE] Radio Button</div>
+        """,
+
+        "panel_replace": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "btn_play": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "btn_pause": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "seek_slider": """
+                <div style='font-size:14pt;'>[CHANGE] Slider</div>
+        """,
+
+        # "Convert Modified" window.
+        "convert_project_name_input": """
+                <div style='font-size:14pt;'>[CHANGE] Text Input</div>
+        """,
+
+        "convert_instruction_name_input": """
+                <div style='font-size:14pt;'>[CHANGE] Text Input</div>
+        """,
+
+        "convert_submit_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        # Window shown after a project is set up.
+        "success_open_project_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "success_close_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        # Windows shown after patching.
+        "patch_sd_done_open_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "patch_sd_done_close_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "patch_hd_done_open_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
+        "patch_hd_done_close_button": """
+                <div style='font-size:14pt;'>[CHANGE] Button</div>
+        """,
+
         "combo_allow_cutscene": """
                 <div style='font-size:14pt;'>Allow Cutscenes</div>
                 <div>

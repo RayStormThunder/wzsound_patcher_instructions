@@ -104,6 +104,9 @@ def get_file_hash(file_path, hash_type='sha256'):
 EXPECTED_SD_HASH = "917b19ae47307be10ecb894fdc77b5e03aeae390748449cee5663099b34034d1"
 EXPECTED_HD_HASH = "6e4b9ad376df1d815326aa4e3d44de47872e3ebac57aee95cf28956a8a1ae960"
 
+# Widget property naming the widget's entry in hover_text.py.
+HOVER_KEY = "hover_key"
+
 ALLOW_CUTSCENES = True
 IS_PROJECT_LOADED = False
 IS_CUTSCENE_FOLDER_CREATED = False
@@ -402,6 +405,11 @@ class SuccessDialog(QDialog):
                 self.ui.pushButton.clicked.connect(self.close)
                 self.ui.pushButton_2.clicked.connect(self.open_folder)
 
+                hook_hover = getattr(parent, "hook_hover", None)
+                if hook_hover:
+                        hook_hover(self.ui.pushButton, "success_close_button")
+                        hook_hover(self.ui.pushButton_2, "success_open_project_button")
+
                 self.success_path = os.path.join(file_path, "Projects", project_name)
 
 
@@ -677,6 +685,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.working_directory = working_directory  # Store for later use
                 self.ui = Ui_WZSPI_MainWindow()
                 self.ui.setupUi(self)
+                self.hover_descriptions = get_hover_descriptions()
 
                 # Setup font and appearance
                 font = self.ui.text_yaml_edit.font()
@@ -788,17 +797,16 @@ class WZSPI_MainWindow(QMainWindow):
                 self.update_cutscene_ui_state()
                 self._restore_reduce_hd_state()
 
-                # Description Text
-                self.hover_descriptions = get_hover_descriptions()
-
+                # Description Text: every input named in hover_text.py describes
+                # itself in the description box while the mouse is over it.
                 for name, widget in self.ui.__dict__.items():
-                        if isinstance(widget, (QPushButton, QListWidget, QComboBox)) and name in self.hover_descriptions:
-                                widget.installEventFilter(self)
+                        if isinstance(widget, QWidget) and name in self.hover_descriptions:
+                                self.hook_hover(widget, name)
 
-                # Install event filters on buttons and lists
-                for name, widget in self.ui.__dict__.items():
-                        if isinstance(widget, (QPushButton, QListWidget, QComboBox)) and name in self.hover_descriptions:
-                                widget.installEventFilter(self)
+        def hook_hover(self, widget, key):
+                """Show ``hover_descriptions[key]`` while the mouse is over ``widget``."""
+                widget.setProperty(HOVER_KEY, key)
+                widget.installEventFilter(self)
 
         def update_cutscene_ui_state(self):
                 # Paths
@@ -1005,10 +1013,7 @@ class WZSPI_MainWindow(QMainWindow):
 
                 # Only clear if not hovering another relevant widget
                 cursor_widget = QApplication.widgetAt(QCursor.pos())
-                hovered_name = next(
-                        (name for name, widget in self.ui.__dict__.items() if widget == cursor_widget),
-                        None
-                )
+                hovered_name = cursor_widget.property(HOVER_KEY) if cursor_widget else None
 
                 if not hovered_name or hovered_name not in self.hover_descriptions:
                         self.ui.description_text.clear()
@@ -1018,10 +1023,9 @@ class WZSPI_MainWindow(QMainWindow):
 
         def eventFilter(self, source, event):
                 if event.type() == QEvent.Enter:
-                        for name, widget in self.ui.__dict__.items():
-                                if widget == source and name in self.hover_descriptions:
-                                        self.ui.description_text.setHtml(self.hover_descriptions[name])
-                                        break
+                        description = self.hover_descriptions.get(source.property(HOVER_KEY))
+                        if description:
+                                self.ui.description_text.setHtml(description)
                 elif event.type() == QEvent.Leave:
                         if self.is_editing_yaml:
                                 self.ui.description_text.setHtml(self.hover_descriptions["text_yaml_edit"])
@@ -1216,6 +1220,9 @@ class WZSPI_MainWindow(QMainWindow):
                 instruction_input.setPlaceholderText("Enter instruction file name")
 
                 submit_button = QPushButton("Submit")
+                self.hook_hover(project_input, "convert_project_name_input")
+                self.hook_hover(instruction_input, "convert_instruction_name_input")
+                self.hook_hover(submit_button, "convert_submit_button")
 
                 layout.addWidget(QLabel("Project Name:"))
                 layout.addWidget(project_input)
@@ -1519,6 +1526,8 @@ class WZSPI_MainWindow(QMainWindow):
 
             open_button = msg_box.addButton("Open WZSound Location", QMessageBox.AcceptRole)
             close_button = msg_box.addButton("Close", QMessageBox.RejectRole)
+            self.hook_hover(open_button, "patch_sd_done_open_button")
+            self.hook_hover(close_button, "patch_sd_done_close_button")
 
             msg_box.exec()
 
@@ -1537,6 +1546,8 @@ class WZSPI_MainWindow(QMainWindow):
 
                 open_button = msg_box.addButton("Open WZSoundHD Location", QMessageBox.AcceptRole)
                 close_button = msg_box.addButton("Close", QMessageBox.RejectRole)
+                self.hook_hover(open_button, "patch_hd_done_open_button")
+                self.hook_hover(close_button, "patch_hd_done_close_button")
 
                 msg_box.exec()
 
@@ -1969,6 +1980,10 @@ class WZSPI_MainWindow(QMainWindow):
                 vbox.addLayout(row1)
                 vbox.addLayout(row2)
 
+                for name in ("radio_original", "radio_modified", "panel_replace",
+                             "btn_play", "btn_pause", "seek_slider"):
+                        self.hook_hover(getattr(self, name), name)
+
                 self.player_panel = panel
                 self.ui.verticalLayout_2.addWidget(panel)
                 panel.setVisible(False)
@@ -2076,6 +2091,7 @@ class WZSPI_MainWindow(QMainWindow):
 
         def _add_sound_group(self, layout, name, filenames, meta_rows):
                 header = QPushButton()
+                self.hook_hover(header, "sound_group_header")
                 header.setCheckable(True)
                 header.setChecked(True)
                 header.setStyleSheet(
@@ -2109,6 +2125,7 @@ class WZSPI_MainWindow(QMainWindow):
                 mod_path = os.path.join(self._modified_dir, filename)
                 has_mod = os.path.isfile(mod_path)
                 btn = QPushButton(row["compact_name"])
+                self.hook_hover(btn, "sound_row_button")
                 btn.setToolTip(row["display_name"])
                 btn.setCheckable(True)
                 btn.setIcon(self._status_icon(has_mod))
