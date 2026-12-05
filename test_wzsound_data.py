@@ -254,7 +254,62 @@ def test_hash_convert():
         print("HASH CONVERT TESTS PASSED")
 
 
+def test_convert_scan_on_rebuilt_files():
+    """The change scan must follow sounds that moved in a rebuilt file and must
+    not report sounds that were only re-encoded (a size-reduced file)."""
+    import brsar_edit as be
+    from test_brsar_edit import _fake_brsar, _fake_rwav
+
+    sounds = [_fake_rwav(0x40, i + 1) for i in range(6)]
+    with tempfile.TemporaryDirectory() as root:
+        original = os.path.join(root, "original.brsar")
+        with open(original, "wb") as f:
+            f.write(_fake_brsar([[sounds[0:2]], [[], sounds[2:3], sounds[3:6]]]))
+        reader = be.BrsarReader(original)
+        refs = reader.all_rwavs()
+        table = {
+            i: dict(sound_name=None, format="rwsd", rwsd_index=1, wzprogram_index=7,
+                    rwav_audio_number=i, rwav_offset=hex(found.abs_offset), rwav_size=found.size,
+                    rwav_data_hash=wd.rwav_data_hash(sounds[i]), rwav_hash_matches=[])
+            for i, found in enumerate(refs)
+        }
+        wd.load_wzsound_table = lambda version, _t=table: _t
+
+        assert wd.diff_changed_keys_by_hash("SD", original) == []
+
+        # Growing one sound shifts everything after it; only that sound changed.
+        grown = os.path.join(root, "grown.brsar")
+        be.rebuild_with_replacement(original, grown, {refs[1].abs_offset: _fake_rwav(0xC0, 0x77)})
+        assert wd.diff_changed_keys_by_hash("SD", grown) == [(7, 1)]
+
+        # A "reduced" file: every sound re-encoded to different bytes.
+        reduced = os.path.join(root, "reduced.brsar")
+        be.rebuild_with_replacement(
+            original, reduced, {found.abs_offset: _fake_rwav(0x20, 0x40 + i) for i, found in enumerate(refs)})
+        assert len(wd.diff_changed_keys_by_hash("SD", reduced)) == len(refs)
+        assert wd.diff_changed_keys_by_hash("SD", reduced, baseline_paths=[reduced]) == []
+
+        # The reduced file with one real edit on top.
+        edited = os.path.join(root, "edited.brsar")
+        where = wd.locate_sounds("SD", reduced)[refs[3].abs_offset][0]
+        be.rebuild_with_replacement(reduced, edited, {where: _fake_rwav(0x60, 0x99)})
+        assert wd.diff_changed_keys_by_hash("SD", edited, baseline_paths=[reduced]) == [(7, 3)]
+        # No baseline: the audio comparison separates the edit from the re-encodes.
+        sounds_like_original = lambda entry, payload: payload[0x20:0x21] != b"\x99"
+        assert wd.diff_changed_keys_by_hash("SD", edited, same_audio=sounds_like_original) == [(7, 3)]
+
+        # The header, not the size, identifies the version.
+        signature = (reader.header.symb_length, reader.header.info_length)
+        wd.VERSION_HEADER_SIGNATURES[signature] = "HD"
+        try:
+            assert wd.detect_wzsound_version(edited) == "HD"
+        finally:
+            del wd.VERSION_HEADER_SIGNATURES[signature]
+        print("REBUILT-FILE CONVERT TESTS PASSED")
+
+
 if __name__ == "__main__":
     main()
     test_diff()
     test_hash_convert()
+    test_convert_scan_on_rebuilt_files()

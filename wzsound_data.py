@@ -30,8 +30,13 @@ from functools import lru_cache
 
 RWAV_MAGIC = b"RWAV"
 
-# WZSound HD is well over a gigabyte; SD is comfortably under it.
+# An unmodified WZSound HD is well over a gigabyte; SD is comfortably under it.
+# Only a fallback now: a size-reduced or rebuilt HD file can be SD-sized.
 VERSION_SIZE_THRESHOLD = 1024 ** 3
+
+# (SYMB length, INFO length) from the RSAR header.  Rebuilding a file only
+# changes its FILE block, so these identify the version at any file size.
+VERSION_HEADER_SIGNATURES = {(482496, 1129312): "SD", (482752, 1129760): "HD"}
 
 VERSION_FOLDERS = {"SD": "DataSD", "HD": "DataHD"}
 
@@ -190,6 +195,15 @@ def offset_of(entry: dict) -> int:
 # SD/HD audio (the raw RWAV hashes differ because HD re-encodes every sound):
 # wz 13 are SE_S_AMIIBO_FAIL/SUCCESS; wz 25's two are unnamed.
 HD_INSERTED_AUDIO = {13: (158, 159), 25: (159, 160)}
+
+
+def sd_audio_to_hd(wzprogram_index, sd_audio):
+    """Map an SD ``rwav_audio_number`` to the HD number of the same sound."""
+    hd_audio = sd_audio
+    for inserted in sorted(HD_INSERTED_AUDIO.get(wzprogram_index, ())):
+        if inserted <= hd_audio:
+            hd_audio += 1
+    return hd_audio
 
 
 def hd_audio_to_sd(wzprogram_index, hd_audio):
@@ -445,20 +459,81 @@ def _content_hash(payload: bytes) -> str:
 
 
 def detect_wzsound_version(path: str) -> str:
-    """Return ``'HD'`` for files larger than ~1 GB, otherwise ``'SD'``."""
+    """Return ``'SD'`` or ``'HD'`` for a WZSound file.
+
+    The RSAR header's SYMB/INFO lengths identify the version even when the file
+    was rebuilt or size-reduced; the file size is only a fallback.
+    """
     try:
+        with open(path, "rb") as handle:
+            head = handle.read(0x28)
+        if len(head) >= 0x20 and head[:4] == b"RSAR":
+            signature = struct.unpack_from(">I", head, 0x14)[0], struct.unpack_from(">I", head, 0x1C)[0]
+            if signature in VERSION_HEADER_SIGNATURES:
+                return VERSION_HEADER_SIGNATURES[signature]
         return "HD" if os.path.getsize(path) > VERSION_SIZE_THRESHOLD else "SD"
     except OSError:
         return "SD"
 
 
-def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, cancel=None):
+def locate_sounds(version, path):
+    """Find where every WZSound table sound lives in ``path``.
+
+    A rebuilt file (any-size patch, reduced HD) keeps the archive structure and
+    the order of the sounds but shifts the data, so sounds are matched by
+    position: the k-th sound in the file is the k-th table offset.
+
+    Returns ``{table_offset: (offset, size)}``, or ``None`` when the file cannot
+    be parsed or does not hold the same number of sounds as the table (callers
+    then fall back to the table's own offsets).
+    """
+    import brsar_edit
+
+    try:
+        refs = brsar_edit.BrsarReader(path).all_rwavs()
+    except Exception:
+        return None
+    table_offsets = sorted({offset_of(entry) for entry in load_wzsound_table(version).values()})
+    if len(refs) != len(table_offsets):
+        return None
+    current = sorted((ref.abs_offset, ref.size) for ref in refs)
+    return dict(zip(table_offsets, current))
+
+
+def original_layout_problem(version, path):
+    """Why ``path`` cannot serve as the unmodified ``version`` WZSound, or ``None``.
+
+    The sound tables hold the offsets of the retail file, so the source must be
+    that version with every sound where the table expects it; a patched-by-
+    rebuild or size-reduced file is not.
+    """
+    detected = detect_wzsound_version(path)
+    if detected != version:
+        return f"it looks like the {detected} version"
+    locations = locate_sounds(version, path)
+    if locations is None:
+        return "its sounds could not be read"
+    sizes = {offset_of(e): int(e.get("rwav_size") or 0) for e in load_wzsound_table(version).values()}
+    if any(offset != where or sizes.get(offset) != size for offset, (where, size) in locations.items()):
+        return "its sounds have been moved or resized (it is a patched or size-reduced file)"
+    return None
+
+
+def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, cancel=None,
+                              baseline_paths=(), same_audio=None):
     """Return ``(wzprogram_index, rwav_audio_number)`` pairs whose data changed.
 
-    For every sound in the ``version`` table we read ``rwav_size`` bytes at its
-    ``rwav_offset`` from the modified file and compare the BLAKE2b-64 hash of
-    that chunk to the stored ``rwav_data_hash``.  Anything that differs is reported.
-    Only the modified file is needed (no original to diff against).
+    Each sound is located by position (see ``locate_sounds``) and counts as
+    unchanged when its bytes hash to the table's ``rwav_data_hash``.
+
+    A size-reduced HD file re-encodes every sound, so two further checks keep
+    untouched sounds out of the result:
+
+    * ``baseline_paths`` - files of the same version whose sounds also count as
+      unmodified (the locally reduced HD file); compared byte for byte.
+    * ``same_audio(entry, payload)`` - used only when most of the file still
+      differs after that (a file reduced elsewhere or by another build); returns
+      True when ``payload`` is the same audio as the original sound.
     """
     table = load_wzsound_table(version)
     try:
@@ -467,34 +542,80 @@ def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, 
     except OSError:
         return []
 
-    changed = set()
+    locations = locate_sounds(version, modified_wzsound_path) or {}
+
     hash_cache = {}
+    differing = {}          # current offset -> (table offset, current size, [entries])
+    seen_offsets = set()
     items = list(table.items())
     total = len(items) or 1
 
     for index, (_sid, entry) in enumerate(items):
         if cancel and cancel.get("cancelled"):
-            break
+            return []
 
-        size = int(entry.get("rwav_size") or 0)
-        offset = offset_of(entry)
+        table_offset = offset_of(entry)
+        offset, size = locations.get(table_offset, (table_offset, int(entry.get("rwav_size") or 0)))
         if size <= 0 or offset < 0 or offset + size > len(data):
             continue
+        seen_offsets.add(offset)
 
-        cache_key = (offset, size)
-        current = hash_cache.get(cache_key)
+        current = hash_cache.get(offset)
         if current is None:
             current = rwav_data_hash(data[offset:offset + size])
-            hash_cache[cache_key] = current
+            hash_cache[offset] = current
 
         if current != entry.get("rwav_data_hash"):
-            wzprogram_index = entry.get("wzprogram_index")
-            if wzprogram_index is not None:
-                changed.add((wzprogram_index, entry.get("rwav_audio_number")))
+            differing.setdefault(offset, (table_offset, size, []))[2].append(entry)
 
         if progress_cb and (index % 2000 == 0 or index + 1 == total):
             progress_cb(index + 1, total, "Scanning sounds")
 
+    # Sounds identical to a baseline file are unmodified too.
+    for baseline in baseline_paths:
+        if not differing:
+            break
+        baseline_locations = locate_sounds(version, baseline)
+        if not baseline_locations:
+            continue
+        try:
+            with open(baseline, "rb") as handle:
+                for offset in list(differing):
+                    table_offset, size, _entries = differing[offset]
+                    base_offset, base_size = baseline_locations.get(table_offset, (-1, 0))
+                    if base_size != size:
+                        continue
+                    handle.seek(base_offset)
+                    if handle.read(size) == data[offset:offset + size]:
+                        del differing[offset]
+        except OSError:
+            continue
+
+    # Still mostly different: a re-encoded file with no exact baseline.
+    if same_audio is not None and len(differing) * 2 > len(seen_offsets):
+        verdicts = {}
+        pending = list(differing)
+        for index, offset in enumerate(pending):
+            if cancel and cancel.get("cancelled"):
+                return []
+            _table_offset, size, entries = differing[offset]
+            payload = data[offset:offset + size]
+            fingerprint = (hash_cache[offset], entries[0].get("rwav_data_hash"))
+            if fingerprint not in verdicts:
+                try:
+                    verdicts[fingerprint] = bool(same_audio(entries[0], payload))
+                except Exception:
+                    verdicts[fingerprint] = False
+            if verdicts[fingerprint]:
+                del differing[offset]
+            if progress_cb and (index % 50 == 0 or index + 1 == len(pending)):
+                progress_cb(index + 1, len(pending), "Comparing audio")
+
+    changed = set()
+    for _table_offset, _size, entries in differing.values():
+        for entry in entries:
+            if entry.get("wzprogram_index") is not None:
+                changed.add((entry.get("wzprogram_index"), entry.get("rwav_audio_number")))
     return sorted(changed)
 
 

@@ -1,7 +1,9 @@
 """Self-contained tests for the BRSAR rebuild primitives (no real game file)."""
 
 import math
+import os
 import struct
+import tempfile
 
 import brsar_edit as be
 import rwav_converter as rc
@@ -143,6 +145,123 @@ def test_adpcm_encoder_stays_within_retail_limits():
     assert max(blob[i] & 0x0F for i in range(0, len(blob), rc.BYTES_PER_FRAME)) <= rc.MAX_SCALE
 
 
+def _fake_brsar(groups):
+    """Build a minimal RSAR.  ``groups`` is a list of groups, each a list of
+    archives, each a list of RWAV bytes.  Two file entries share the first
+    archive of every group; the other archives have one file each."""
+    ctrl = 0x01000000
+    info = bytearray(0x34)                       # 6 collection refs + an empty list at 0x30
+
+    def ref(pos, target):
+        struct.pack_into(">II", info, pos, ctrl, target)
+
+    def alloc(size):
+        info.extend(bytes(size))
+        return len(info) - size
+
+    for i in range(6):
+        ref(i * 8, 0x30)
+
+    groups_list = alloc(4 + 8 * len(groups))
+    struct.pack_into(">I", info, groups_list, len(groups))
+    ref(4 * 8, groups_list)
+
+    body = bytearray()
+    file_data_lengths = []
+    placements = []
+    for gi, archives in enumerate(groups):
+        ghead = alloc(0x28)
+        ref(groups_list + 4 + gi * 8, ghead)
+        rwars = [be.build_rwar(archive) for archive in archives]
+        entries = []
+        pos = 0
+        for ai, rwar in enumerate(rwars):
+            entries.extend([(pos, len(rwar))] * (2 if ai == 0 else 1))
+            pos += len(rwar)
+        entry_list = alloc(4 + 8 * len(entries))
+        struct.pack_into(">I", info, entry_list, len(entries))
+        struct.pack_into(">II", info, ghead + 0x20, ctrl, entry_list)
+        for ei, (data_offset, data_length) in enumerate(entries):
+            entry = alloc(0x18)
+            ref(entry_list + 4 + ei * 8, entry)
+            struct.pack_into(">5i", info, entry, len(file_data_lengths), 0, 0x20, data_offset, data_length)
+            file_data_lengths.append(data_length)
+        struct.pack_into(">ii", info, ghead, gi, -1)
+        header_at = len(body)
+        body += b"RWSD" + bytes(0x1C)
+        placements.append((ghead, header_at, len(body), pos))
+        body += b"".join(rwars)
+
+    files_list = alloc(4 + 8 * len(file_data_lengths))
+    struct.pack_into(">I", info, files_list, len(file_data_lengths))
+    ref(3 * 8, files_list)
+    for fi, data_length in enumerate(file_data_lengths):
+        file_header = alloc(0x1C)
+        ref(files_list + 4 + fi * 8, file_header)
+        struct.pack_into(">IIi", info, file_header, 0x20, data_length, -1)
+
+    info.extend(bytes(-(len(info) + 8) % 0x20))
+    symb = b"SYMB" + struct.pack(">I", 0x20) + bytes(0x18)
+    info_length = 8 + len(info)
+    file_offset = 0x40 + len(symb) + info_length
+    for ghead, header_at, data_at, data_length in placements:
+        struct.pack_into(">4i", info, ghead + 0x10, file_offset + 0x20 + header_at, 0x20,
+                         file_offset + 0x20 + data_at, data_length)
+    file_length = 0x20 + len(body)
+    header = struct.pack(">4sHHIHH", be.RSAR_MAGIC, 0xFEFF, 0x0104, file_offset + file_length, 0x40, 3)
+    header += struct.pack(">6I", 0x40, len(symb), 0x40 + len(symb), info_length, file_offset, file_length)
+    header += bytes(0x40 - len(header))
+    return (header + symb + b"INFO" + struct.pack(">I", info_length) + bytes(info)
+            + b"FILE" + struct.pack(">I", file_length) + bytes(0x18) + bytes(body))
+
+
+def _read_sounds(path):
+    reader = be.BrsarReader(path)
+    with open(path, "rb") as handle:
+        out = []
+        for found in reader.all_rwavs():
+            handle.seek(found.abs_offset)
+            out.append(handle.read(found.size))
+    return out
+
+
+def test_rebuild_resizes_sounds_in_any_archive():
+    sounds = [_fake_rwav(0x40, i + 1) for i in range(6)]
+    # Group 1 holds three archives back to back, the first of them empty.
+    groups = [[sounds[0:2]], [[], sounds[2:3], sounds[3:6]]]
+    with tempfile.TemporaryDirectory() as root:
+        src = os.path.join(root, "src.brsar")
+        out = os.path.join(root, "out.brsar")
+        with open(src, "wb") as handle:
+            handle.write(_fake_brsar(groups))
+        refs = be.BrsarReader(src).all_rwavs()
+        assert _read_sounds(src) == sounds
+
+        # Replacing a sound with itself reproduces the file exactly.
+        be.rebuild_with_replacement(src, out, {refs[4].abs_offset: sounds[4]})
+        with open(src, "rb") as a, open(out, "rb") as b:
+            assert a.read() == b.read()
+
+        smaller, bigger = _fake_rwav(0x20, 8), _fake_rwav(0xA0, 9)
+        be.rebuild_with_replacement(src, out, {refs[0].abs_offset: smaller, refs[4].abs_offset: bigger})
+        assert _read_sounds(out) == [smaller, sounds[1], sounds[2], sounds[3], bigger, sounds[5]]
+
+        rebuilt = be.BrsarReader(out)
+        assert rebuilt.header.file_size == os.path.getsize(out)
+        for gi in range(2):
+            group = rebuilt.group(gi)
+            segments = rebuilt.group_segments(group)
+            assert segments[0][0] == 0
+            assert all(a[0] + a[1] == b[0] for a, b in zip(segments, segments[1:]))
+            assert segments[-1][0] + segments[-1][1] == group.wave_data_length
+            # File headers that recorded their archive's length still do.
+            for entry in group.entries:
+                fpos = rebuilt.file_header_pos(entry["file_id"])
+                assert struct.unpack_from(">I", rebuilt.info, fpos + 4)[0] == entry["data_length"]
+        # Both files sharing group 0's archive follow its new size.
+        assert len({(e["data_offset"], e["data_length"]) for e in rebuilt.group(0).entries}) == 1
+
+
 if __name__ == "__main__":
     test_pad_rwav()
     test_build_rwar_layout()
@@ -150,4 +269,5 @@ if __name__ == "__main__":
     test_adpcm_nibble_addresses()
     test_build_rwav_adpcm_header_matches_retail_layout()
     test_adpcm_encoder_stays_within_retail_limits()
+    test_rebuild_resizes_sounds_in_any_archive()
     print("ALL BRSAR EDIT TESTS PASSED")

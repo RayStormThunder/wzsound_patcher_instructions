@@ -863,6 +863,13 @@ class WZSPI_MainWindow(QMainWindow):
                 if not file_path:
                         return
 
+                problem = wd.original_layout_problem(version, file_path)
+                if problem:
+                        QMessageBox.warning(self, "Not an Unmodified WZSound",
+                                f"That file can't be used as the unmodified {version} WZSound: {problem}.\n\n"
+                                f"Please select the original {version} WZSound.brsar from the game.")
+                        return
+
                 dest = wp.wzsound_source_path(self.working_directory, version)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 try:
@@ -1042,7 +1049,8 @@ class WZSPI_MainWindow(QMainWindow):
                         QMessageBox.information(self, "Cancelled", "No file selected.")
                         return
 
-                # Auto-detect the version from the file size (HD is well over 1 GB).
+                # Auto-detect the version from the file's header (a reduced or
+                # rebuilt HD file can be the size of an SD one).
                 version = wd.detect_wzsound_version(file_path)
 
                 # Step 3: Copy the imported file into the project.
@@ -1073,7 +1081,23 @@ class WZSPI_MainWindow(QMainWindow):
                                 progress_dialog.ui.label_status.setText(f"{name} ({done}/{total})")
                         QApplication.processEvents()
 
-                changed = wd.diff_changed_keys_by_hash(version, dest_path, progress_cb=_scan_cb, cancel=cancel_flag)
+                # A reduced HD file re-encodes every sound: sounds identical to this
+                # machine's reduced copy are unmodified, and failing that the decoded
+                # audio is compared with whichever original WZSound is available.
+                baselines = []
+                if version == "HD":
+                        reduced = wp.reduced_hd_wzsound_path(self.working_directory)
+                        if os.path.isfile(reduced):
+                                baselines.append(reduced)
+                same_audio = None
+                for reference_version in (version, "SD" if version == "HD" else "HD"):
+                        reference = wp.wzsound_source_path(self.working_directory, reference_version)
+                        if os.path.isfile(reference):
+                                same_audio = wp.make_same_audio_check(version, reference_version, reference)
+                                break
+
+                changed = wd.diff_changed_keys_by_hash(version, dest_path, progress_cb=_scan_cb, cancel=cancel_flag,
+                                                       baseline_paths=baselines, same_audio=same_audio)
                 # Capture the real cancel state before close(): ProgressDialog.closeEvent
                 # emits `cancelled`, which would otherwise set the flag on a normal finish.
                 was_cancelled = cancel_flag.get("cancelled")

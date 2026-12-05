@@ -158,9 +158,24 @@ class BrsarReader:
         for gi in range(self.group_count()):
             yield self.group(gi)
 
-    def rwar_rwavs(self, group: GroupInfo, handle) -> List[RwavRef]:
-        """Parse the RWAR TABL for a group and return every RWAV reference."""
-        rwar = group.wave_data_offset
+    def file_header_pos(self, file_id):
+        """INFO-array index of the INFOFileHeader for ``file_id`` (or ``None``)."""
+        files = self._collection_entry(3)
+        if not 0 <= file_id < _i32(self.info, files):
+            return None
+        return self._cb + _u32(self.info, files + 4 + file_id * 8 + 4)
+
+    def group_segments(self, group: GroupInfo):
+        """Distinct RWAR archives of a group as ``(data_offset, data_length)``.
+
+        Several files of a group may share one RWAR (same offset/length), and a
+        group may also hold several RWARs back to back (the last WZSound group
+        and every demo file do).
+        """
+        return sorted({(e["data_offset"], e["data_length"]) for e in group.entries if e["data_length"] > 0})
+
+    def rwar_refs(self, group: GroupInfo, rwar: int, handle, first_index=0) -> List[RwavRef]:
+        """Parse the TABL of the RWAR at absolute offset ``rwar``."""
         handle.seek(rwar)
         head = handle.read(0x40)
         if head[:4] != RWAR_MAGIC:
@@ -190,12 +205,27 @@ class BrsarReader:
             size = _u32(raw, i * 12 + 8)
             refs.append(RwavRef(
                 group_index=group.index,
-                rwav_index=i,
+                rwav_index=first_index + i,
                 abs_offset=data_base + off,
                 size=size,
                 rwar_offset=rwar,
                 tabl_entry_pos=entries_pos + i * 12,
             ))
+        return refs
+
+    def rwar_rwavs(self, group: GroupInfo, handle) -> List[RwavRef]:
+        """Every RWAV of a group, across all of its RWAR archives, in file order."""
+        refs = []
+        for data_offset, _length in self.group_segments(group):
+            refs.extend(self.rwar_refs(group, group.wave_data_offset + data_offset, handle, len(refs)))
+        return refs
+
+    def all_rwavs(self) -> List[RwavRef]:
+        """Every RWAV in the file, in structural (group, archive, table) order."""
+        refs = []
+        with open(self.path, "rb") as handle:
+            for group in self.iter_groups():
+                refs.extend(self.rwar_rwavs(group, handle))
         return refs
 
 
@@ -285,27 +315,46 @@ def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None,
     # Map each replacement offset to (group_index, rwav_index); figure out which
     # groups change and build their new RWAR bytes + new data length.
     remaining = dict(replacements)
-    new_rwar_by_group = {}          # group_index -> new RWAR bytes
-    new_wavelen_by_group = {}       # group_index -> new wave_data_length
+    new_data_by_group = {}          # group_index -> new bytes of the group's data block
+    new_segments_by_group = {}      # group_index -> {(old_off, old_len): (new_off, new_len)}
 
     with open(src_path, "rb") as handle:
         for g in groups:
-            refs = r.rwar_rwavs(g, handle)
-            if not refs:
+            segments = [(seg, r.rwar_refs(g, g.wave_data_offset + seg[0], handle))
+                        for seg in r.group_segments(g)]
+            if not any(ref.abs_offset in remaining for _seg, refs in segments for ref in refs):
                 continue
-            hits = [ref for ref in refs if ref.abs_offset in remaining]
-            if not hits:
+            # The archives must tile the group's data block exactly.
+            pos = 0
+            for (off, length), _refs in segments:
+                if off != pos:
+                    pos = -1
+                    break
+                pos = off + length
+            if pos != g.wave_data_length:
                 continue
-            rwav_list = []
-            for ref in refs:
-                if ref.abs_offset in remaining:
-                    rwav_list.append(_pad_rwav(remaining.pop(ref.abs_offset)))
+
+            parts = []
+            mapping = {}
+            new_pos = 0
+            for (off, length), refs in segments:
+                if any(ref.abs_offset in remaining for ref in refs):
+                    rwav_list = []
+                    for ref in refs:
+                        if ref.abs_offset in remaining:
+                            rwav_list.append(_pad_rwav(remaining.pop(ref.abs_offset)))
+                        else:
+                            handle.seek(ref.abs_offset)
+                            rwav_list.append(handle.read(ref.size))
+                    part = build_rwar(rwav_list)
                 else:
-                    handle.seek(ref.abs_offset)
-                    rwav_list.append(handle.read(ref.size))
-            rwar = build_rwar(rwav_list)
-            new_rwar_by_group[g.index] = rwar
-            new_wavelen_by_group[g.index] = len(rwar)
+                    handle.seek(g.wave_data_offset + off)
+                    part = handle.read(length)
+                mapping[(off, length)] = (new_pos, len(part))
+                parts.append(part)
+                new_pos += len(part)
+            new_data_by_group[g.index] = b"".join(parts)
+            new_segments_by_group[g.index] = mapping
 
     if remaining:
         if not ignore_missing:
@@ -329,7 +378,7 @@ def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None,
             new_len = length
             new_header_off[gi] = pos
         else:
-            new_len = new_wavelen_by_group.get(gi, length)
+            new_len = len(new_data_by_group[gi]) if gi in new_data_by_group else length
             new_wave_off[gi] = pos
         new_regions.append((off, length, kind, gi, new_len))
         pos += new_len
@@ -343,13 +392,19 @@ def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None,
         gidx = g.group_header_pos - base
         struct.pack_into(">i", info, gidx + 0x10, new_header_off[g.index])
         struct.pack_into(">i", info, gidx + 0x18, new_wave_off[g.index])
-        if g.index in new_wavelen_by_group:
-            new_wl = new_wavelen_by_group[g.index]
-            struct.pack_into(">i", info, gidx + 0x1C, new_wl)
-            # Update the group entry that carries the wave data (data_length>0).
+        if g.index in new_data_by_group:
+            struct.pack_into(">i", info, gidx + 0x1C, len(new_data_by_group[g.index]))
+            mapping = new_segments_by_group[g.index]
             for e in g.entries:
                 if e["data_length"] > 0:
-                    struct.pack_into(">i", info, e["pos"] + 0x10, new_wl)
+                    new_off, new_len = mapping[(e["data_offset"], e["data_length"])]
+                    struct.pack_into(">i", info, e["pos"] + 0x0C, new_off)
+                    struct.pack_into(">i", info, e["pos"] + 0x10, new_len)
+                    # A file that owns its whole archive records the same length
+                    # in its file header; keep the two in step.
+                    fpos = r.file_header_pos(e["file_id"])
+                    if fpos is not None and _u32(r.info, fpos + 4) == e["data_length"]:
+                        struct.pack_into(">I", info, fpos + 4, new_len)
 
     # New RSAR header: SYMB and INFO are unchanged in size; only FILE grows.
     new_total = r.header.file_offset + new_file_block_len
@@ -373,8 +428,8 @@ def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None,
             # FILE data: stream each region in order
             total = len(new_regions) or 1
             for i, (off, length, kind, gi, new_len) in enumerate(new_regions):
-                if kind == "D" and gi in new_rwar_by_group:
-                    out.write(new_rwar_by_group[gi])
+                if kind == "D" and gi in new_data_by_group:
+                    out.write(new_data_by_group[gi])
                 else:
                     src.seek(off)
                     _copy_stream(src, out, length)
