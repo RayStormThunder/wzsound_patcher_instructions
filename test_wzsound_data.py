@@ -252,6 +252,51 @@ def test_hd_numbering_and_hd_only_sounds():
         print("HD NUMBERING TESTS PASSED")
 
 
+def test_convert_keeps_one_file_per_game_sound():
+    """Different game sounds given the same replacement audio stay separate
+    project files; the copies of one sound still share a file."""
+    import io
+    import wave
+
+    import rwav_converter as rc
+    import wav_project as wp
+
+    def sound(seed, frames):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(22050)
+            wav.writeframes(b"".join(
+                struct.pack("<h", (seed * 37 * i) % 2000 - 1000) for i in range(frames)))
+        return rc.wav_bytes_to_rwav(buf.getvalue())
+
+    a, b, replacement = sound(1, 280), sound(2, 280), sound(3, 140)
+    assert len(a) == len(b) and len(replacement) < len(a)
+    size = len(a)
+    at = [0x20, 0x20 + size, 0x20 + 2 * size]          # A, A's copy, B
+    wzsound = {
+        0: _entry("A", "rwsd", (10, 10), 5, (0, 0), sd=(at[0], a), duplicates=[1]),
+        1: _entry(None, "rbnk", (99, 99), 200, (3, 3), sd=(at[1], a), duplicates=[0]),
+        2: _entry("B", "rwsd", (10, 10), 5, (1, 1), sd=(at[2], b)),
+    }
+    # An in-place patch: every slot holds the same new sound, zero padded.
+    modified = bytearray(0x20 + 3 * size)
+    for offset in at:
+        modified[offset:offset + len(replacement)] = replacement
+    with tempfile.TemporaryDirectory() as root:
+        _use_tables(root, wzsound)
+        path = os.path.join(root, "modified.brsar")
+        with open(path, "wb") as f:
+            f.write(modified)
+        manifest = wp.build_original_wavs(
+            "SD", {"Index_005": ["All"], "Index_200": ["All"]}, path, None, os.path.join(root, "wavs"))
+        groups = sorted(sorted((k["wzprogram_index"], k["rwav_audio_number"]) for k in keys)
+                        for keys in manifest.values())
+        assert groups == [[(5, 0), (200, 3)], [(5, 1)]], groups
+        print("CONVERT GROUPING TESTS PASSED")
+
+
 def test_convert_scan_on_rebuilt_files():
     """The change scan must follow sounds that moved in a rebuilt file and must
     not report sounds that were only re-encoded (a size-reduced file)."""
@@ -316,4 +361,5 @@ if __name__ == "__main__":
     test_diff()
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
+    test_convert_keeps_one_file_per_game_sound()
     test_convert_scan_on_rebuilt_files()

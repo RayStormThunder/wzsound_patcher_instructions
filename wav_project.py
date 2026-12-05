@@ -408,6 +408,9 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
     """Decode every selected sound to a WAV in ``output_folder`` and write the
     manifest.  Returns the manifest dict (filename -> [stable keys]).
 
+    Copies of one game sound share a file (see ``wd.sound_group_key``), so the
+    files are the same whichever version or form of the file is read.
+
     ``wz_locations`` (from ``wd.locate_sounds``) gives the real position of each
     WZSound sound when ``wzsound_path`` is a rebuilt file whose data has shifted.
     """
@@ -451,8 +454,7 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
         if payload[:4] != wd.RWAV_MAGIC:
             continue
 
-        content_hash = wd._content_hash(payload)
-        dedup_key = (demo_name or "", content_hash)
+        dedup_key = wd.sound_group_key(demo_name, entry, payload)
 
         filename = content_to_file.get(dedup_key)
         if filename is None:
@@ -714,7 +716,8 @@ def build_converted_project(import_version, original_version, instructions,
     """
     import json
 
-    # Modified WAVs + manifest from the imported file (deduped by edited audio).
+    # Modified WAVs + manifest from the imported file: one file per game sound,
+    # split further only where its copies were given different audio.
     manifest = build_original_wavs(import_version, instructions, imported_path,
                                    imported_demo_dir, modified_dir,
                                    progress_cb=progress_cb, cancel=cancel,

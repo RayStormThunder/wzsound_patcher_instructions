@@ -462,11 +462,7 @@ def extract_unmodified(
             # Offset did not land on an RWAV header; skip rather than corrupt.
             continue
 
-        # Dedup by the *actual* bytes extracted (for the original file this
-        # equals rwav_data_hash; for an imported/modified file it reflects the
-        # edit, so differently-edited copies are not merged).
-        content_hash = _content_hash(payload)
-        dedup_key = (demo_name or "", content_hash)
+        dedup_key = sound_group_key(demo_name, entry, payload)
 
         filename = content_to_file.get(dedup_key)
         if filename is None:
@@ -527,6 +523,17 @@ def _content_hash(payload: bytes) -> str:
     """Content fingerprint for deduplication (same function as rwav_data_hash,
     so for the original file it equals the table's stored hash)."""
     return rwav_data_hash(payload)
+
+
+def sound_group_key(demo_name, entry, payload):
+    """Which extracted sounds share one project file.
+
+    Byte-identical copies of one game sound (the table hash) form a file.  Two
+    different game sounds stay separate even when a modified file gives them the
+    same audio, and copies of one sound that were edited differently are split
+    by the bytes actually read.
+    """
+    return (demo_name or "", entry.get("rwav_data_hash"), _content_hash(payload))
 
 
 def detect_wzsound_version(path: str) -> str:
