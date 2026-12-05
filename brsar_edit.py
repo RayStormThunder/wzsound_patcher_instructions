@@ -261,7 +261,8 @@ def build_rwar(rwav_list: List[bytes]) -> bytes:
     return bytes(out)
 
 
-def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None):
+def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None,
+                             ignore_missing=False):
     """Rebuild a BRSAR with one or more RWAVs replaced by arbitrary-size data.
 
     ``replacements``: dict ``{abs_offset: new_rwav_bytes}`` where ``abs_offset``
@@ -273,6 +274,10 @@ def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None)
     RWARs that actually change are rebuilt in memory, so this handles the 2GB HD
     file without loading it fully.  All group/FILE/RSAR offsets and lengths are
     recomputed so the result is self-consistent.
+
+    Returns the sorted list of replacement offsets that were NOT found.  With
+    ``ignore_missing=False`` (default) a non-empty result raises ``ValueError``;
+    with ``ignore_missing=True`` those offsets are simply left unapplied.
     """
     r = BrsarReader(src_path)
     groups = list(r.iter_groups())
@@ -303,7 +308,9 @@ def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None)
             new_wavelen_by_group[g.index] = len(rwar)
 
     if remaining:
-        raise ValueError(f"replacement offsets not found: {sorted(remaining)}")
+        if not ignore_missing:
+            raise ValueError(f"replacement offsets not found: {sorted(remaining)}")
+    missing = sorted(remaining)
 
     # Walk all FILE regions in offset order, assigning new offsets.
     regions = []  # (orig_offset, orig_length, kind, group_index)
@@ -375,6 +382,7 @@ def rebuild_with_replacement(src_path, out_path, replacements, progress_cb=None)
                     progress_cb(i, total)
             if progress_cb:
                 progress_cb(total, total)
+    return missing
 
 
 def _copy_stream(src, dst, length, chunk=1 << 20):

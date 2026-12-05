@@ -1307,7 +1307,7 @@ class WZSPI_MainWindow(QMainWindow):
                                 progress_dialog.ui.label_status.setText(f"Patching: {name}")
                         QApplication.processEvents()
 
-                wp.patch_from_instructions(
+                wp.patch_from_instructions_anysize(
                         "HD",
                         project_dir,
                         hd_wzsound,
@@ -2076,8 +2076,6 @@ class WZSPI_MainWindow(QMainWindow):
                 stem = os.path.splitext(filename)[0]
                 meta = self._row_meta[filename]
                 keys = meta["keys"]
-                # Always compare against the SD slot size, regardless of SD/HD.
-                sd_size = wp.sd_slot_size(keys)
 
                 file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement WAV", "", "WAV Files (*.wav)")
                 if not file_path:
@@ -2092,31 +2090,7 @@ class WZSPI_MainWindow(QMainWindow):
                                 f"Could not read that WAV (must be 16-bit PCM):\n{e}")
                         return
 
-                # Too big: offer the crop tool to trim it down to a fitting region.
-                if len(rwav_bytes) > sd_size:
-                        try:
-                                sample_rate, channels, total_samples = rwav_converter.wav_info(wav_bytes)
-                        except Exception as e:
-                                QMessageBox.critical(self, "Invalid WAV", f"Could not read that WAV:\n{e}")
-                                return
-                        max_samples = wp.max_samples_for_size(sd_size, channels)
-                        if max_samples <= 0:
-                                QMessageBox.warning(self, "Too Large",
-                                        "This sound cannot fit the original even when trimmed.")
-                                return
-                        dialog = CropDialog(wav_bytes, max_samples, sample_rate, total_samples, self)
-                        if dialog.exec() != QDialog.Accepted or dialog.result_wav is None:
-                                return
-                        wav_bytes = dialog.result_wav
-                        try:
-                                rwav_bytes = rwav_converter.wav_bytes_to_rwav(wav_bytes)
-                        except Exception as e:
-                                QMessageBox.critical(self, "Error", f"Could not encode the trimmed sound:\n{e}")
-                                return
-                        if len(rwav_bytes) > sd_size:
-                                QMessageBox.warning(self, "Still Too Large",
-                                        "The trimmed sound still does not fit. Trim it shorter.")
-                                return
+                # Any size is allowed: the patch rebuilds the WZSound to fit.
 
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
                 modified_dir = os.path.join(project_dir, wp.MODIFIED_DIR)

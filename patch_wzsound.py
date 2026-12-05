@@ -31,7 +31,7 @@ def apply_wzsound_patch(working_directory, project_name, progress_ui=None, cance
 
 	os.makedirs(target_root, exist_ok=True)
 
-	summary = wp.patch_from_instructions(
+	summary = wp.patch_from_instructions_anysize(
 		"SD",
 		project_dir,
 		source_wzsound,
