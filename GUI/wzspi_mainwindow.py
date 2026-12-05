@@ -710,6 +710,7 @@ class WZSPI_MainWindow(QMainWindow):
                 # Connect patch_sd to run_patch
                 self.ui.patch_sd.clicked.connect(self.run_patch)
                 self.ui.patch_hd.clicked.connect(self.handle_patch_hd_click)
+                self.ui.checkbox_reduce_hd.toggled.connect(self.on_reduce_hd_toggled)
                 self.ui.button_convert_project.clicked.connect(self.open_modified_input_dialog)
 
                 self.ui.list_options.itemSelectionChanged.connect(lambda: self.ui.list_project.clearSelection())
@@ -785,6 +786,7 @@ class WZSPI_MainWindow(QMainWindow):
                         self.ui.validateButton.clicked.connect(self.validate_yaml)
 
                 self.update_cutscene_ui_state()
+                self._restore_reduce_hd_state()
 
                 # Description Text
                 self.hover_descriptions = get_hover_descriptions()
@@ -1251,6 +1253,80 @@ class WZSPI_MainWindow(QMainWindow):
                 else:
                         print("[INFO] BRWSD folder not found.")
 
+        def _reduce_hd_flag_path(self):
+                return os.path.join(self.working_directory, "ProgramData", "reduce_hd.txt")
+
+        def _reduce_hd_enabled(self):
+                return os.path.isfile(self._reduce_hd_flag_path())
+
+        def _reduced_hd_ready(self):
+                return os.path.isfile(wp.reduced_hd_wzsound_path(self.working_directory))
+
+        def _restore_reduce_hd_state(self):
+                """Set the checkbox to the persisted state without triggering a rebuild."""
+                checked = self._reduce_hd_enabled() and self._reduced_hd_ready()
+                self.ui.checkbox_reduce_hd.blockSignals(True)
+                self.ui.checkbox_reduce_hd.setChecked(checked)
+                self.ui.checkbox_reduce_hd.blockSignals(False)
+
+        def on_reduce_hd_toggled(self, checked):
+                if not checked:
+                        try:
+                                os.remove(self._reduce_hd_flag_path())
+                        except OSError:
+                                pass
+                        return
+
+                if not self._has_wzsound("HD"):
+                        QMessageBox.warning(self, "No HD WZSound",
+                                "Upload an HD WZSound first before reducing HD output.")
+                        self.ui.checkbox_reduce_hd.blockSignals(True)
+                        self.ui.checkbox_reduce_hd.setChecked(False)
+                        self.ui.checkbox_reduce_hd.blockSignals(False)
+                        return
+
+                # First time: do the one-time PCM->ADPCM reduction of the HD files.
+                if not self._reduced_hd_ready():
+                        progress = ProgressDialog(self,
+                                generated_text_message="Reducing HD WZSound and cutscenes (one time)...")
+                        progress.setWindowTitle("Reducing HD Output")
+                        cancel_flag = {"cancelled": False}
+                        progress.cancelled.connect(lambda: cancel_flag.update(cancelled=True))
+                        progress.show()
+                        QApplication.processEvents()
+
+                        def cb(done, total, name):
+                                progress.ui.progressBar.setValue(int((done / total) * 100) if total else 0)
+                                if hasattr(progress.ui, "label_status") and name:
+                                        progress.ui.label_status.setText(name)
+                                QApplication.processEvents()
+
+                        try:
+                                wp.build_reduced_hd(self.working_directory, progress_cb=cb, cancel=cancel_flag)
+                        except Exception as e:
+                                progress.close()
+                                QMessageBox.critical(self, "Reduce Failed", f"Could not reduce HD output:\n{e}")
+                                self.ui.checkbox_reduce_hd.blockSignals(True)
+                                self.ui.checkbox_reduce_hd.setChecked(False)
+                                self.ui.checkbox_reduce_hd.blockSignals(False)
+                                return
+                        progress.close()
+
+                        if cancel_flag.get("cancelled") or not self._reduced_hd_ready():
+                                QMessageBox.information(self, "Cancelled", "HD reduction was cancelled.")
+                                self.ui.checkbox_reduce_hd.blockSignals(True)
+                                self.ui.checkbox_reduce_hd.setChecked(False)
+                                self.ui.checkbox_reduce_hd.blockSignals(False)
+                                return
+
+                try:
+                        with open(self._reduce_hd_flag_path(), "w", encoding="utf-8") as f:
+                                f.write("1")
+                except OSError:
+                        pass
+                QMessageBox.information(self, "Reduce HD Output",
+                        "HD output will now be patched using the size-reduced files.")
+
         def handle_patch_hd_click(self):
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
                 original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
@@ -1274,8 +1350,14 @@ class WZSPI_MainWindow(QMainWindow):
                 # the HD instruction file (independent of the SD files).
                 project_dir = os.path.join(working_directory, "Projects", project_name)
 
-                hd_wzsound = wp.wzsound_source_path(working_directory, "HD")
-                hd_demo_dir = wp.demo_source_dir(working_directory, "HD")
+                # When "Reduce HD Output" is on, patch the size-reduced HD files.
+                use_reduced = self._reduce_hd_enabled() and self._reduced_hd_ready()
+                if use_reduced:
+                        hd_wzsound = wp.reduced_hd_wzsound_path(working_directory)
+                        hd_demo_dir = wp.reduced_hd_demo_dir(working_directory)
+                else:
+                        hd_wzsound = wp.wzsound_source_path(working_directory, "HD")
+                        hd_demo_dir = wp.demo_source_dir(working_directory, "HD")
 
                 out_root = os.path.join(project_dir, "ModifiedWZSoundHD")
                 out_wzsound = os.path.join(out_root, "WZSound.brsar")
@@ -2206,6 +2288,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.button_create_project.setEnabled(has_any_wzsound)
                 self.ui.button_load_project.setEnabled(has_any_wzsound)
                 self.ui.button_convert_project.setEnabled(has_any_wzsound)
+                # "Reduce HD Output" only makes sense once an HD WZSound exists.
+                self.ui.checkbox_reduce_hd.setEnabled(self._has_wzsound("HD"))
 
                 is_enabled = bool(self.project_name) and bool(self.working_directory)
 

@@ -15,7 +15,7 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFrame,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLayout,
     QListWidget, QListWidgetItem, QMainWindow, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
@@ -345,6 +345,11 @@ class Ui_WZSPI_MainWindow(object):
 
         self.verticalLayout.addLayout(self.button_load_patcher)
 
+        self.checkbox_reduce_hd = QCheckBox(self.frame_4_create_wzsound_hd)
+        self.checkbox_reduce_hd.setObjectName(u"checkbox_reduce_hd")
+
+        self.verticalLayout.addWidget(self.checkbox_reduce_hd)
+
 
         self.vertical_create.addWidget(self.frame_4_create_wzsound_hd)
 
@@ -398,5 +403,6 @@ class Ui_WZSPI_MainWindow(object):
         self.load_sd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load SD WZSound Folder", None))
         self.patch_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Patch HD WZSound", None))
         self.load_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load HD WZSound Folder", None))
+        self.checkbox_reduce_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Reduce HD Output", None))
     # retranslateUi
 

@@ -382,7 +382,7 @@
             <property name="frameShadow">
              <enum>QFrame::Shadow::Raised</enum>
             </property>
-            <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0">
+            <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0">
              <item>
               <layout class="QHBoxLayout" name="buttons_patcher" stretch="0,0">
                <property name="sizeConstraint">
@@ -421,6 +421,13 @@
                 </widget>
                </item>
               </layout>
+             </item>
+             <item>
+              <widget class="QCheckBox" name="checkbox_reduce_hd">
+               <property name="text">
+                <string>Reduce HD Output</string>
+               </property>
+              </widget>
              </item>
             </layout>
            </widget>

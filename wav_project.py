@@ -51,6 +51,16 @@ def demo_source_dir(working_directory, version):
     return os.path.join(working_directory, PROGRAMDATA_DIR, folder)
 
 
+def reduced_hd_wzsound_path(working_directory):
+    """Size-reduced (PCM->ADPCM) copy of the HD WZSound."""
+    return os.path.join(working_directory, PROGRAMDATA_DIR, "WZSoundHDsmall", "WZSound.brsar")
+
+
+def reduced_hd_demo_dir(working_directory):
+    """Size-reduced (PCM->ADPCM) copies of the HD demo/cutscene files."""
+    return os.path.join(working_directory, PROGRAMDATA_DIR, "demoHDsmall")
+
+
 def instructions_filename(version: str) -> str:
     return f"patch_instructions_{version}.txt"
 
@@ -245,6 +255,102 @@ def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=N
     if progress_cb:
         progress_cb(total, total, "")
     return written
+
+
+def build_reduced_brsar(src_path, out_path, progress_cb=None, cancel=None):
+    """Re-encode every RWAV in a BRSAR from PCM to ADPCM, shrinking the file.
+
+    No sound content is changed beyond the lossy PCM->ADPCM re-encode; the result
+    is a smaller but functionally identical archive.  Uses the variable-size
+    rebuild so the smaller sounds stay correctly aligned.  Returns bytes saved.
+    """
+    import hashlib
+    import brsar_edit as be
+
+    r = be.BrsarReader(src_path)
+    refs = []
+    with open(src_path, "rb") as handle:
+        for g in r.iter_groups():
+            refs.extend(r.rwar_rwavs(g, handle))
+
+        cache = {}
+        replacements = {}
+        total = (len(refs) or 1) * 2  # encode pass + rebuild pass
+        for i, ref in enumerate(refs):
+            if cancel and cancel.get("cancelled"):
+                return 0
+            handle.seek(ref.abs_offset)
+            rwav = handle.read(ref.size)
+            key = hashlib.blake2b(rwav, digest_size=16).digest()
+            adpcm = cache.get(key, "miss")
+            if adpcm == "miss":
+                try:
+                    wav = rwav_converter.rwav_to_wav_bytes(rwav)
+                    enc = rwav_converter.wav_bytes_to_rwav(wav)
+                    adpcm = enc if len(enc) < len(rwav) else None
+                except Exception:
+                    adpcm = None
+                cache[key] = adpcm
+            if adpcm is not None:
+                replacements[ref.abs_offset] = adpcm
+            if progress_cb and i % 200 == 0:
+                progress_cb(i, total, "Encoding")
+
+    if cancel and cancel.get("cancelled"):
+        return 0
+    half = len(refs) or 1
+
+    def cb(done, tot):
+        if progress_cb:
+            progress_cb(half + int(done / (tot or 1) * half), half * 2, "Rebuilding")
+
+    be.rebuild_with_replacement(src_path, out_path, replacements,
+                                progress_cb=cb, ignore_missing=True)
+    try:
+        return os.path.getsize(src_path) - os.path.getsize(out_path)
+    except OSError:
+        return 0
+
+
+def build_reduced_hd(working_directory, progress_cb=None, cancel=None):
+    """One-time build of the size-reduced HD WZSound + demo files.
+
+    Writes ``ProgramData/WZSoundHDsmall/WZSound.brsar`` and
+    ``ProgramData/demoHDsmall/*.brsar``.  No user edits are applied -- this is a
+    pure PCM->ADPCM shrink of the unmodified HD files.
+    """
+    hd_wzsound = wzsound_source_path(working_directory, "HD")
+    out_wzsound = reduced_hd_wzsound_path(working_directory)
+    hd_demo = demo_source_dir(working_directory, "HD")
+    out_demo = reduced_hd_demo_dir(working_directory)
+
+    if os.path.isfile(hd_wzsound):
+        os.makedirs(os.path.dirname(out_wzsound), exist_ok=True)
+
+        def wz_cb(done, total, phase):
+            if progress_cb:
+                progress_cb(done, total, f"WZSound ({phase})")
+
+        build_reduced_brsar(hd_wzsound, out_wzsound, progress_cb=wz_cb, cancel=cancel)
+
+    if os.path.isdir(hd_demo):
+        os.makedirs(out_demo, exist_ok=True)
+        files = sorted(f for f in os.listdir(hd_demo) if f.lower().endswith(".brsar"))
+        for idx, name in enumerate(files):
+            if cancel and cancel.get("cancelled"):
+                break
+
+            def demo_cb(done, total, phase, _n=name):
+                if progress_cb:
+                    progress_cb(done, total, f"{_n} ({phase})")
+
+            try:
+                build_reduced_brsar(os.path.join(hd_demo, name),
+                                    os.path.join(out_demo, name),
+                                    progress_cb=demo_cb, cancel=cancel)
+            except Exception:
+                # A demo whose structure we can't reduce is copied as-is.
+                shutil.copyfile(os.path.join(hd_demo, name), os.path.join(out_demo, name))
 
 
 def _wav_filename(key: dict) -> str:
