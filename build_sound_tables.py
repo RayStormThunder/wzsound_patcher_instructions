@@ -1,4 +1,4 @@
-"""Build the sound tables in ``Data/``.
+"""Maintain the sound tables in ``Data/``.
 
 One table per game file (``Data/WZSound_sounds.py`` and
 ``Data/demo/<Demo>_sounds.py``).  Every entry describes one sound in all three
@@ -32,14 +32,17 @@ forms the program works with::
   those values depend on the encoder in ``rwav_converter.py`` and must be
   rebuilt whenever its output changes.  The HD audio numbers apply to it too.
 * ``duplicates`` lists the other ids holding byte-identical audio.
+* WZSound HD adds one RWSD file (327) and four sounds SD does not have
+  (``wzprogram_index`` 13 audio 158-159 and 25 audio 159-160), which is why the
+  RWSD indexes and some audio numbers differ between the versions.
 
-Usage::
+The tables are the only record of the sounds; this script checks them and
+refreshes the ``hd_small`` values from the unmodified HD files::
 
-    # one-time: merge the per-version tables written by brsar_reader.py
-    python build_sound_tables.py --legacy-sd DataSD --legacy-hd DataHD \
-        --hd-wzsound <HD WZSound.brsar> --hd-demo <HD demo folder>
+    # check and rewrite the tables
+    python build_sound_tables.py
 
-    # later: refresh only the hd_small values of the existing tables
+    # after an encoder change: recompute the hd_small values (about 10 minutes)
     python build_sound_tables.py --hd-wzsound <HD WZSound.brsar> --hd-demo <HD demo folder>
 """
 
@@ -62,84 +65,6 @@ FIELDS = (
     "rwav_hash_sd", "rwav_hash_hd", "rwav_hash_hd_small",
     "duplicates",
 )
-SOUND_FIELDS = ("rwav_audio_number", "rwav_offset", "rwav_size", "rwav_hash")
-
-# WZSound HD adds one RWSD file and four sounds that SD does not have.  The
-# audio numbers were found by aligning the decoded SD and HD audio.
-WZSOUND_HD_INSERTED_RWSD = (327,)
-WZSOUND_HD_INSERTED_AUDIO = {13: (158, 159), 25: (159, 160)}
-
-
-def _without_inserted(number, inserted):
-    """Number of an HD item in SD numbering, or ``None`` if HD inserted it."""
-    if number is None:
-        return -1
-    if number in inserted:
-        return None
-    return number - sum(1 for value in inserted if value < number)
-
-
-def merge_legacy(sd, hd, inserted_audio=None, inserted_rwsd=()):
-    """Merge per-version tables (``brsar_reader.py`` layout) into one table
-    keyed by the HD ids, which keep both versions in file order."""
-    inserted_audio = inserted_audio or {}
-
-    def identity(entry, audio, rwsd):
-        return (entry["wzprogram_index"], audio, entry["format"], rwsd, entry["sound_name"] or "")
-
-    sd_ids = {}
-    for sid, entry in sd.items():
-        key = identity(entry, entry["rwav_audio_number"],
-                       -1 if entry["rwsd_index"] is None else entry["rwsd_index"])
-        if key in sd_ids:
-            raise ValueError(f"SD entries {sd_ids[key]} and {sid} are indistinguishable")
-        sd_ids[key] = sid
-
-    table = {}
-    paired = set()
-    for hid, entry in hd.items():
-        audio = _without_inserted(entry["rwav_audio_number"],
-                                  inserted_audio.get(entry["wzprogram_index"], ()))
-        rwsd = _without_inserted(entry["rwsd_index"], inserted_rwsd)
-        sid = None if audio is None or rwsd is None else sd_ids.get(identity(entry, audio, rwsd))
-        match = sd.get(sid) or {}
-        if sid is not None:
-            paired.add(sid)
-        table[hid] = {
-            "sound_name": entry["sound_name"],
-            "format": entry["format"],
-            "rwsd_index_sd": match.get("rwsd_index"),
-            "rwsd_index_hd": entry["rwsd_index"],
-            "wzprogram_index": entry["wzprogram_index"],
-            "rwav_audio_number_sd": match.get("rwav_audio_number"),
-            "rwav_audio_number_hd": entry["rwav_audio_number"],
-            "rwav_offset_sd": match.get("rwav_offset"),
-            "rwav_offset_hd": entry["rwav_offset"],
-            "rwav_offset_hd_small": None,
-            "rwav_size_sd": match.get("rwav_size"),
-            "rwav_size_hd": entry["rwav_size"],
-            "rwav_size_hd_small": None,
-            "rwav_hash_sd": match.get("rwav_data_hash"),
-            "rwav_hash_hd": entry["rwav_data_hash"],
-            "rwav_hash_hd_small": None,
-            "duplicates": list(entry["rwav_hash_matches"]),
-        }
-
-    if len(paired) != len(sd):
-        raise ValueError(f"{len(sd) - len(paired)} SD entries have no HD counterpart")
-
-    # An HD-only entry pointing at a sound SD also has takes that sound's values.
-    by_hd_offset = {}
-    for entry in table.values():
-        if entry["rwav_offset_sd"] is not None:
-            by_hd_offset.setdefault(entry["rwav_offset_hd"], entry)
-    for entry in table.values():
-        if entry["rwav_offset_sd"] is None:
-            same_sound = by_hd_offset.get(entry["rwav_offset_hd"])
-            if same_sound:
-                for name in SOUND_FIELDS:
-                    entry[f"{name}_sd"] = same_sound[f"{name}_sd"]
-    return table
 
 
 def reduced_sounds(original_path, reduced_path):
@@ -239,34 +164,17 @@ def _table_path(folder, name):
 
 def main(argv=None):
     here = os.path.dirname(os.path.abspath(__file__))
-    parser = argparse.ArgumentParser(description="Build the sound tables in Data/.")
-    parser.add_argument("--legacy-sd", help="folder of SD tables written by brsar_reader.py")
-    parser.add_argument("--legacy-hd", help="folder of HD tables written by brsar_reader.py")
+    parser = argparse.ArgumentParser(description="Check the sound tables in Data/ and refresh their hd_small values.")
     parser.add_argument("--hd-wzsound", help="unmodified HD WZSound.brsar (fills its hd_small values)")
     parser.add_argument("--hd-demo", help="folder of unmodified HD demo .brsar files (fills their hd_small values)")
-    parser.add_argument("--out", default=os.path.join(here, wd.DATA_FOLDER), help="output folder (default: Data)")
+    parser.add_argument("--data", default=os.path.join(here, wd.DATA_FOLDER), help="tables folder (default: Data)")
     args = parser.parse_args(argv)
 
-    if bool(args.legacy_sd) != bool(args.legacy_hd):
-        parser.error("--legacy-sd and --legacy-hd must be given together")
-
     started = time.time()
-    tables = {}
-    if args.legacy_sd:
-        for name in _table_names(args.legacy_hd):
-            sd = wd.read_sound_file(_table_path(args.legacy_sd, name))
-            hd = wd.read_sound_file(_table_path(args.legacy_hd, name))
-            if name is None:
-                tables[name] = merge_legacy(sd, hd, WZSOUND_HD_INSERTED_AUDIO, WZSOUND_HD_INSERTED_RWSD)
-            else:
-                tables[name] = merge_legacy(sd, hd)
-        print(f"merged {len(tables)} tables from the per-version files", flush=True)
-    else:
-        for name in _table_names(args.out):
-            tables[name] = wd.read_sound_file(_table_path(args.out, name))
-        if not tables.get(None):
-            parser.error(f"no existing tables in {args.out}; pass --legacy-sd/--legacy-hd")
-        print(f"loaded {len(tables)} existing tables from {args.out}", flush=True)
+    tables = {name: wd.read_sound_file(_table_path(args.data, name)) for name in _table_names(args.data)}
+    if not tables.get(None):
+        parser.error(f"no sound tables in {args.data}")
+    print(f"loaded {len(tables)} tables from {args.data}", flush=True)
 
     work_dir = tempfile.mkdtemp(prefix="wz_tables_")
     try:
@@ -288,10 +196,10 @@ def main(argv=None):
 
     for name, table in tables.items():
         validate(table, name or "WZSound")
-        write_table(_table_path(args.out, name), table)
+        write_table(_table_path(args.data, name), table)
 
     wz = tables[None]
-    print(f"wrote {len(tables)} tables to {args.out} in {time.time() - started:.0f}s: "
+    print(f"wrote {len(tables)} tables to {args.data} in {time.time() - started:.0f}s: "
           f"WZSound has {len(wz)} entries, "
           f"{sum(1 for e in wz.values() if e['rwav_offset_sd'] is not None)} in SD, "
           f"{sum(1 for e in wz.values() if e['rwav_hash_hd_small'] is not None)} with hd_small values")
