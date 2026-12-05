@@ -15,8 +15,8 @@ import subprocess
 import ctypes
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QTextEdit, QComboBox, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView
-from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QCursor, QIcon, QPixmap, QPainter
-from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt, QUrl
+from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QCursor, QIcon, QPixmap, QPainter, QPalette, QPolygonF
+from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt, QUrl, QPointF, QRectF
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 
 # Try importing ui_form from current directory or GUI folder
@@ -1933,6 +1933,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.media_player.setAudioOutput(self.audio_output)
                 self.media_player.positionChanged.connect(self._on_position_changed)
                 self.media_player.durationChanged.connect(self._on_duration_changed)
+                self.media_player.playbackStateChanged.connect(self._on_playback_state_changed)
 
                 panel = QFrame()
                 panel.setObjectName("player_panel")
@@ -1958,22 +1959,20 @@ class WZSPI_MainWindow(QMainWindow):
                 row1.addStretch(1)
                 row1.addWidget(self.panel_replace)
 
-                # Row 2: play / pause / seek bar / timestamps
+                # Row 2: play/pause / seek bar / timestamps
                 row2 = QHBoxLayout()
-                self.btn_play = QPushButton("\u25B6")
-                self.btn_play.setFixedWidth(32)
-                self.btn_play.setToolTip("Play")
-                self.btn_play.clicked.connect(self.media_player.play)
-                self.btn_pause = QPushButton("\u23F8")
-                self.btn_pause.setFixedWidth(32)
-                self.btn_pause.setToolTip("Pause")
-                self.btn_pause.clicked.connect(self.media_player.pause)
+                self.btn_play_pause = QPushButton()
+                self.btn_play_pause.setFixedWidth(32)
+                self.btn_play_pause.setToolTip("Play")
+                self.btn_play_pause.clicked.connect(self._toggle_playback)
+                self._play_icon = self._playback_icon(playing=False)
+                self._pause_icon = self._playback_icon(playing=True)
+                self.btn_play_pause.setIcon(self._play_icon)
                 self.seek_slider = QSlider(Qt.Horizontal)
                 self.seek_slider.setRange(0, 0)
                 self.seek_slider.sliderMoved.connect(self.media_player.setPosition)
                 self.time_label = QLabel("0:00 / 0:00")
-                row2.addWidget(self.btn_play)
-                row2.addWidget(self.btn_pause)
+                row2.addWidget(self.btn_play_pause)
                 row2.addWidget(self.seek_slider, 1)
                 row2.addWidget(self.time_label)
 
@@ -1981,12 +1980,48 @@ class WZSPI_MainWindow(QMainWindow):
                 vbox.addLayout(row2)
 
                 for name in ("radio_original", "radio_modified", "panel_replace",
-                             "btn_play", "btn_pause", "seek_slider"):
+                             "btn_play_pause", "seek_slider"):
                         self.hook_hover(getattr(self, name), name)
 
                 self.player_panel = panel
                 self.ui.verticalLayout_2.addWidget(panel)
                 panel.setVisible(False)
+                self._set_player_enabled(False)
+
+        def _set_player_enabled(self, enabled):
+                for widget in (self.radio_original, self.radio_modified, self.panel_replace,
+                               self.btn_play_pause, self.seek_slider):
+                        widget.setEnabled(enabled)
+
+        def _toggle_playback(self):
+                if self.media_player.playbackState() == QMediaPlayer.PlayingState:
+                        self.media_player.pause()
+                else:
+                        self.media_player.play()
+
+        def _playback_icon(self, playing):
+                """The play triangle, or the two pause bars, drawn alike in the button's text colour."""
+                self.btn_play_pause.ensurePolished()
+                scale = self.devicePixelRatioF()
+                pix = QPixmap(int(14 * scale), int(14 * scale))
+                pix.setDevicePixelRatio(scale)
+                pix.fill(Qt.transparent)
+                painter = QPainter(pix)
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(self.btn_play_pause.palette().color(QPalette.ButtonText))
+                if playing:
+                        painter.drawRect(QRectF(2.5, 2, 3.5, 10))
+                        painter.drawRect(QRectF(8, 2, 3.5, 10))
+                else:
+                        painter.drawPolygon(QPolygonF([QPointF(3, 2), QPointF(12, 7), QPointF(3, 12)]))
+                painter.end()
+                return QIcon(pix)
+
+        def _on_playback_state_changed(self, state):
+                playing = state == QMediaPlayer.PlayingState
+                self.btn_play_pause.setIcon(self._pause_icon if playing else self._play_icon)
+                self.btn_play_pause.setToolTip("Pause" if playing else "Play")
 
         def _status_icon(self, replaced):
                 pix = QPixmap(14, 14)
@@ -2021,7 +2056,13 @@ class WZSPI_MainWindow(QMainWindow):
                 self.selected_filename = None
                 if hasattr(self, "player_panel"):
                         self.media_player.stop()
-                        self.player_panel.setVisible(False)
+                        self.media_player.setSource(QUrl())
+                        self.seek_slider.setRange(0, 0)
+                        self.time_label.setText(f"{self._format_time(0)} / {self._format_time(0)}")
+                        self._set_player_enabled(False)
+                        # Shown with the project rather than on the first click on a
+                        # sound: showing it for the first time takes a noticeable moment.
+                        self.player_panel.setVisible(bool(self.project_name))
 
                 if not self.project_name:
                         self._update_count_label()
@@ -2172,6 +2213,7 @@ class WZSPI_MainWindow(QMainWindow):
 
                 # Default to Modified when a replacement exists, else Original.
                 # (Does not trigger playback.)
+                self._set_player_enabled(True)
                 self.radio_original.blockSignals(True)
                 self.radio_modified.blockSignals(True)
                 self.radio_modified.setEnabled(has_mod)
@@ -2184,7 +2226,6 @@ class WZSPI_MainWindow(QMainWindow):
                 self.radio_original.blockSignals(False)
                 self.radio_modified.blockSignals(False)
 
-                self.player_panel.setVisible(True)
                 self._load_media(autoplay=False)
 
         def _set_source(self, source):

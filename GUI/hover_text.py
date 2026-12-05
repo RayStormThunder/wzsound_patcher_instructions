@@ -149,7 +149,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        # ----- Player panel (appears when a sound row is selected) -----
+        # ----- Player panel (under the sound list while a project is loaded) -----
         "radio_original": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
@@ -171,24 +171,18 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        "btn_play": """
+        "btn_play_pause": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
-                        The play (&#9654;) button in the player panel.
-                </div>
-        """,
-
-        "btn_pause": """
-                <div style='font-size:14pt;'>[CHANGE]</div>
-                <div>
-                        The pause (&#9208;) button in the player panel.
+                        The play/pause button in the player panel (a triangle while stopped,
+                        two bars while playing).
                 </div>
         """,
 
         "seek_slider": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
-                        The seek slider next to the play and pause buttons in the player panel.
+                        The seek slider next to the play/pause button in the player panel.
                 </div>
         """,
 
