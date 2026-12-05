@@ -1,8 +1,10 @@
 """Self-contained tests for the BRSAR rebuild primitives (no real game file)."""
 
+import math
 import struct
 
 import brsar_edit as be
+import rwav_converter as rc
 
 
 def _fake_rwav(size, fill):
@@ -72,8 +74,66 @@ def test_build_rwar_single():
     assert len(rwar) == 0x20 + 0x20 + 0x20 + 0x73F80
 
 
+def test_adpcm_nibble_addresses():
+    # (sample index, nibble address); the first four are header values read
+    # from the retail SD WZSound, the last is a frame-boundary sample count.
+    for sample, nibble in ((0, 2), (16294, 18622), (47694, 54508), (119473, 136541), (28, 34)):
+        assert rc.nibbles_from_samples(sample) == nibble, (sample, nibble)
+        assert rc.samples_from_nibbles(nibble) == sample, (sample, nibble)
+
+
+def _build_adpcm(looped, loop_start, num_samples=28):
+    samples = [int(8000 * math.sin(i / 3)) for i in range(num_samples)]
+    sound = rc.RwavSound(encoding=rc.ENC_ADPCM, looped=looped, sample_rate=32000,
+                         loop_start=loop_start, num_samples=num_samples)
+    sound.channels.append(rc.ChannelData(samples=samples))
+    rwav = rc.build_rwav(sound)
+
+    wi = struct.unpack_from(">I", rwav, 0x10)[0] + 8
+    table = struct.unpack_from(">I", rwav, wi + 0x10)[0]
+    ci = wi + struct.unpack_from(">I", rwav, wi + table)[0]
+    data_offset, adpcm_offset = struct.unpack_from(">II", rwav, ci)
+    ai = wi + adpcm_offset
+    ps, _yn1, _yn2, lps, lyn1, lyn2 = struct.unpack_from(">6h", rwav, ai + 0x22)
+    data_start = struct.unpack_from(">I", rwav, 0x18)[0] + 8 + data_offset
+    return dict(
+        rwav=rwav,
+        loop_field=struct.unpack_from(">I", rwav, wi + 8)[0],
+        end_field=struct.unpack_from(">I", rwav, wi + 0x0C)[0],
+        volumes=struct.unpack_from(">4I", rwav, ci + 8),
+        ps=ps, lps=lps, lyn=(lyn1, lyn2),
+        blob=rwav[data_start:],
+    )
+
+
+def test_build_rwav_adpcm_header_matches_retail_layout():
+    plain = _build_adpcm(looped=0, loop_start=0)
+    assert plain["loop_field"] == 2                      # address of sample 0
+    assert plain["end_field"] == 34                      # 28 samples -> frame 2, +2
+    assert plain["volumes"] == (0x01000000,) * 4
+    assert (plain["lps"], plain["lyn"]) == (plain["ps"], (0, 0))
+    # 28 samples is exactly two frames; the frame the end address points into
+    # must still exist.
+    data_len = struct.unpack_from(">I", plain["rwav"], 0x1C)[0]
+    assert data_len - 8 >= 3 * rc.BYTES_PER_FRAME
+
+    from_zero = _build_adpcm(looped=1, loop_start=0)
+    assert from_zero["loop_field"] == 2
+    assert (from_zero["lps"], from_zero["lyn"]) == (from_zero["ps"], (0, 0))
+
+    mid = _build_adpcm(looped=1, loop_start=17)
+    assert mid["loop_field"] == 16 + 3 + 2               # frame 1, sample 3
+    decoded = rc.read_rwav(mid["rwav"])
+    assert decoded.loop_start == 17
+    recon = decoded.channels[0].samples
+    assert mid["lps"] == mid["blob"][rc.BYTES_PER_FRAME]  # header of the loop frame
+    assert mid["lyn"] == (recon[16], recon[15])
+
+
 if __name__ == "__main__":
     test_pad_rwav()
     test_build_rwar_layout()
     test_build_rwar_single()
+    test_adpcm_nibble_addresses()
+    test_build_rwav_adpcm_header_matches_retail_layout()
     print("ALL BRSAR EDIT TESTS PASSED")

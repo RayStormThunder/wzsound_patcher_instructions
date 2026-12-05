@@ -66,8 +66,15 @@ def _align(value: int, alignment: int) -> int:
 
 
 def nibbles_from_samples(num_samples: int) -> int:
-    """ADPCM nibble count for a sample count (BrawlCrate WaveInfo.Set)."""
-    return (8 * num_samples + 16) // 7
+    """DSP-ADPCM nibble address of a sample index.
+
+    Each 16-nibble frame is a 2-nibble header followed by 14 samples, so sample
+    ``s`` lives at ``(s // 14) * 16 + s % 14 + 2``.  The same formula gives the
+    end address when passed the sample count.  Matches every RWAV in the retail
+    SD WZSound (loop start and end fields).
+    """
+    return (num_samples // SAMPLES_PER_FRAME) * NIBBLES_PER_FRAME \
+        + num_samples % SAMPLES_PER_FRAME + 2
 
 
 def samples_from_nibbles(nibbles: int) -> int:
@@ -466,14 +473,18 @@ def build_rwav(sound: RwavSound) -> bytes:
         for chan in channels:
             coefs = chan.coefs if any(chan.coefs) else compute_coefficients(chan.samples)
             blob, first_header = encode_dsp_adpcm(chan.samples, coefs)
-            # Loop context: the decoder needs the predictor/scale byte and the two
-            # reconstructed samples just before loop_start to resume cleanly.
-            lps = lyn1 = lyn2 = 0
+            # The end address points at sample index ``num_samples``, so the
+            # frame holding it must exist even when the count is a multiple of 14.
+            frames_needed = num_samples // SAMPLES_PER_FRAME + 1
+            if len(blob) < frames_needed * BYTES_PER_FRAME:
+                blob += b"\x00" * (frames_needed * BYTES_PER_FRAME - len(blob))
+            # Loop context: the predictor/scale byte of the loop frame and the two
+            # reconstructed samples just before loop_start.  A sound that is not
+            # looped, or loops from sample 0, restarts with the first frame's
+            # header and zero history.
+            lps, lyn1, lyn2 = first_header, 0, 0
             if sound.looped and 0 < sound.loop_start < num_samples:
-                # The hardware resumes at the sample that the stored nibble loop
-                # address decodes to, so compute the context at that exact sample.
-                ls = samples_from_nibbles(nibbles_from_samples(sound.loop_start))
-                ls = max(0, min(ls, num_samples - 1))
+                ls = sound.loop_start
                 frame_byte = (ls // SAMPLES_PER_FRAME) * BYTES_PER_FRAME
                 lps = blob[frame_byte] if frame_byte < len(blob) else first_header
                 recon = decode_dsp_adpcm(blob, 0, ls, coefs, 0, 0)
@@ -542,12 +553,10 @@ def build_rwav(sound: RwavSound) -> bytes:
     struct.pack_into(">H", info, w + 4, sound.sample_rate & 0xFFFF)
     info[w + 6] = 0  # data location type: offset
     info[w + 7] = 0
-    # loop_start is kept in samples; ADPCM stores it as a nibble address.
-    if sound.looped:
-        loop_field = (nibbles_from_samples(sound.loop_start)
-                      if encoding == ENC_ADPCM else sound.loop_start)
-    else:
-        loop_field = 0
+    # loop_start is kept in samples; ADPCM stores it as a nibble address (and
+    # stores the address of sample 0 when the sound does not loop).
+    loop_sample = sound.loop_start if sound.looped else 0
+    loop_field = nibbles_from_samples(loop_sample) if encoding == ENC_ADPCM else loop_sample
     struct.pack_into(">i", info, w + 8, loop_field)
     struct.pack_into(">i", info, w + 0x0C, nibbles)
     struct.pack_into(">I", info, w + 0x10, table_off)
@@ -561,8 +570,8 @@ def build_rwav(sound: RwavSound) -> bytes:
         ci = w + channel_info_offsets[c]
         struct.pack_into(">i", info, ci + 0x00, channel_data_offsets[c])
         struct.pack_into(">i", info, ci + 0x04, adpcm_info_offsets[c] if encoding == ENC_ADPCM else 0)
-        for k, vol_off in enumerate((0x08, 0x0C, 0x10, 0x14)):
-            struct.pack_into(">i", info, ci + vol_off, 1)
+        for vol_off in (0x08, 0x0C, 0x10, 0x14):
+            struct.pack_into(">I", info, ci + vol_off, 0x01000000)  # 1.0 (8.24 fixed)
         struct.pack_into(">i", info, ci + 0x18, 0)
 
     if encoding == ENC_ADPCM:
