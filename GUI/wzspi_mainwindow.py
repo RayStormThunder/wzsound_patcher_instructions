@@ -1197,10 +1197,57 @@ class WZSPI_MainWindow(QMainWindow):
                         # Fail-safe default
                         return True
 
+        def _original_is_usable(self, version, what, check):
+                """Tell the user what checking an upload against the game's own sounds
+                found (a ``wd.OriginalCheck``); returns whether to go on with the upload.
+
+                ``what`` names the upload: "WZSound" or "cutscene files".
+                """
+                if check.wrong_version:
+                        QMessageBox.warning(self, "Version Mismatch",
+                                f"Version mismatch: you selected the {check.wrong_version} {what}, "
+                                f"but this is the upload for the {version} {what}.\n\n"
+                                f"Please select the {version} {what} from the game.")
+                        return False
+                if check.problems:
+                        listed = "\n".join(check.problems[:10])
+                        if len(check.problems) > 10:
+                                listed += f"\n... and {len(check.problems) - 10} more"
+                        QMessageBox.warning(self, "Not Unmodified",
+                                f"What you selected can't be used as the unmodified {version} {what}:\n{listed}\n\n"
+                                f"Please select the original {version} {what} from the game.")
+                        return False
+                if not check.different and not check.unknown:
+                        return True
+
+                found = []
+                if check.different:
+                        found.append(f"{check.different} of {check.total} sounds do not match the {version} {what} of the game.")
+                if check.unknown:
+                        names = ", ".join(check.unknown[:5]) + ("..." if len(check.unknown) > 5 else "")
+                        found.append((f"{len(check.unknown)} files are not cutscene files of the game: " if len(check.unknown) > 1
+                                      else "1 file is not a cutscene file of the game: ") + names)
+                box = QMessageBox(QMessageBox.Warning, "Sounds Do Not Match",
+                        "\n".join(found) + "\n\nUsing an incorrect file could lead to issues.\n\nDo you want to use it anyway?",
+                        QMessageBox.NoButton, self)
+                use_button = box.addButton("Use Anyway", QMessageBox.AcceptRole)
+                cancel_button = box.addButton("Cancel", QMessageBox.RejectRole)
+                box.setDefaultButton(cancel_button)
+                box.setEscapeButton(cancel_button)
+                box.exec()
+                return box.clickedButton() is use_button
+
         def _upload_wzsound(self, version):
                 file_path, _ = QFileDialog.getOpenFileName(
                         self, f"Select {version} WZSound.brsar", self.working_directory, "BRSAR Files (*.brsar)")
                 if not file_path:
+                        return
+
+                # Every sound of the file is held against the hash the game's has.
+                check, cancelled = self._run_task(
+                        "Checking WZSound", f"Checking {version} WZSound...",
+                        lambda run: wd.check_original_wzsound(version, file_path, run.update, run.cancel))
+                if cancelled or not self._original_is_usable(version, "WZSound", check):
                         return
 
                 dest = wp.wzsound_source_path(self.working_directory, version)
@@ -1208,15 +1255,12 @@ class WZSPI_MainWindow(QMainWindow):
                 index_hd = os.path.join(indexes, "Index_HD")
 
                 def upload(run):
-                        """Returns (why the file cannot be used, why it could not be copied)."""
-                        problem = wd.original_layout_problem(version, file_path)
-                        if problem:
-                                return problem, None
+                        """Returns why the file could not be copied, if it could not."""
                         try:
                                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                                 shutil.copy2(file_path, dest)
                         except Exception as e:
-                                return None, e
+                                return e
 
                         have_index = os.path.isdir(indexes) and any(
                                 name.startswith("Index_") and name != "Index_HD"
@@ -1230,15 +1274,10 @@ class WZSPI_MainWindow(QMainWindow):
                                 wp.build_index_wavs("HD", dest,
                                         common_folder=None if have_index else indexes,
                                         hd_only_folder=index_hd, progress_cb=run.update, cancel=run.cancel)
-                        return None, None
+                        return None
 
-                (problem, copy_error), _cancelled = self._run_task(
+                copy_error, _cancelled = self._run_task(
                         "Building Index", f"Extracting {version} sound effects to WAV...", upload)
-                if problem:
-                        QMessageBox.warning(self, "Not an Unmodified WZSound",
-                                f"That file can't be used as the unmodified {version} WZSound: {problem}.\n\n"
-                                f"Please select the original {version} WZSound.brsar from the game.")
-                        return
                 if copy_error:
                         QMessageBox.critical(self, "Error", f"Failed to copy WZSound:\n{copy_error}")
                         return
@@ -1268,6 +1307,13 @@ class WZSPI_MainWindow(QMainWindow):
                 if not brsar_files:
                         QMessageBox.information(self, "No Files Found",
                                 "No .brsar files were found in that folder.")
+                        return
+
+                # Every sound of the files is held against the hash the game's has.
+                check, cancelled = self._run_task(
+                        "Checking Cutscenes", f"Checking {version} cutscene files...",
+                        lambda run: wd.check_original_demos(version, brsar_files, run.update, run.cancel))
+                if cancelled or not self._original_is_usable(version, "cutscene files", check):
                         return
 
                 demo_dir = wp.demo_source_dir(self.working_directory, version)

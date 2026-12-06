@@ -20,6 +20,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
     b. The user can edit or create new instruction files if they wish, or can use the default ones.
         1. The program can create and edit instruction files: it lists the sounds of every index and of every cutscene file, lets you listen to them, and you tick the ones the instructions should include.
         2. When you give the WZSound, it will create an "Indexes" folder which contains every unique sound of the WZSound as a WAV (and a "Demo" folder for the cutscene files). "Explore Sounds" lists them for listening.
+            * An uploaded WZSound or cutscene folder is checked first: every sound in it is hashed and compared with the hash the `Data` tables hold for that version (SD files against the SD hashes, HD files against the HD ones). Files of the other version are refused as a version mismatch; if only some sounds differ you are warned and can use the files anyway or cancel. A file whose sounds have been moved or resized (already patched, or size-reduced) cannot be used.
         3. A sound that exists in several places is listed once; ticking it is enough, because patching replaces every copy.
     c. Instruction files can be created and shared with others.
 

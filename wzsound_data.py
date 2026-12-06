@@ -34,6 +34,7 @@ import json
 import os
 import struct
 import sys
+from collections import namedtuple
 from functools import lru_cache
 
 RWAV_MAGIC = b"RWAV"
@@ -577,23 +578,112 @@ def locate_demo_sounds(version, demo_name, path):
     return {sid: locations[offset_of(entry)] for sid, entry in table.items()}
 
 
-def original_layout_problem(version, path):
-    """Why ``path`` cannot serve as the unmodified ``version`` WZSound, or ``None``.
+def _layout_problem(table, path):
+    """Why the file ``path`` does not hold the sounds of ``table`` where the game
+    file has them, or ``None``.
 
-    The sound tables hold the offsets of the retail file, so the source must be
-    that version with every sound where the table expects it; a patched-by-
-    rebuild or size-reduced file is not.
+    The sound tables hold the offsets of the retail file, so a source must have
+    every sound where the table expects it; a patched-by-rebuild or size-reduced
+    file does not.
     """
-    detected = detect_wzsound_version(path)
-    if detected != version:
-        return f"it looks like the {detected} version"
-    locations = locate_sounds(version, path)
+    locations = _locate(table, path)
     if locations is None:
         return "its sounds could not be read"
-    sizes = {offset_of(e): int(e.get("rwav_size") or 0) for e in load_wzsound_table(version).values()}
+    sizes = {offset_of(e): int(e.get("rwav_size") or 0) for e in table.values()}
     if any(offset != where or sizes.get(offset) != size for offset, (where, size) in locations.items()):
         return "its sounds have been moved or resized (it is a patched or size-reduced file)"
     return None
+
+
+def _compare_sounds(table, path, progress_cb=None, cancel=None):
+    """Compare every sound of the file ``path`` with the game's, by hash.
+
+    ``table`` is the view of one version, so SD files are held against the SD
+    hashes and HD files against the HD ones.  Each sound is hashed the way the
+    tables were (``rwav_data_hash``: BLAKE2b-64 over the bytes of the RWAV),
+    which depends on nothing but those bytes and so gives the same result on
+    every computer.
+
+    Returns ``(why the file cannot be compared or None, sounds that differ,
+    sounds)``, a sound several entries use counting once.
+    """
+    problem = _layout_problem(table, path)
+    if problem:
+        return problem, 0, 0
+    expected = {offset_of(entry): (int(entry.get("rwav_size") or 0), entry.get("rwav_data_hash"))
+                for entry in table.values()}
+    different = 0
+    try:
+        with open(path, "rb") as handle:
+            for index, offset in enumerate(sorted(expected)):
+                if cancel and cancel.get("cancelled"):
+                    break
+                size, digest = expected[offset]
+                handle.seek(offset)
+                if rwav_data_hash(handle.read(size)) != digest:
+                    different += 1
+                if progress_cb and index % 500 == 0:
+                    progress_cb(index, len(expected), "Checking sounds")
+    except OSError:
+        return "it could not be read", 0, 0
+    return None, different, len(expected)
+
+
+# What checking a file (or folder) offered as the game's own found:
+#   wrong_version  the version it is instead, or None
+#   problems       why it cannot be used at all
+#   different      how many of its ``total`` sounds are not the game's
+#   unknown        files the game does not have
+OriginalCheck = namedtuple("OriginalCheck", "wrong_version problems different total unknown")
+
+
+def check_original_wzsound(version, path, progress_cb=None, cancel=None):
+    """Check that ``path`` is the unmodified ``version`` WZSound, sound by sound."""
+    detected = detect_wzsound_version(path)
+    if detected != version:
+        return OriginalCheck(detected, [], 0, 0, [])
+    problem, different, total = _compare_sounds(load_wzsound_table(version), path, progress_cb, cancel)
+    return OriginalCheck(None, [problem] if problem else [], different, total, [])
+
+
+def check_original_demos(version, paths, progress_cb=None, cancel=None):
+    """Check that the cutscene files ``paths`` are the unmodified ``version``
+    ones, sound by sound.
+
+    The two games hold different data in nearly every cutscene file, so files
+    that are the other game's are told apart by which tables their sounds match.
+    """
+    other = "HD" if version == "SD" else "SD"
+    known = {name.lower(): name for name in demo_table_names()}
+    matching = {version: 0, other: 0}
+    problems, unknown = [], []
+    different = total = 0
+    for index, path in enumerate(paths):
+        if cancel and cancel.get("cancelled"):
+            break
+        name = known.get(os.path.splitext(os.path.basename(path))[0].lower())
+        if name is None:
+            unknown.append(os.path.basename(path))
+        else:
+            problem, differs, count = _compare_sounds(load_demo_table(version, name), path, cancel=cancel)
+            if problem or differs:
+                other_problem, other_differs, other_count = _compare_sounds(
+                    load_demo_table(other, name), path, cancel=cancel)
+                if not other_problem:
+                    matching[other] += other_count - other_differs
+                    if problem and not other_differs:
+                        problem = f"it is the {other} file"
+            if problem:
+                problems.append(f"{os.path.basename(path)}: {problem}")
+            else:
+                matching[version] += count - differs
+                different += differs
+                total += count
+        if progress_cb:
+            progress_cb(index + 1, len(paths), os.path.basename(path))
+    if matching[other] > matching[version]:
+        return OriginalCheck(other, [], 0, 0, [])
+    return OriginalCheck(None, problems, different, total, unknown)
 
 
 def _changed_entries(table, path, progress_cb=None, cancel=None, same_audio=None):

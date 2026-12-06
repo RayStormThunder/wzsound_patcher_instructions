@@ -704,6 +704,73 @@ def test_convert_scan_on_rebuilt_files():
         print("REBUILT-FILE CONVERT TESTS PASSED")
 
 
+def test_uploads_are_checked_sound_by_sound():
+    """An uploaded game file is held against the hashes of its own version."""
+    import brsar_edit as be
+    from test_brsar_edit import _fake_brsar, _fake_rwav
+
+    # The hash depends on the bytes alone: the same value on every computer.
+    assert wd.rwav_data_hash(b"RWAV" + bytes(range(64))) == "38c3df2f5351b833"
+
+    sd_sounds = [_fake_rwav(0x40, i + 1) for i in range(4)]
+    hd_sounds = [_fake_rwav(0x60, i + 0x21) for i in range(4)]
+    with tempfile.TemporaryDirectory() as root:
+        paths = {}
+        for version, sounds in (("SD", sd_sounds), ("HD", hd_sounds)):
+            paths[version] = os.path.join(root, f"{version}.brsar")
+            with open(paths[version], "wb") as f:
+                f.write(_fake_brsar([[sounds[0:2]], [sounds[2:4]]]))
+        refs = {version: be.BrsarReader(path).all_rwavs() for version, path in paths.items()}
+
+        def table():
+            return {i: _entry(None, "rwsd", (1, 1), 7, (i, i), sd=(refs["SD"][i].abs_offset, sd_sounds[i]),
+                              hd=(refs["HD"][i].abs_offset, hd_sounds[i])) for i in range(4)}
+
+        _use_tables(root, table(), {"Demo01_01": table(), "Demo01_02": table()})
+        # The fixtures share one header, so the version it stands for is set by hand.
+        header = be.BrsarReader(paths["SD"]).header
+        signature = (header.symb_length, header.info_length)
+
+        def wzsound(version, path, header_version):
+            wd.VERSION_HEADER_SIGNATURES[signature] = header_version
+            try:
+                return wd.check_original_wzsound(version, path)
+            finally:
+                del wd.VERSION_HEADER_SIGNATURES[signature]
+
+        assert wzsound("SD", paths["SD"], "SD") == (None, [], 0, 4, [])
+        assert wzsound("HD", paths["HD"], "HD") == (None, [], 0, 4, [])
+        assert wzsound("SD", paths["HD"], "HD").wrong_version == "HD"
+
+        # A sound changed in place: found by its hash, the file is otherwise usable.
+        changed = os.path.join(root, "changed.brsar")
+        shutil.copyfile(paths["SD"], changed)
+        with open(changed, "r+b") as f:
+            f.seek(refs["SD"][2].abs_offset + 0x30)
+            f.write(b"\xEE")
+        assert wzsound("SD", changed, "SD") == (None, [], 1, 4, [])
+
+        # A rebuilt file has its sounds elsewhere: it cannot be used at all.
+        rebuilt = os.path.join(root, "rebuilt.brsar")
+        be.rebuild_with_replacement(paths["SD"], rebuilt, {refs["SD"][0].abs_offset: _fake_rwav(0xC0, 0x77)})
+        check = wzsound("SD", rebuilt, "SD")
+        assert check.wrong_version is None and len(check.problems) == 1 and "moved or resized" in check.problems[0]
+
+        # Cutscene files: the other game's are told apart by the hashes they match.
+        folder = os.path.join(root, "demo")
+        os.makedirs(folder)
+        files = [os.path.join(folder, name) for name in ("demo01_01.brsar", "Demo01_02.brsar", "Mine.brsar")]
+        for path in files:
+            shutil.copyfile(paths["SD"], path)
+        assert wd.check_original_demos("SD", files[:2]) == (None, [], 0, 8, [])
+        assert wd.check_original_demos("HD", files[:2]).wrong_version == "SD"
+        shutil.copyfile(changed, files[1])
+        assert wd.check_original_demos("SD", files) == (None, [], 1, 8, ["Mine.brsar"])
+        shutil.copyfile(paths["HD"], files[1])       # one file of the other game among the right ones
+        assert wd.check_original_demos("SD", files[:2]) == (None, ["Demo01_02.brsar: it is the HD file"], 0, 4, [])
+        print("UPLOAD CHECK TESTS PASSED")
+
+
 def test_project_info_after_the_archive():
     """A patched WZSound says which project it came from, after the end of the archive."""
     import project_info
@@ -803,5 +870,6 @@ if __name__ == "__main__":
     test_patch_encodes_replacements_from_wavs()
     test_sounds_shared_between_files()
     test_convert_scan_on_rebuilt_files()
+    test_uploads_are_checked_sound_by_sound()
     test_project_info_after_the_archive()
     test_converted_project_takes_a_free_name()
