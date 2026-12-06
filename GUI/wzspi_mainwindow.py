@@ -118,6 +118,7 @@ SETTINGS_DEFAULTS = {
         "reduce_hd_output": False,
         "auto_play_on_click": False,
         "start_on_modified": True,
+        "start_expanded": True,
 }
 
 ALLOW_CUTSCENES = True
@@ -576,6 +577,8 @@ class SettingsDialog(QDialog):
                          lambda on: window._set_setting("auto_play_on_click", on))
                 checkbox("Start on Modified", settings["start_on_modified"], "settings_start_on_modified",
                          lambda on: window._set_setting("start_on_modified", on))
+                checkbox("Start Expanded", settings["start_expanded"], "settings_start_expanded",
+                         lambda on: window._set_setting("start_expanded", on))
 
                 close_button = QPushButton("Close")
                 close_button.clicked.connect(self.accept)
@@ -1093,9 +1096,11 @@ class SoundBrowser(QWidget):
                 self._list_layout.addWidget(container)
                 header.toggled.connect(lambda on, rec=record: self._set_expanded(rec, on))
 
-                # A group holding included sounds starts open so they can be found,
-                # until enough rows are open (building thousands of rows is slow).
-                if editing and self._included(record) and self._rows_opened < self.AUTO_OPEN_ROWS:
+                # With "Start Expanded", a group holding included sounds starts open
+                # so they can be found, until enough rows are open (building
+                # thousands of rows is slow).
+                if (editing and self.window_.settings["start_expanded"] and self._included(record)
+                                and self._rows_opened < self.AUTO_OPEN_ROWS):
                         self._rows_opened += len(group.sounds)
                         header.setChecked(True)
                 else:
@@ -2602,15 +2607,17 @@ class WZSPI_MainWindow(QMainWindow):
                 return groups
 
         def _add_sound_group(self, layout, name, filenames, meta_rows):
+                expanded = self.settings["start_expanded"]
                 header = QPushButton()
                 self.hook_hover(header, "sound_group_header")
                 header.setCheckable(True)
-                header.setChecked(True)
+                header.setChecked(expanded)
                 header.setStyleSheet(
                         "QPushButton { text-align: left; padding: 4px 6px; font-weight: bold; "
                         "background-color: #2a2a2a; border: none; }"
                 )
                 container = QWidget()
+                container.setVisible(expanded)
                 vbox = QVBoxLayout(container)
                 vbox.setContentsMargins(14, 0, 0, 4)
                 vbox.setSpacing(1)

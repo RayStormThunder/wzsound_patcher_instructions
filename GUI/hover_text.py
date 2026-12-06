@@ -58,6 +58,13 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "settings_start_expanded": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Start Expanded" checkbox in the "Settings" window.
+                </div>
+        """,
+
         "settings_close_button": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
