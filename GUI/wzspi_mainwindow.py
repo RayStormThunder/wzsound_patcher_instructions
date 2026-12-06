@@ -111,10 +111,10 @@ EXPECTED_HD_HASH = "6e4b9ad376df1d815326aa4e3d44de47872e3ebac57aee95cf28956a8a1a
 # Widget property naming the widget's entry in hover_text.py.
 HOVER_KEY = "hover_key"
 
-# Settings stored in ProgramData/settings.json.  ("Reduce HD Output" keeps its
-# own flag file because it is tied to the reduced files in ProgramData.)
+# Settings stored in ProgramData/settings.json.
 SETTINGS_DEFAULTS = {
         "hide_descriptions": False,
+        "reduce_hd_output": False,
         "auto_play_on_click": False,
         "start_on_modified": True,
 }
@@ -909,6 +909,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui = Ui_WZSPI_MainWindow()
                 self.ui.setupUi(self)
                 self.hover_descriptions = get_hover_descriptions()
+                self.settings = self._load_settings()
 
                 # Setup font and appearance
                 font = self.ui.text_yaml_edit.font()
@@ -1020,7 +1021,6 @@ class WZSPI_MainWindow(QMainWindow):
                         self.ui.validateButton.clicked.connect(self.validate_yaml)
 
                 self.update_cutscene_ui_state()
-                self.settings = self._load_settings()
                 self._apply_settings()
 
                 # Description Text: every input named in hover_text.py describes
@@ -1524,20 +1524,39 @@ class WZSPI_MainWindow(QMainWindow):
                         settings.update({k: bool(v) for k, v in stored.items() if k in SETTINGS_DEFAULTS})
                 except (OSError, ValueError, AttributeError):
                         pass
+
+                # "Reduce HD Output" used to be a flag file of its own.
+                old_flag = os.path.join(self.working_directory, "ProgramData", "reduce_hd.txt")
+                if os.path.isfile(old_flag):
+                        settings["reduce_hd_output"] = True
+                        if self._save_settings(settings):
+                                try:
+                                        os.remove(old_flag)
+                                except OSError:
+                                        pass
                 return settings
 
-        def _set_setting(self, name, value):
-                self.settings[name] = bool(value)
+        def _save_settings(self, settings):
                 try:
                         os.makedirs(os.path.dirname(self._settings_path()), exist_ok=True)
                         with open(self._settings_path(), "w", encoding="utf-8") as f:
-                                json.dump(self.settings, f, indent=2)
+                                json.dump(settings, f, indent=2)
+                        return True
                 except OSError as e:
                         print(f"[WARN] Could not save settings: {e}")
+                        return False
+
+        def _set_setting(self, name, value):
+                self.settings[name] = bool(value)
+                self._save_settings(self.settings)
                 self._apply_settings()
 
         def _apply_settings(self):
-                self.ui.description_text.setVisible(not self.settings["hide_descriptions"])
+                hidden = self.settings["hide_descriptions"]
+                self.ui.description_text.setVisible(not hidden)
+                # Without the description pane the middle and right columns share
+                # the window equally; beside it the middle one is three times as wide.
+                self.ui.horizontal_2_main_content.setStretch(1, 1 if hidden else 3)
 
         def open_settings(self):
                 SettingsDialog(self).exec()
@@ -1597,11 +1616,8 @@ class WZSPI_MainWindow(QMainWindow):
                         return False
                 return True
 
-        def _reduce_hd_flag_path(self):
-                return os.path.join(self.working_directory, "ProgramData", "reduce_hd.txt")
-
         def _reduce_hd_enabled(self):
-                return os.path.isfile(self._reduce_hd_flag_path())
+                return self.settings["reduce_hd_output"]
 
         def _reduced_hd_ready(self):
                 return os.path.isfile(wp.reduced_hd_wzsound_path(self.working_directory))
@@ -1613,10 +1629,7 @@ class WZSPI_MainWindow(QMainWindow):
         def set_reduce_hd(self, checked):
                 """Turn "Reduce HD Output" on or off; returns the state it ends up in."""
                 if not checked:
-                        try:
-                                os.remove(self._reduce_hd_flag_path())
-                        except OSError:
-                                pass
+                        self._set_setting("reduce_hd_output", False)
                         return False
 
                 if not self._has_wzsound("HD"):
@@ -1627,11 +1640,7 @@ class WZSPI_MainWindow(QMainWindow):
                 if not self._run_hd_reduction():
                         return False
 
-                try:
-                        with open(self._reduce_hd_flag_path(), "w", encoding="utf-8") as f:
-                                f.write("1")
-                except OSError:
-                        pass
+                self._set_setting("reduce_hd_output", True)
                 QMessageBox.information(self, "Reduce HD Output",
                         "HD output will now be patched using the size-reduced files.")
                 return True
