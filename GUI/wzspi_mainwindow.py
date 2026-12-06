@@ -545,8 +545,8 @@ class CropDialog(QDialog):
                 use_btn.setDefault(True)
                 cancel_btn = QPushButton("Cancel")
                 action_row.addStretch(1)
-                action_row.addWidget(cancel_btn)
                 action_row.addWidget(use_btn)
+                action_row.addWidget(cancel_btn)
                 layout.addLayout(action_row)
 
                 hook_hover = getattr(parent, "hook_hover", None)
@@ -703,8 +703,8 @@ class InstructionPickerDialog(QDialog):
                 cancel_button.clicked.connect(self.reject)
                 row = QHBoxLayout()
                 row.addStretch(1)
-                row.addWidget(cancel_button)
                 row.addWidget(edit_button)
+                row.addWidget(cancel_button)
                 layout.addLayout(row)
 
                 hook_hover = getattr(parent, "hook_hover", None)
