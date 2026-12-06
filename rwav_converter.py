@@ -27,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import array
 import io
 import math
 import struct
@@ -283,16 +284,22 @@ def _encode_dsp_adpcm_np(samples, coefs):
     s = _np.asarray(samples, dtype=_np.int64)
     best_coef, best_scale = _search_coef_scale_np(s, coef_pairs)
     sl = samples.tolist() if hasattr(samples, "tolist") else list(samples)
+    out = _exact_pass(sl, coef_pairs, best_coef, best_scale)
+    return bytes(out), out[0]
 
+
+def _exact_pass(sl, coef_pairs, best_coef, best_scale, first_frame=0, hist1=0, hist2=0, skipped=0):
+    """Encode frames ``first_frame`` onwards with real quantised feedback,
+    starting from the decoder history ``hist1``/``hist2``.  Each frame uses the
+    ranked predictor and the best of the estimated scale and its neighbours.
+    ``sl`` may leave out the first ``skipped`` samples."""
     out = bytearray()
-    hist1 = hist2 = 0
-    first_header = 0
     nframes = len(best_coef)
-    for fi in range(nframes):
+    for fi in range(first_frame, nframes):
         ci = int(best_coef[fi])
         c1, c2 = coef_pairs[ci]
         est = int(best_scale[fi])
-        frame = sl[fi * SAMPLES_PER_FRAME:(fi + 1) * SAMPLES_PER_FRAME]
+        frame = sl[fi * SAMPLES_PER_FRAME - skipped:(fi + 1) * SAMPLES_PER_FRAME - skipped]
         # Exact pass with quantised feedback; refine the scale by +/-1.
         best = None
         for ts in (est, min(est + 1, MAX_SCALE), max(est - 1, 0)):
@@ -317,12 +324,168 @@ def _encode_dsp_adpcm_np(samples, coefs):
         _err, ts, nibbles, hist1, hist2 = best
         while len(nibbles) < SAMPLES_PER_FRAME:
             nibbles.append(0)
-        header = ((ci & 0x0F) << 4) | (ts & 0x0F)
-        if fi == 0:
-            first_header = header
-        out.append(header)
+        out.append(((ci & 0x0F) << 4) | (ts & 0x0F))
         out.extend(((nibbles[2 * k] << 4) | nibbles[2 * k + 1]) for k in range(7))
-    return bytes(out), first_header
+    return out
+
+
+# Encoding several sounds together: one sound has to be encoded sample after
+# sample, but separate sounds are independent, so the same step is done for all
+# of them at once.  Below LOCKSTEP_MIN_JOBS sounds the plain loop is faster.
+LOCKSTEP_MIN_JOBS = 7
+LOCKSTEP_MAX_SAMPLES = 8_000_000     # samples held in memory by one batch
+
+
+def encode_dsp_adpcm_many(jobs, progress=None):
+    """``encode_dsp_adpcm`` for many ``(samples, coefs)`` jobs, with identical
+    results.  ``progress(done, total)`` counts samples."""
+    results = [None] * len(jobs)
+    total = sum(len(samples) for samples, _coefs in jobs) or 1
+    done = [0]
+
+    def advance(count):
+        done[0] += count
+        if progress:
+            progress(min(done[0], total), total)
+
+    def single(index):
+        samples, coefs = jobs[index]
+        results[index] = encode_dsp_adpcm(samples, coefs)
+        advance(len(samples))
+
+    prepared = []
+    for index, (samples, coefs) in enumerate(jobs):
+        if _np is None or len(samples) < SAMPLES_PER_FRAME:
+            single(index)
+            continue
+        try:
+            coef_pairs = [(coefs[i * 2], coefs[i * 2 + 1]) for i in range(8)]
+            s = _np.asarray(samples, dtype=_np.int64)
+            best_coef, best_scale = _search_coef_scale_np(s, coef_pairs)
+            prepared.append((index, s, coef_pairs, best_coef, best_scale))
+        except Exception:
+            single(index)
+
+    # Longest first, in batches of bounded size.
+    prepared.sort(key=lambda item: -len(item[1]))
+    position = 0
+    while position < len(prepared):
+        batch, held = [], 0
+        while position < len(prepared) and (not batch or held + len(prepared[position][1]) <= LOCKSTEP_MAX_SAMPLES):
+            batch.append(prepared[position])
+            held += len(prepared[position][1])
+            position += 1
+        encoded = None
+        if len(batch) >= LOCKSTEP_MIN_JOBS:
+            before = done[0]
+            try:
+                encoded = _exact_pass_lockstep(batch, advance)
+            except Exception:
+                encoded = None
+                done[0] = before
+        if encoded is None:
+            for index, _s, _pairs, _coef, _scale in batch:
+                single(index)
+        else:
+            for (index, _s, _pairs, _coef, _scale), blob in zip(batch, encoded):
+                results[index] = (blob, blob[0])
+    if progress:
+        progress(total, total)
+    return results
+
+
+def _exact_pass_lockstep(batch, advance):
+    """``_exact_pass`` for a batch of sounds (longest first), stepping through
+    all of them together.  Returns the encoded bytes of each."""
+    np = _np
+    count = len(batch)
+    full = np.array([len(s) // SAMPLES_PER_FRAME for _i, s, _p, _c, _sc in batch], dtype=np.int64)
+    frames = int(full[0])
+    # The sounds' complete frames laid end to end.
+    frame_start = np.concatenate(([0], np.cumsum(full)[:-1]))
+    sample_start = frame_start * SAMPLES_PER_FRAME
+    targets = np.concatenate([s[:int(n) * SAMPLES_PER_FRAME] for (_i, s, _p, _c, _sc), n in zip(batch, full)])
+    coef_index, c1_all, c2_all, est_all = [], [], [], []
+    for (_index, _s, coef_pairs, best_coef, best_scale), n in zip(batch, full):
+        pairs = np.asarray(coef_pairs, dtype=np.int64)
+        chosen = np.asarray(best_coef[:int(n)], dtype=np.int64)
+        coef_index.append(chosen)
+        c1_all.append(pairs[chosen, 0])
+        c2_all.append(pairs[chosen, 1])
+        est_all.append(np.asarray(best_scale[:int(n)], dtype=np.int64))
+    coef_index, c1_all, c2_all, est_all = (np.concatenate(part) for part in (coef_index, c1_all, c2_all, est_all))
+    # Sounds still running at each frame: a prefix, because they are sorted by length.
+    active_at = (full[:, None] > np.arange(frames)[None, :]).sum(axis=0)
+
+    out = np.zeros((int(full.sum()), BYTES_PER_FRAME), dtype=np.uint8)
+    hist1 = np.zeros(count, dtype=np.int64)
+    hist2 = np.zeros(count, dtype=np.int64)
+    columns = np.arange(count)
+    within = np.arange(SAMPLES_PER_FRAME)[:, None]
+    nibbles = np.empty((SAMPLES_PER_FRAME, 3, count), dtype=np.int64)
+    maximum, minimum, rint = np.maximum, np.minimum, np.rint
+    stopped_at = frames
+    reported = 0
+    for fi in range(frames):
+        active = int(active_at[fi])
+        if active < LOCKSTEP_MIN_JOBS:
+            stopped_at = fi           # the few long sounds left finish in the plain loop
+            break
+        rows = frame_start[:active] + fi
+        c1, c2, est = c1_all[rows], c2_all[rows], est_all[rows]
+        scales = np.stack((est, minimum(est + 1, MAX_SCALE), maximum(est - 1, 0)))
+        step = np.left_shift(1, scales) << 11
+        step_float = step.astype(np.float64)
+        frame = targets[(sample_start[:active] + fi * SAMPLES_PER_FRAME)[None, :] + within]   # [sample, sound]
+        frame_q11 = frame << 11
+        h1, h2 = hist1[:active], hist2[:active]
+        error = np.zeros((3, active), dtype=np.int64)
+        for k in range(SAMPLES_PER_FRAME):
+            predictor = c1 * h1
+            predictor += c2 * h2
+            predictor += 1024
+            scaled = (frame_q11[k] - predictor) / step_float
+            rint(scaled, out=scaled)
+            maximum(scaled, -8, out=scaled)
+            minimum(scaled, 7, out=scaled)
+            nibble = scaled.astype(np.int64)
+            value = nibble * step
+            value += predictor
+            value >>= 11
+            maximum(value, -32768, out=value)
+            minimum(value, 32767, out=value)
+            difference = value - frame[k]
+            difference *= difference
+            error += difference
+            h2 = h1
+            h1 = value
+            nibbles[k, :, :active] = nibble
+        best = error.argmin(axis=0)           # first of equal errors, like the plain loop
+        cols = columns[:active]
+        new_h1, new_h2 = h1[best, cols], h2[best, cols]
+        hist1[:active] = new_h1
+        hist2[:active] = new_h2
+        chosen = nibbles[:, best, cols] & 0x0F
+        out[rows, 0] = (coef_index[rows] << 4) | scales[best, cols]
+        out[rows, 1:] = ((chosen[0::2] << 4) | chosen[1::2]).T
+        reported += active
+        if fi % 64 == 63:
+            advance(reported * SAMPLES_PER_FRAME)
+            reported = 0
+    advance(reported * SAMPLES_PER_FRAME)
+
+    encoded = []
+    for j, (_index, s, coef_pairs, best_coef, best_scale) in enumerate(batch):
+        reached = min(int(full[j]), stopped_at)
+        first = int(frame_start[j])
+        blob = bytearray(out[first:first + reached].tobytes())
+        if reached < len(best_coef):          # a partial last frame, or frames left to the plain loop
+            skipped = reached * SAMPLES_PER_FRAME
+            blob += _exact_pass(s[skipped:].tolist(), coef_pairs, best_coef, best_scale,
+                                first_frame=reached, hist1=int(hist1[j]), hist2=int(hist2[j]), skipped=skipped)
+            advance(len(s) - skipped)
+        encoded.append(bytes(blob))
+    return encoded
 
 
 def _pole_radius(a1: float, a2: float) -> float:
@@ -524,7 +687,9 @@ def read_rwav(data: bytes) -> RwavSound:
 # RWAV building                                                                #
 # --------------------------------------------------------------------------- #
 
-def build_rwav(sound: RwavSound) -> bytes:
+def build_rwav(sound: RwavSound, encoded=None) -> bytes:
+    """Build the RWAV.  ``encoded`` optionally gives each ADPCM channel's
+    ``(coefs, data, first_header)`` when it was encoded beforehand."""
     channels = sound.channels
     num_channels = len(channels)
     num_samples = sound.num_samples
@@ -534,9 +699,12 @@ def build_rwav(sound: RwavSound) -> bytes:
     channel_blobs = []
     adpcm_meta = []  # (coefs, ps, yn1, yn2, lps, lyn1, lyn2)
     if encoding == ENC_ADPCM:
-        for chan in channels:
-            coefs = chan.coefs if any(chan.coefs) else compute_coefficients(chan.samples)
-            blob, first_header = encode_dsp_adpcm(chan.samples, coefs)
+        for index, chan in enumerate(channels):
+            if encoded is not None:
+                coefs, blob, first_header = encoded[index]
+            else:
+                coefs = chan.coefs if any(chan.coefs) else compute_coefficients(chan.samples)
+                blob, first_header = encode_dsp_adpcm(chan.samples, coefs)
             # The end address points at sample index ``num_samples``, so the
             # frame holding it must exist even when the count is a multiple of 14.
             frames_needed = num_samples // SAMPLES_PER_FRAME + 1
@@ -725,11 +893,13 @@ def _read_wav(src):
     if sample_width != 2:
         raise ValueError("Only 16-bit PCM WAV input is supported.")
 
+    values = array.array("h")
+    values.frombytes(raw[:num_samples * num_channels * 2])
+    if sys.byteorder == "big":
+        values.byteswap()
     channels = [ChannelData() for _ in range(num_channels)]
-    for i in range(num_samples):
-        base = i * num_channels * 2
-        for c in range(num_channels):
-            channels[c].samples.append(struct.unpack_from("<h", raw, base + c * 2)[0])
+    for c in range(num_channels):
+        channels[c].samples = values[c::num_channels].tolist()
     return sample_rate, num_samples, channels
 
 
@@ -753,6 +923,42 @@ def wav_to_rwav_bytes(wav_path: str, encoding: int = ENC_ADPCM, loop_start: int 
 def wav_bytes_to_rwav(wav_bytes: bytes, encoding: int = ENC_ADPCM, loop_start: int = -1) -> bytes:
     """Encode a WAV (bytes) into an RWAV (bytes)."""
     return _build_from_wav(io.BytesIO(wav_bytes), encoding, loop_start)
+
+
+def wavs_to_rwavs(wav_list, progress=None):
+    """Encode several WAVs (bytes) to ADPCM RWAVs with the same results as
+    ``wav_bytes_to_rwav``, but much faster for many sounds.
+
+    Returns one entry per WAV: the RWAV bytes, or the exception that WAV raised.
+    ``progress(done, total)`` counts samples.
+    """
+    results = [None] * len(wav_list)
+    sounds, jobs, owners = {}, [], []
+    for index, wav_bytes in enumerate(wav_list):
+        try:
+            sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+            sound = RwavSound(encoding=ENC_ADPCM, looped=0, sample_rate=sample_rate,
+                              loop_start=0, num_samples=num_samples, channels=channels)
+            coefs = [compute_coefficients(chan.samples) for chan in channels]
+        except Exception as exc:
+            results[index] = exc
+            continue
+        sounds[index] = (sound, coefs)
+        for channel, chan in enumerate(channels):
+            jobs.append((chan.samples, coefs[channel]))
+            owners.append(index)
+
+    encoded = {}
+    for index, (blob, first_header) in zip(owners, encode_dsp_adpcm_many(jobs, progress)):
+        encoded.setdefault(index, []).append((blob, first_header))
+    for index, (sound, coefs) in sounds.items():
+        try:
+            results[index] = build_rwav(sound, encoded=[
+                (coefs[channel], blob, first_header)
+                for channel, (blob, first_header) in enumerate(encoded.get(index, []))])
+        except Exception as exc:
+            results[index] = exc
+    return results
 
 
 def wav_info(wav_bytes: bytes):

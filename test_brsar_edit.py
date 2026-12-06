@@ -157,6 +157,23 @@ def test_adpcm_encoder_output_is_pinned():
     assert hashlib.blake2b(rc.build_rwav(sound), digest_size=8).hexdigest() == "a7182e83c423129d"
 
 
+def test_encoding_many_sounds_together_matches_one_by_one():
+    # Lengths around frame boundaries, a clipping square wave, silence, and two
+    # sounds long enough to outlast the rest and finish in the plain loop.
+    lengths = [14, 15, 27, 28, 29, 139, 140, 141, 400, 999, 1000, 3000, 9000]
+    jobs = []
+    for n, length in enumerate(lengths):
+        if n % 4 == 0:
+            samples = [30000 if (i // 3) % 2 else -30000 for i in range(length)]
+        elif n % 4 == 1:
+            samples = [0] * length
+        else:
+            samples = [int(11000 * math.sin(i * (0.05 + 0.11 * n))) + (i * 7919) % 401 - 200 for i in range(length)]
+        jobs.append((samples, rc.compute_coefficients(samples)))
+    assert len(jobs) > rc.LOCKSTEP_MIN_JOBS
+    assert rc.encode_dsp_adpcm_many(jobs) == [rc.encode_dsp_adpcm(samples, coefs) for samples, coefs in jobs]
+
+
 def _fake_brsar(groups):
     """Build a minimal RSAR.  ``groups`` is a list of groups, each a list of
     archives, each a list of RWAV bytes.  Two file entries share the first
@@ -282,5 +299,6 @@ if __name__ == "__main__":
     test_build_rwav_adpcm_header_matches_retail_layout()
     test_adpcm_encoder_stays_within_retail_limits()
     test_adpcm_encoder_output_is_pinned()
+    test_encoding_many_sounds_together_matches_one_by_one()
     test_rebuild_resizes_sounds_in_any_archive()
     print("ALL BRSAR EDIT TESTS PASSED")

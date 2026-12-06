@@ -13,6 +13,7 @@ Naming matches the old scheme but with a ``.wav`` extension, e.g.
 ``Audio_0005_0001.wav`` or ``Demo03_02_00_0007.wav``.
 """
 
+import hashlib
 import json
 import math
 import os
@@ -731,6 +732,38 @@ def replaced_sounds(project_dir, manifest=None):
     return {filename: keys for filename, keys in manifest.items() if filename in present}
 
 
+# Encoded replacements of this run by WAV content, so patching SD and then HD
+# (or patching again after changing one sound) encodes each WAV once.
+_ENCODED = {}
+_ENCODED_LIMIT = 256 * 1024 * 1024
+
+
+def encode_replacements(wavs, progress=None):
+    """Encode ``{name: WAV bytes}`` to ADPCM RWAVs.
+
+    Returns ``({name: RWAV bytes}, [names that could not be encoded])``.
+    ``progress(done, total)`` counts samples.
+    """
+    digests = {name: hashlib.blake2b(data, digest_size=16).digest() for name, data in wavs.items()}
+    pending = {}
+    for name, digest in digests.items():
+        if digest not in _ENCODED:
+            pending.setdefault(digest, wavs[name])
+
+    failures = set()
+    if pending:
+        if sum(map(len, _ENCODED.values())) > _ENCODED_LIMIT:
+            _ENCODED.clear()
+        for digest, result in zip(pending, rwav_converter.wavs_to_rwavs(list(pending.values()), progress)):
+            if isinstance(result, Exception):
+                failures.add(digest)
+            else:
+                _ENCODED[digest] = result
+
+    encoded = {name: _ENCODED[digest] for name, digest in digests.items() if digest in _ENCODED}
+    return encoded, sorted(name for name, digest in digests.items() if digest in failures)
+
+
 def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzsound,
                       out_demo_dir=None, wz_offsets=None, demo_offsets=None,
                       progress_cb=None, cancel=None):
@@ -752,16 +785,26 @@ def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzso
     wz_replacements = {}
     demo_replacements = {}   # demo name -> {offset: rwav}
 
-    total = len(replaced)
-    for index, filename in enumerate(sorted(replaced)):
-        if cancel and cancel.get("cancelled"):
-            return summary
+    wavs = {}
+    for filename in sorted(replaced):
         try:
             with open(os.path.join(modified_dir, filename), "rb") as handle:
-                rwav = rwav_converter.wav_bytes_to_rwav(handle.read())
-        except Exception:
+                wavs[filename] = handle.read()
+        except OSError:
             summary["failed"].append(filename)
-            continue
+
+    # Encoding is the first half of the progress, rebuilding the second.
+    def encoding_progress(done, total):
+        if progress_cb:
+            progress_cb(done, total * 2, "Encoding replacements")
+
+    encoded, unreadable = encode_replacements(wavs, encoding_progress)
+    summary["failed"] = sorted(summary["failed"] + unreadable)
+    if cancel and cancel.get("cancelled"):
+        return summary
+
+    for filename in sorted(encoded):
+        rwav = encoded[filename]
         wrote = False
         for target, offset, _size in _resolve_targets(version, replaced[filename]):
             if target is None:
@@ -778,12 +821,6 @@ def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzso
             wrote = True
         if wrote:
             summary["patched"] += 1
-        # Encoding is the first half of the progress, rebuilding the second.
-        if progress_cb:
-            progress_cb(index + 1, total * 2, f"Encoding {filename}")
-
-    if cancel and cancel.get("cancelled"):
-        return summary
 
     if wz_source and os.path.isfile(wz_source) and out_wzsound:
         os.makedirs(os.path.dirname(out_wzsound), exist_ok=True)
