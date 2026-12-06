@@ -1,20 +1,20 @@
 """WAV-based project model.
 
-Replaces the old BRWSD / UnmodifiedRwavs workflow:
-
-* ``build_original_wavs`` decodes every selected sound to a 16-bit PCM ``.wav``
-  (``OriginalWavs/``) and writes the stable-key manifest.
-* A sound is replaced by a ``.wav`` of the same name in ``ModifiedWavs/``.
+* A project is a manifest (``_sound_manifest.json`` in its folder) naming the
+  sounds its instructions select; ``select_sounds`` works it out from the
+  sound tables.
+* The original of a sound is played from the ``Indexes`` and ``Demo`` folders
+  every sound was decoded to when the game files were uploaded
+  (``original_wav_path``; ``extract_original_wav`` puts back one that is gone).
+* A sound is replaced by a ``.wav`` named after it in ``ModifiedWavs/``.
 * ``patch_project`` / ``patch_reduced_hd`` encode each replacement to DSP-ADPCM
   RWAV while patching and rebuild the files around the new data (SD or HD), so
   a replacement can be any size.
 
-Naming matches the old scheme but with a ``.wav`` extension, e.g.
-``Audio_0005_0001.wav`` or ``Demo03_02_00_0007.wav``.
+Project sounds are named ``Audio_0005_0001.wav`` or ``Demo03_02_00_0007.wav``.
 """
 
 import hashlib
-import json
 import math
 import os
 import shutil
@@ -22,7 +22,6 @@ import shutil
 import rwav_converter
 import wzsound_data as wd
 
-ORIGINAL_DIR = "OriginalWavs"
 MODIFIED_DIR = "ModifiedWavs"
 INDEX_DIR = "Indexes"
 INDEX_HD_SUBDIR = "Index_HD"
@@ -400,33 +399,131 @@ def _wav_filename(key: dict) -> str:
     return "{}_{:02d}_{:04d}.wav".format(key["demo_name"], key["rank"], key["rwav_audio_number"])
 
 
-def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_folder,
-                        progress_cb=None, cancel=None, wz_locations=None, keep_existing=False):
-    """Decode every selected sound to a WAV in ``output_folder`` and write the
-    manifest.  Returns the manifest dict (filename -> [stable keys]).
+def select_sounds(version, instructions, working_directory):
+    """The manifest, ``{filename: [stable keys]}``, of the sounds ``instructions``
+    select, worked out from the sound tables alone.
 
-    Copies of one game sound share a file (see ``wd.sound_group_key``), so the
-    files are the same whichever version or form of the file is read.
+    Copies of one game sound share a file, named after the first position that
+    selects it.  A cutscene sound is only part of a project when its cutscene
+    file was uploaded: that file is what gets patched.
+    """
+    demo_dirs = [demo_source_dir(working_directory, v) for v in ("SD", "HD")]
+    uploaded = {}
+
+    def has_demo(name):
+        if name not in uploaded:
+            uploaded[name] = any(os.path.isfile(os.path.join(folder, f"{name}.brsar")) for folder in demo_dirs)
+        return uploaded[name]
+
+    sound_file = {}
+    manifest = {}
+    seen_keys = set()
+    for key, _sid, entry, demo_name in wd._iter_selections(instructions, version):
+        if demo_name and not has_demo(demo_name):
+            continue
+        sound = (demo_name or "", entry.get("rwav_data_hash"))
+        filename = sound_file.get(sound)
+        if filename is None:
+            filename = _wav_filename(key)
+            base, ext = os.path.splitext(filename)
+            suffix = 1
+            while filename in manifest:
+                filename = f"{base}_{suffix}{ext}"
+                suffix += 1
+            sound_file[sound] = filename
+            manifest[filename] = []
+        signature = (filename, wd._key_signature(key))
+        if signature not in seen_keys:
+            seen_keys.add(signature)
+            manifest[filename].append(key)
+    return manifest
+
+
+def original_wav_path(working_directory, version, keys):
+    """Where the ``Indexes`` or ``Demo`` folder holds the original of a project
+    sound, given the sound's stable ``keys``.
+
+    Returns ``(path, found)``.  When the WAV is not there, ``path`` is where it
+    belongs, or ``None`` if the tables do not know the sound.
+    """
+    candidates = []
+    for key in keys:
+        # ``Indexes`` holds each sound once, under the first of its copies.
+        for sid, entry in sorted(wd.resolve_key_ids(version, key), key=lambda found: found[0]):
+            if key.get("kind") == "demo":
+                candidates.append(os.path.join(working_directory, DEMO_DIR, key["demo_name"],
+                                               f"Audio_{int(sid):04d}.wav"))
+            elif entry.get("wzprogram_index") is not None and entry.get("rwav_audio_number") is not None:
+                candidates.append(os.path.join(working_directory, INDEX_DIR,
+                                               f"Index_{entry['wzprogram_index']:04d}",
+                                               f"Audio_{entry['rwav_audio_number']:04d}.wav"))
+        if candidates:
+            break
+    for path in candidates:
+        if os.path.isfile(path):
+            return path, True
+    return (candidates[0] if candidates else None), False
+
+
+def extract_original_wav(working_directory, version, keys):
+    """Decode the original of a project sound into the ``Indexes`` or ``Demo``
+    folder again, for when its WAV has gone missing there.
+
+    Returns the path of the WAV, or ``None`` when no uploaded game file holds
+    the sound.
+    """
+    path, found = original_wav_path(working_directory, version, keys)
+    if found or path is None:
+        return path
+    for key in keys:
+        for source_version in ("SD", "HD"):
+            if key.get("kind") == "demo":
+                source = os.path.join(demo_source_dir(working_directory, source_version), f"{key['demo_name']}.brsar")
+            else:
+                source = wzsound_source_path(working_directory, source_version)
+            entries = wd.resolve_key_ids(source_version, key)
+            if not entries or not os.path.isfile(source):
+                continue
+            entry = entries[0][1]
+            try:
+                with open(source, "rb") as handle:
+                    handle.seek(wd.offset_of(entry))
+                    payload = handle.read(int(entry.get("rwav_size") or 0))
+                wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
+            except Exception:
+                continue
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as handle:
+                handle.write(wav_bytes)
+            return path
+    return None
+
+
+def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_folder,
+                       progress_cb=None, cancel=None, wz_locations=None):
+    """Decode every selected sound of a WZSound (and its cutscene files) to a
+    WAV in ``output_folder``, which is emptied of WAVs first.  Returns the
+    manifest dict (filename -> [stable keys]).
+
+    This is how a modified WZSound becomes a project: the WAVs are its
+    replacements.  Copies of one game sound share a file unless the file being
+    read gives them different audio (see ``wd.sound_group_key``).
 
     ``wz_locations`` (from ``wd.locate_sounds``) gives the real position of each
     WZSound sound when ``wzsound_path`` is a rebuilt file whose data has shifted.
-
-    ``keep_existing`` leaves the WAVs already in ``output_folder`` where they are
-    and decodes only the missing ones.  For the unmodified game files a file
-    name always stands for the same sound, so a project whose instructions
-    change only extracts what it does not have yet.
     """
     os.makedirs(output_folder, exist_ok=True)
-    existing = set()
     for name in os.listdir(output_folder):
-        if keep_existing and name.lower().endswith(".wav"):
-            existing.add(name)
-        elif name.lower().endswith(".wav") or name == wd.MANIFEST_NAME:
+        if name.lower().endswith(".wav") or name == wd.MANIFEST_NAME:
             try:
                 os.remove(os.path.join(output_folder, name))
             except OSError:
                 pass
 
+    cache = wd._FileCache()
+    wz_bytes = cache.read(wzsound_path) if wzsound_path else None
+
+    content_to_file = {}
     cache = wd._FileCache()
     wz_bytes = cache.read(wzsound_path) if wzsound_path else None
 
@@ -471,15 +568,14 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
                 suffix += 1
             content_to_file[dedup_key] = filename
             manifest[filename] = []
-            if filename not in existing:
-                try:
-                    wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
-                except Exception as exc:  # pragma: no cover - defensive
-                    print(f"[WARN] Could not decode {filename}: {exc}")
-                    del manifest[filename]
-                    continue
-                with open(os.path.join(output_folder, filename), "wb") as handle:
-                    handle.write(wav_bytes)
+            try:
+                wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
+            except Exception as exc:  # pragma: no cover - defensive
+                print(f"[WARN] Could not decode {filename}: {exc}")
+                del manifest[filename]
+                continue
+            with open(os.path.join(output_folder, filename), "wb") as handle:
+                handle.write(wav_bytes)
 
         signature = (filename, wd._key_signature(key))
         if signature not in seen_keys:
@@ -488,9 +584,6 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
 
         if progress_cb:
             progress_cb(index + 1, total, filename)
-
-    with open(os.path.join(output_folder, wd.MANIFEST_NAME), "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, indent=2)
 
     return manifest
 
@@ -576,73 +669,6 @@ def filenames_for_instructions(version, instructions, manifest):
     return result
 
 
-def _seed_entry(version, key):
-    """The table entry whose identity matches ``key`` (not a hash-match copy)."""
-    if key.get("kind") == "demo":
-        rwsd = wd.demo_rank_to_rwsd(version, key.get("demo_name"), key.get("rank"))
-        if rwsd is None:
-            return None
-        seeds = wd._demo_index(version, key.get("demo_name")).get(
-            (rwsd, key.get("rwav_audio_number")), [])
-    else:
-        seeds = wd._wz_index(version).get(
-            (key.get("wzprogram_index"), key.get("rwav_audio_number")), [])
-    return seeds[0][1] if seeds else None
-
-
-def build_modified_wavs(version, manifest, source_path, demo_dir, out_folder,
-                        progress_cb=None, cancel=None):
-    """For each manifest sound, decode the matching bytes from ``source_path``
-    (an already-modified WZSound) into ``out_folder`` with the same filenames."""
-    os.makedirs(out_folder, exist_ok=True)
-    for name in os.listdir(out_folder):
-        if name.lower().endswith(".wav"):
-            try:
-                os.remove(os.path.join(out_folder, name))
-            except OSError:
-                pass
-
-    cache = wd._FileCache()
-    wz_bytes = cache.read(source_path) if source_path else None
-
-    files = sorted(manifest.keys())
-    total = len(files) or 1
-    for index, filename in enumerate(files):
-        if cancel and cancel.get("cancelled"):
-            break
-        keys = manifest[filename]
-        if not keys:
-            continue
-        key = keys[0]
-        entry = _seed_entry(version, key)
-        if entry is None:
-            continue
-
-        if key.get("kind") == "demo":
-            source = cache.read(os.path.join(demo_dir, f"{key.get('demo_name')}.brsar")) if demo_dir else None
-        else:
-            source = wz_bytes
-        if source is None:
-            continue
-
-        offset = wd.offset_of(entry)
-        size = int(entry.get("rwav_size") or 0)
-        if size <= 0 or offset < 0 or offset + size > len(source):
-            continue
-        payload = source[offset:offset + size]
-        if payload[:4] != wd.RWAV_MAGIC:
-            continue
-        try:
-            wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
-        except Exception:
-            continue
-        with open(os.path.join(out_folder, filename), "wb") as handle:
-            handle.write(wav_bytes)
-
-        if progress_cb:
-            progress_cb(index + 1, total, filename)
-
-
 # A re-encode of the same audio scores well above this against the original
 # (lowest measured: 16 dB); a replaced sound scores around 0 dB or differs in length.
 SAME_AUDIO_MIN_SNR_DB = 12.0
@@ -688,41 +714,6 @@ def make_same_audio_check(reference_version, reference_path):
     return same_audio
 
 
-def build_converted_project(import_version, original_version, instructions,
-                            imported_path, imported_demo_dir,
-                            unmodified_path, unmodified_demo_dir,
-                            original_dir, modified_dir,
-                            progress_cb=None, cancel=None):
-    """Build a project from an already-modified WZSound.
-
-    * ``ModifiedWavs`` + the manifest come from the imported (modified) file, so
-      only the changed sounds land there.
-    * ``OriginalWavs`` is re-extracted from an unmodified file the user has
-      (``original_version`` may differ from the imported version; the stable
-      keys are cross-version).
-
-    Returns the manifest dict.
-    """
-    # Modified WAVs + manifest from the imported file: one file per game sound,
-    # split further only where its copies were given different audio.
-    manifest = build_original_wavs(import_version, instructions, imported_path,
-                                   imported_demo_dir, modified_dir,
-                                   progress_cb=progress_cb, cancel=cancel,
-                                   wz_locations=wd.locate_sounds(import_version, imported_path))
-
-    # Original WAVs from the unmodified file (any version the user actually has).
-    build_modified_wavs(original_version, manifest, unmodified_path,
-                        unmodified_demo_dir, original_dir,
-                        progress_cb=progress_cb, cancel=cancel)
-
-    # Patching reads the manifest from OriginalWavs, so store it there too.
-    os.makedirs(original_dir, exist_ok=True)
-    with open(os.path.join(original_dir, wd.MANIFEST_NAME), "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, indent=2)
-
-    return manifest
-
-
 # --------------------------------------------------------------------------- #
 # Patching                                                                     #
 # --------------------------------------------------------------------------- #
@@ -747,7 +738,7 @@ def replaced_sounds(project_dir, manifest=None):
     (and count again once the sound is added back).
     """
     if manifest is None:
-        manifest = wd.load_manifest(os.path.join(project_dir, ORIGINAL_DIR))
+        manifest = wd.load_manifest(project_dir)
     try:
         present = set(os.listdir(os.path.join(project_dir, MODIFIED_DIR)))
     except OSError:

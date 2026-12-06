@@ -1174,7 +1174,7 @@ class WZSPI_MainWindow(QMainWindow):
         def on_allow_cutscene_changed(self, index: int):
                 if self.project_name:
                         self.write_cutscenes_flag(self._project_dir(), index == 0)
-                        self._build_project_sounds()        # with or without the cutscene sounds
+                        self._update_project_sounds()       # with or without the cutscene sounds
 
         def write_cutscenes_flag(self, base_folder: str, value: bool) -> None:
                 path = os.path.join(base_folder, "cutscene.txt")
@@ -1490,31 +1490,28 @@ class WZSPI_MainWindow(QMainWindow):
         def create_brwsd_converted(self, project_name, version="SD"):
                 project_dir = self._project_dir(project_name)
 
-                # The import's own version is used to read the imported file; the
-                # originals are re-extracted from whichever UNMODIFIED file the user
-                # actually has (it may be the other version).
                 _import_wzsound, import_demo = self._version_paths(version)
+                # The originals are played from the sounds extracted from whichever
+                # unmodified WZSound the user uploaded (it may be the other version).
                 original_version = next(
                         (v for v in (version, "SD" if version == "HD" else "HD") if self._has_wzsound(v)), None)
                 if original_version is None:
                         QMessageBox.critical(self, "Missing WZSound",
                                 "You need an unmodified SD or HD WZSound to convert a project.")
                         return
-                unmodified_wzsound, unmodified_demo = self._version_paths(original_version)
 
                 allow_cutscenes = self.read_cutscenes_flag(project_dir)
+                imported = os.path.join(project_dir, f"InputWZSound{version}", "WZSound.brsar")
 
                 def build(run):
                         instructions = ie.merged_instructions(
                                 self.working_directory, ie.project_instruction_names(self.working_directory, project_name),
                                 allow_cutscenes)
-                        wp.build_converted_project(
-                                version, original_version, instructions,
-                                os.path.join(project_dir, f"InputWZSound{version}", "WZSound.brsar"), import_demo,
-                                unmodified_wzsound, unmodified_demo,
-                                os.path.join(project_dir, wp.ORIGINAL_DIR), os.path.join(project_dir, wp.MODIFIED_DIR),
-                                progress_cb=run.update, cancel=run.cancel,
-                        )
+                        # The changed sounds of the imported file are the project's replacements.
+                        manifest = wp.extract_sound_wavs(
+                                version, instructions, imported, import_demo, os.path.join(project_dir, wp.MODIFIED_DIR),
+                                progress_cb=run.update, cancel=run.cancel, wz_locations=wd.locate_sounds(version, imported))
+                        wd.save_manifest(project_dir, manifest)
 
                 self._run_task("Creating Project Sounds", "Building project sounds...", build)
                 self._write_project_version(project_dir, original_version)
@@ -1612,8 +1609,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.update_cutscene_ui_state()
 
                 if self.ui.list_project.count() and not os.path.isfile(
-                                os.path.join(self._project_dir(), wp.ORIGINAL_DIR, wd.MANIFEST_NAME)):
-                        self._build_project_sounds()        # a project whose sounds were never extracted
+                                os.path.join(self._project_dir(), wd.MANIFEST_NAME)):
+                        self._update_project_sounds()       # a project whose sounds were never worked out
                 else:
                         self.populate_sound_rows()
                 self.update_project_buttons_state()
@@ -1737,7 +1734,7 @@ class WZSPI_MainWindow(QMainWindow):
                 """Patch a copy of the unmodified ``version`` WZSound (and its cutscene
                 files) with the project's replacements."""
                 project_dir = self._project_dir()
-                if not wd.load_manifest(os.path.join(project_dir, wp.ORIGINAL_DIR)):
+                if not wd.load_manifest(project_dir):
                         QMessageBox.warning(self, "No Project Sounds", "Create the project sounds first.")
                         return
                 source, demo_dir = self._version_paths(version)
@@ -1934,10 +1931,10 @@ class WZSPI_MainWindow(QMainWindow):
                         target.addItem(item.text())
                         source.takeItem(source.row(item))
 
-                # The project's instructions changed: save them and extract its sounds again.
+                # The project's instructions changed: save them and list its sounds again.
                 self._save_project_instruction_order()
                 if self.project_name:
-                        self._build_project_sounds()
+                        self._update_project_sounds()
 
         def _save_project_instruction_order(self):
                 if not self.project_name:
@@ -1972,36 +1969,27 @@ class WZSPI_MainWindow(QMainWindow):
                         saved = os.path.splitext(os.path.basename(self._instruction_path))[0].replace("_", " ").title()
                         in_project = [self.ui.list_project.item(i).text() for i in range(self.ui.list_project.count())]
                         if saved in in_project:
-                                self._build_project_sounds()        # the project's sounds may have changed
+                                self._update_project_sounds()       # the project's sounds may have changed
                         else:
                                 self.populate_sound_rows()
 
-        def _build_project_sounds(self):
-                """Decode the sounds the project's instructions select to ``OriginalWavs``
-                from whichever WZSound is available (SD preferred), and list them.
+        def _update_project_sounds(self):
+                """Work out which sounds the project's instructions select, and list them.
 
-                Done whenever the set of sounds may have changed: an instruction moved
-                in or out of the project or edited, or cutscenes allowed or not.
+                Done whenever that may have changed: an instruction moved in or out of
+                the project or edited, or cutscenes allowed or not.  Nothing is extracted:
+                the sounds are played from the Indexes and Demo folders.
                 """
                 project_dir = self._project_dir()
-                project_name = self.project_name
-                allow_cutscenes = self.read_cutscenes_flag(project_dir)
                 version = "SD" if self._has_wzsound("SD") else "HD"
-                wzsound_path, demo_dir = self._version_paths(version)
-                original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
-
-                def build(run):
-                        instructions = ie.merged_instructions(
-                                self.working_directory, ie.project_instruction_names(self.working_directory, project_name),
-                                allow_cutscenes)
-                        previous = wd.load_manifest(original_dir)
-                        # Sounds extracted before are still there and are not extracted again.
-                        manifest = wp.build_original_wavs(version, instructions, wzsound_path, demo_dir, original_dir,
-                                                          progress_cb=run.update, cancel=run.cancel, keep_existing=True)
-                        # Sounds already replaced stay replaced, whatever name they come back under.
-                        wp.carry_replacements(version, previous, manifest, project_dir)
-
-                self._run_task("Creating Project Sounds", "Extracting sound effects to WAV...", build)
+                instructions = ie.merged_instructions(
+                        self.working_directory, ie.project_instruction_names(self.working_directory, self.project_name),
+                        self.read_cutscenes_flag(project_dir))
+                previous = wd.load_manifest(project_dir)
+                manifest = wp.select_sounds(version, instructions, self.working_directory)
+                wd.save_manifest(project_dir, manifest)
+                # Sounds already replaced stay replaced, whatever name they come back under.
+                wp.carry_replacements(version, previous, manifest, project_dir)
                 self._write_project_version(project_dir, version)
 
                 self.populate_sound_rows()
@@ -2161,15 +2149,13 @@ class WZSPI_MainWindow(QMainWindow):
                         return
 
                 project_dir = self._project_dir()
-                original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
                 modified_dir = os.path.join(project_dir, wp.MODIFIED_DIR)
-                manifest = wd.load_manifest(original_dir)
+                manifest = wd.load_manifest(project_dir)
                 if not manifest:
                         self._update_count_label()
                         return
 
                 version = self._project_version()
-                self._original_dir = original_dir
                 self._modified_dir = modified_dir
                 self._manifest = manifest
 
@@ -2256,7 +2242,6 @@ class WZSPI_MainWindow(QMainWindow):
                 self._row_group.addButton(btn)
                 self._row_buttons.setdefault(filename, []).append(btn)
                 self._row_meta.setdefault(filename, {
-                        "orig_path": os.path.join(self._original_dir, filename),
                         "mod_path": mod_path,
                         "keys": self._manifest[filename],
                 })
@@ -2321,12 +2306,25 @@ class WZSPI_MainWindow(QMainWindow):
                 if self._source == "modified" and os.path.isfile(meta["mod_path"]):
                         path = meta["mod_path"]
                 else:
-                        path = meta["orig_path"]
+                        path = self._original_wav(meta["keys"])
                 self.media_player.stop()
-                self.media_player.setSource(QUrl.fromLocalFile(os.path.abspath(path)))
+                self.media_player.setSource(QUrl.fromLocalFile(os.path.abspath(path)) if path else QUrl())
                 self._update_time_label()
                 if autoplay:
                         self.media_player.play()
+
+        def _original_wav(self, keys):
+                """The WAV of a sound as the game has it, from the Indexes or Demo folder.
+                One that is missing there is extracted from the game files again first."""
+                version = self._project_version()
+                path, found = wp.original_wav_path(self.working_directory, version, keys)
+                if not found:
+                        QApplication.setOverrideCursor(Qt.WaitCursor)
+                        try:
+                                path = wp.extract_original_wav(self.working_directory, version, keys)
+                        finally:
+                                QApplication.restoreOverrideCursor()
+                return path
 
         @staticmethod
         def _format_time(ms):
@@ -2494,7 +2492,7 @@ class WZSPI_MainWindow(QMainWindow):
                 has_replacements = sd_patched = hd_patched = False
                 if self.project_name:
                         project_dir = self._project_dir()
-                        manifest = wd.load_manifest(os.path.join(project_dir, wp.ORIGINAL_DIR))
+                        manifest = wd.load_manifest(project_dir)
                         has_replacements = bool(manifest) and bool(wp.replaced_sounds(project_dir, manifest))
                         sd_patched = os.path.exists(os.path.join(self._patched_folder("SD"), "WZSound.brsar"))
                         hd_patched = os.path.exists(os.path.join(self._patched_folder("HD"), "WZSound.brsar"))

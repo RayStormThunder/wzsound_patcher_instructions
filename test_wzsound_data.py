@@ -186,7 +186,7 @@ def test_convert_keeps_one_file_per_game_sound():
         path = os.path.join(root, "modified.brsar")
         with open(path, "wb") as f:
             f.write(modified)
-        manifest = wp.build_original_wavs(
+        manifest = wp.extract_sound_wavs(
             "SD", {"Index_005": ["All"], "Index_200": ["All"]}, path, None, os.path.join(root, "wavs"))
         groups = sorted(sorted((k["wzprogram_index"], k["rwav_audio_number"]) for k in keys)
                         for keys in manifest.values())
@@ -197,26 +197,35 @@ def test_convert_keeps_one_file_per_game_sound():
         assert wp.filenames_for_instructions("SD", {"Index_005": [0]}, built_from_copy) == ["a.wav"]
         assert wp.filenames_for_instructions("SD", {"Index_005": [1]}, built_from_copy) == []
 
-        # A project whose instructions change keeps the WAVs it has and extracts only new ones.
-        _use_tables(root, {0: wzsound[0], 2: wzsound[2]})
-        original = bytearray(0x20 + 3 * size)
-        original[at[0]:at[0] + size], original[at[2]:at[2] + size] = a, b
-        with open(path, "wb") as f:
-            f.write(original)
-        out = os.path.join(root, "project")
-        first, second = os.path.join(out, "Audio_0005_0000.wav"), os.path.join(out, "Audio_0005_0001.wav")
-        wp.build_original_wavs("SD", {"Index_005": [0]}, path, None, out, keep_existing=True)
-        assert os.path.isfile(first) and not os.path.exists(second)
-        with open(first, "wb") as f:
-            f.write(b"left alone")
-        manifest = wp.build_original_wavs("SD", {"Index_005": ["All"]}, path, None, out, keep_existing=True)
-        with open(first, "rb") as f:
-            assert f.read() == b"left alone" and os.path.getsize(second) > 44
-        assert sorted(manifest) == ["Audio_0005_0000.wav", "Audio_0005_0001.wav"]
-        manifest = wp.build_original_wavs("SD", {"Index_005": [1]}, path, None, out, keep_existing=True)
-        assert list(manifest) == ["Audio_0005_0001.wav"] and os.path.isfile(first)     # unlisted, not deleted
-        wp.build_original_wavs("SD", {"Index_005": [1]}, path, None, out)
-        assert not os.path.exists(first)                                              # a full rebuild clears
+        # A project's sounds come from the tables: nothing is read or extracted.
+        selected = wp.select_sounds("SD", {"Index_200": ["All"], "Index_005": ["All"], "Demo01_01_000": [0]}, root)
+        assert selected == {
+            "Audio_0200_0003.wav": [{"kind": "wz", "wzprogram_index": 200, "rwav_audio_number": 3},
+                                    {"kind": "wz", "wzprogram_index": 5, "rwav_audio_number": 0}],
+            "Audio_0005_0001.wav": [{"kind": "wz", "wzprogram_index": 5, "rwav_audio_number": 1}]}, selected
+
+        # Its original is the WAV in Indexes, kept there once under the first copy's
+        # position; one that is missing is decoded again from the uploaded WZSound.
+        keys = selected["Audio_0200_0003.wav"]
+        in_indexes = os.path.join(root, "Indexes", "Index_0005", "Audio_0000.wav")
+        assert wp.original_wav_path(root, "SD", keys) == (in_indexes, False)
+        assert wp.extract_original_wav(root, "SD", keys) is None        # no game file uploaded
+        uploaded = wp.wzsound_source_path(root, "SD")
+        os.makedirs(os.path.dirname(uploaded))
+        unmodified = bytearray(0x20 + 3 * size)
+        for offset, data in zip(at, (a, a, b)):
+            unmodified[offset:offset + size] = data
+        with open(uploaded, "wb") as f:
+            f.write(unmodified)
+        assert wp.extract_original_wav(root, "SD", keys) == in_indexes
+        with open(in_indexes, "rb") as f:
+            assert f.read() == rc.rwav_to_wav_bytes(a)
+        assert wp.original_wav_path(root, "SD", keys) == (in_indexes, True)
+        # A WAV kept under another copy's position is used as it is.
+        under_copy = os.path.join(root, "Indexes", "Index_0200", "Audio_0003.wav")
+        os.makedirs(os.path.dirname(under_copy))
+        os.replace(in_indexes, under_copy)
+        assert wp.original_wav_path(root, "SD", keys) == (under_copy, True)
         print("CONVERT GROUPING TESTS PASSED")
 
 
@@ -452,7 +461,6 @@ def test_patch_encodes_replacements_from_wavs():
     """Patching reads ModifiedWavs directly: project sounds with a WAV are encoded and
     written to every copy, leftover and unreadable WAVs are left out."""
     import io
-    import json
     import wave
 
     import brsar_edit as be
@@ -484,10 +492,8 @@ def test_patch_encodes_replacements_from_wavs():
         })
         key = lambda audio: {"kind": "wz", "wzprogram_index": 7, "rwav_audio_number": audio}
         project = os.path.join(root, "Project")
-        os.makedirs(os.path.join(project, wp.ORIGINAL_DIR))
         os.makedirs(os.path.join(project, wp.MODIFIED_DIR))
-        with open(os.path.join(project, wp.ORIGINAL_DIR, wd.MANIFEST_NAME), "w", encoding="utf-8") as f:
-            json.dump({"a.wav": [key(0)], "b.wav": [key(1)], "c.wav": [key(2)]}, f)
+        wd.save_manifest(project, {"a.wav": [key(0)], "b.wav": [key(1)], "c.wav": [key(2)]})
         replacement = wav(700)
         for name, data in (("a.wav", replacement), ("b.wav", b"not a wav"), ("gone.wav", wav(50))):
             with open(os.path.join(project, wp.MODIFIED_DIR, name), "wb") as f:

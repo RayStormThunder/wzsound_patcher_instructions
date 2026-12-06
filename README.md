@@ -23,7 +23,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
     c. Instruction files can be created and shared with others.
 
 3. Replace sounds.
-    a. The sounds a project's instruction files select are decoded to WAVs in its `OriginalWavs` folder and listed. This happens by itself whenever an instruction file is moved in or out of the project.
+    a. The sounds a project's instruction files select are listed as soon as an instruction file is moved in or out of the project. Nothing is extracted for this: the originals are played from the `Indexes` and `Demo` folders the sounds were decoded to when the game files were uploaded (a WAV that has gone missing there is decoded again when it is needed).
     b. "Replace" takes any sound file, lets you keep all or part of it, and saves it as a WAV with the same name in `ModifiedWavs`. That WAV is the replacement; nothing else is stored.
 
 4. Patch to SD WZSound.

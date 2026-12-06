@@ -425,6 +425,12 @@ def load_manifest(output_folder: str) -> dict:
     return cached[1]
 
 
+def save_manifest(folder: str, manifest: dict) -> None:
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, MANIFEST_NAME), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2)
+
+
 def rwav_data_hash(payload: bytes) -> str:
     """Reproduce the ``rwav_data_hash`` field.
 
