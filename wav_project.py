@@ -259,33 +259,32 @@ def count_rwav_refs(path):
     return n
 
 
-def plan_reduced_hd(working_directory):
-    """Decide what still needs reducing.
+def pending_reduced_hd(working_directory):
+    """``(do_wzsound, demo_files)``: what has no reduced copy yet.
 
-    Returns ``(do_wzsound, demo_files, total_sounds)`` where ``demo_files`` is a
-    list of demo ``.brsar`` names lacking a reduced copy and ``total_sounds`` is
-    the RWAV count across everything that will be processed (for the progress
-    bar).  WZSound is skipped when its reduced copy already exists, so adding
-    cutscene files later only reduces the demos.
+    ``demo_files`` lists the demo ``.brsar`` names lacking one.  WZSound is
+    skipped when its reduced copy already exists, so adding cutscene files
+    later only reduces the demos.
     """
     hd_wzsound = wzsound_source_path(working_directory, "HD")
-    out_wzsound = reduced_hd_wzsound_path(working_directory)
     hd_demo = demo_source_dir(working_directory, "HD")
     out_demo = reduced_hd_demo_dir(working_directory)
 
-    do_wz = os.path.isfile(hd_wzsound) and not os.path.isfile(out_wzsound)
-
+    do_wz = os.path.isfile(hd_wzsound) and not os.path.isfile(reduced_hd_wzsound_path(working_directory))
     demo_files = []
     if os.path.isdir(hd_demo):
-        for name in sorted(os.listdir(hd_demo)):
-            if name.lower().endswith(".brsar") and not os.path.isfile(os.path.join(out_demo, name)):
-                demo_files.append(name)
+        demo_files = [name for name in sorted(os.listdir(hd_demo))
+                      if name.lower().endswith(".brsar") and not os.path.isfile(os.path.join(out_demo, name))]
+    return do_wz, demo_files
 
-    total = 0
-    if do_wz:
-        total += count_rwav_refs(hd_wzsound)
-    for name in demo_files:
-        total += count_rwav_refs(os.path.join(hd_demo, name))
+
+def plan_reduced_hd(working_directory):
+    """``pending_reduced_hd`` plus ``total_sounds``, the RWAV count across
+    everything that will be processed (for the progress bar)."""
+    do_wz, demo_files = pending_reduced_hd(working_directory)
+    hd_demo = demo_source_dir(working_directory, "HD")
+    total = count_rwav_refs(wzsound_source_path(working_directory, "HD")) if do_wz else 0
+    total += sum(count_rwav_refs(os.path.join(hd_demo, name)) for name in demo_files)
     return do_wz, demo_files, total
 
 

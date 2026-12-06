@@ -14,12 +14,10 @@ import tempfile
 import yaml
 import shutil
 import subprocess
-from contextlib import contextmanager
-from types import SimpleNamespace
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea
 from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF
-from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop
+from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop, QThread
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
 # Try importing ui_form from current directory or GUI folder
@@ -81,12 +79,19 @@ def format_name(name: str) -> str:
         return "_".join(formatted_parts)
 
 class ProgressDialog(QDialog):
-        cancelled = Signal()  # Custom signal emitted if the window is closed by user
+        """The window shown while a long task runs.
+
+        Closing it asks the task to stop (``cancelled``); the window stays until the
+        task has stopped and ``finish`` is called.
+        """
+
+        cancelled = Signal()
 
         def __init__(self, parent=None, generated_text_message: str = ""):
                 super().__init__(parent)
                 self.ui = Ui_Dialog_Progress()
                 self.ui.setupUi(self)
+                self._finished = False
 
                 self.ui.generated_text.setText(generated_text_message)
                 self.ui.progressBar.setStyleSheet("""
@@ -105,62 +110,114 @@ class ProgressDialog(QDialog):
                         }
                 """)
 
-        def closeEvent(self, event):
+        def finish(self):
+                self._finished = True
+                self.accept()
+
+        def reject(self):
+                # Escape or the close button, while the task is still running.
+                if self._finished:
+                        super().reject()
+                        return
                 self.cancelled.emit()
-                event.accept()
+                self.ui.generated_text.setText("Cancelling...")
 
-@contextmanager
-def progress_run(parent, title, text):
-        """Show a progress window while one long task runs.
+        def closeEvent(self, event):
+                if self._finished:
+                        event.accept()
+                else:
+                        self.reject()
+                        event.ignore()
 
-        Yields an object with ``update(done, total, name="")`` to use as the task's
-        progress callback and ``cancel``, the ``{"cancelled": bool}`` flag the task
-        polls.  After the block, ``cancelled`` tells whether the user closed the
-        window while the task was running.
+
+class _TaskThread(QThread):
+        """Runs ``task(self)`` away from the window's thread.
+
+        The task reports with ``update`` and polls ``cancel``; neither touches a
+        widget, so both are safe to use from the task.
         """
-        dialog = ProgressDialog(parent, generated_text_message=text)
+
+        def __init__(self, task):
+                super().__init__()
+                self._task = task
+                self.cancel = {"cancelled": False}
+                self.progress = (0, 0)
+                self.result = None
+                self.error = None
+
+        def update(self, done, total, _name=""):
+                self.progress = (done, total)
+
+        def run(self):
+                try:
+                        self.result = self._task(self)
+                except Exception as error:
+                        self.error = error
+
+
+def run_with_progress(parent, title, text, task, render=None):
+        """Run ``task(run)`` on a background thread behind a progress window.
+
+        The window is on screen before the task starts and stays responsive while
+        it runs, because the task is not on the window's thread.  That also means
+        the task must not touch any widget: it gets ``run.update(done, total)`` to
+        use as its progress callback and ``run.cancel``, the ``{"cancelled": bool}``
+        flag set when the user closes the window.
+
+        ``render(dialog, done, total)`` replaces the default percentage display.
+        Returns ``(what the task returned, whether the user cancelled)``; an error
+        raised by the task is raised here.
+        """
+        dialog = ProgressDialog(QApplication.activeModalWidget() or parent, generated_text_message=text)
         dialog.setWindowTitle(title)
-        run = SimpleNamespace(dialog=dialog, cancel={"cancelled": False}, cancelled=False)
-        dialog.cancelled.connect(lambda: run.cancel.update(cancelled=True))
+        dialog.setModal(True)       # nothing else can be started while the task runs
+        worker = _TaskThread(task)
+        worker.setStackSize(16 * 1024 * 1024)
+        dialog.cancelled.connect(lambda: worker.cancel.update(cancelled=True))
 
-        def update(done, total, _name=""):
-                dialog.ui.progressBar.setValue(int(done / total * 100) if total else 0)
-                QApplication.processEvents()
+        def refresh():
+                if worker.cancel["cancelled"]:
+                        return
+                done, total = worker.progress
+                if render is not None:
+                        render(dialog, done, total)
+                else:
+                        dialog.ui.progressBar.setValue(int(done / total * 100) if total else 0)
 
-        run.update = update
+        refresh()
+        timer = QTimer(dialog)
+        timer.timeout.connect(refresh)
+        timer.start(50)
+        loop = QEventLoop()
+        worker.finished.connect(loop.quit)
+
         dialog.show()
         QApplication.processEvents()
-        try:
-                yield run
-        finally:
-                # Read the flag before closing: closing the window emits ``cancelled`` too.
-                run.cancelled = run.cancel["cancelled"]
-                dialog.close()
+        worker.start()
+        loop.exec()
+        worker.wait()
+
+        timer.stop()
+        cancelled = worker.cancel["cancelled"]
+        dialog.finish()
+        dialog.deleteLater()
+        if worker.error is not None:
+                raise worker.error
+        return worker.result, cancelled
 
 
 class SuccessDialog(QDialog):
-        def __init__(self, file_path, project_name, parent=None):
+        """Tells the user the project's sounds are ready."""
+
+        def __init__(self, parent=None):
                 super().__init__(parent)
                 self.ui = Ui_Dialog_Success()
                 self.ui.setupUi(self)
-
-                # Connect buttons
                 self.ui.pushButton.clicked.connect(self.close)
-                self.ui.pushButton_2.clicked.connect(self.open_folder)
 
                 hook_hover = getattr(parent, "hook_hover", None)
                 if hook_hover:
                         hook_hover(self.ui.pushButton, "success_close_button")
-                        hook_hover(self.ui.pushButton_2, "success_open_project_button")
-
-                self.success_path = os.path.join(file_path, "Projects", project_name)
-
-
-        def open_folder(self):
-                if os.path.exists(self.success_path):
-                        subprocess.Popen(f'explorer "{self.success_path}"')  # Windows
-                else:
-                        QMessageBox.warning(self, "Folder Not Found", f"The path does not exist:\n{self.success_path}")
 
 
 SOUND_FILE_FILTER = (
@@ -1120,29 +1177,25 @@ class WZSPI_MainWindow(QMainWindow):
                 if not file_path:
                         return
 
-                problem = wd.original_layout_problem(version, file_path)
-                if problem:
-                        QMessageBox.warning(self, "Not an Unmodified WZSound",
-                                f"That file can't be used as the unmodified {version} WZSound: {problem}.\n\n"
-                                f"Please select the original {version} WZSound.brsar from the game.")
-                        return
-
                 dest = wp.wzsound_source_path(self.working_directory, version)
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                try:
-                        shutil.copy2(file_path, dest)
-                except Exception as e:
-                        QMessageBox.critical(self, "Error", f"Failed to copy WZSound:\n{e}")
-                        return
-
                 indexes = os.path.join(self.working_directory, "Indexes")
                 index_hd = os.path.join(indexes, "Index_HD")
-                have_index = os.path.isdir(indexes) and any(
-                        name.startswith("Index_") and name != "Index_HD"
-                        and os.path.isdir(os.path.join(indexes, name))
-                        for name in os.listdir(indexes))
 
-                with progress_run(self, "Building Index", f"Extracting {version} sound effects to WAV...") as run:
+                def upload(run):
+                        """Returns (why the file cannot be used, why it could not be copied)."""
+                        problem = wd.original_layout_problem(version, file_path)
+                        if problem:
+                                return problem, None
+                        try:
+                                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                                shutil.copy2(file_path, dest)
+                        except Exception as e:
+                                return None, e
+
+                        have_index = os.path.isdir(indexes) and any(
+                                name.startswith("Index_") and name != "Index_HD"
+                                and os.path.isdir(os.path.join(indexes, name))
+                                for name in os.listdir(indexes))
                         if version == "SD":
                                 if not have_index:
                                         wp.build_index_wavs("SD", dest, common_folder=indexes,
@@ -1151,6 +1204,18 @@ class WZSPI_MainWindow(QMainWindow):
                                 wp.build_index_wavs("HD", dest,
                                         common_folder=None if have_index else indexes,
                                         hd_only_folder=index_hd, progress_cb=run.update, cancel=run.cancel)
+                        return None, None
+
+                (problem, copy_error), _cancelled = self._run_task(
+                        "Building Index", f"Extracting {version} sound effects to WAV...", upload)
+                if problem:
+                        QMessageBox.warning(self, "Not an Unmodified WZSound",
+                                f"That file can't be used as the unmodified {version} WZSound: {problem}.\n\n"
+                                f"Please select the original {version} WZSound.brsar from the game.")
+                        return
+                if copy_error:
+                        QMessageBox.critical(self, "Error", f"Failed to copy WZSound:\n{copy_error}")
+                        return
 
                 self.update_project_buttons_state()
                 self.update_cutscene_ui_state()
@@ -1182,15 +1247,6 @@ class WZSPI_MainWindow(QMainWindow):
                 demo_dir = wp.demo_source_dir(self.working_directory, version)
                 os.makedirs(demo_dir, exist_ok=True)
 
-                copied = 0
-                errors = []
-                for src_path in brsar_files:
-                        try:
-                                shutil.copy2(src_path, os.path.join(demo_dir, os.path.basename(src_path)))
-                                copied += 1
-                        except Exception as e:
-                                errors.append(f"{os.path.basename(src_path)} -> {e}")
-
                 # Decode the demo sounds to WAV into working_directory/Demo (sibling of Indexes).
                 # SD and HD demos share the same layout, so only extract on the first
                 # cutscene folder uploaded; later uploads just copy their .brsar files.
@@ -1198,11 +1254,27 @@ class WZSPI_MainWindow(QMainWindow):
                 have_demo = os.path.isdir(demo_out) and any(
                         os.path.isdir(os.path.join(demo_out, name)) for name in os.listdir(demo_out))
 
-                extracted = 0
-                if not have_demo:
-                        with progress_run(self, "Extracting Cutscenes", f"Extracting {version} cutscene sounds to WAV...") as run:
+                def upload(run):
+                        copied, errors = 0, []
+                        for index, src_path in enumerate(brsar_files):
+                                try:
+                                        shutil.copy2(src_path, os.path.join(demo_dir, os.path.basename(src_path)))
+                                        copied += 1
+                                except Exception as e:
+                                        errors.append(f"{os.path.basename(src_path)} -> {e}")
+                                if have_demo:
+                                        run.update(index + 1, len(brsar_files))
+                        extracted = 0
+                        if not have_demo:
                                 extracted = wp.build_demo_wavs(version, demo_dir, demo_out,
                                                                progress_cb=run.update, cancel=run.cancel)
+                        return copied, errors, extracted
+
+                if have_demo:
+                        title, text = "Copying Cutscenes", f"Copying {version} cutscene files..."
+                else:
+                        title, text = "Extracting Cutscenes", f"Extracting {version} cutscene sounds to WAV..."
+                (copied, errors, extracted), _cancelled = self._run_task(title, text, upload)
 
                 self.update_cutscene_ui_state()
                 self.update_project_buttons_state()
@@ -1255,34 +1327,36 @@ class WZSPI_MainWindow(QMainWindow):
                 # rebuilt HD file can be the size of an SD one).
                 version = wd.detect_wzsound_version(file_path)
 
-                # Step 3: Copy the imported file into the project.
-                try:
-                        modified_dir = os.path.join(project_dir, f"InputWZSound{version}")
-                        os.makedirs(modified_dir, exist_ok=True)
-                        dest_path = os.path.join(modified_dir, "WZSound.brsar")
+                dest_path = os.path.join(project_dir, f"InputWZSound{version}", "WZSound.brsar")
+
+                def scan(run):
+                        # Step 3: Copy the imported file into the project.
+                        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
                         shutil.copy(file_path, dest_path)
                         print(f"[INFO] Copied modified {version} WZSound to: {dest_path}")
-                except Exception as e:
+
+                        # Step 4: Find changed sounds by comparing each sound's BLAKE2b-64
+                        # hash in the imported file to the hashes stored for it (SD, HD and
+                        # reduced HD). Only the imported file is needed.
+                        # A WZSound reduced by a different build of the encoder matches none of
+                        # the stored hashes; for that case the decoded audio is compared with
+                        # whichever original WZSound is available.
+                        same_audio = None
+                        for reference_version in (version, "SD" if version == "HD" else "HD"):
+                                reference = wp.wzsound_source_path(self.working_directory, reference_version)
+                                if os.path.isfile(reference):
+                                        same_audio = wp.make_same_audio_check(reference_version, reference)
+                                        break
+                        return wd.diff_changed_keys_by_hash(version, dest_path, progress_cb=run.update,
+                                                            cancel=run.cancel, same_audio=same_audio)
+
+                try:
+                        changed, cancelled = self._run_task(
+                                "Scanning WZSound", f"Scanning {version} WZSound for changes...", scan)
+                except OSError as e:
                         QMessageBox.critical(self, "Error", f"Failed to copy file:\n{e}")
                         return
-
-                # Step 4: Find changed sounds by comparing each sound's BLAKE2b-64
-                # hash in the imported file to the hashes stored for it (SD, HD and
-                # reduced HD). Only the imported file is needed.
-                # A WZSound reduced by a different build of the encoder matches none of
-                # the stored hashes; for that case the decoded audio is compared with
-                # whichever original WZSound is available.
-                same_audio = None
-                for reference_version in (version, "SD" if version == "HD" else "HD"):
-                        reference = wp.wzsound_source_path(self.working_directory, reference_version)
-                        if os.path.isfile(reference):
-                                same_audio = wp.make_same_audio_check(reference_version, reference)
-                                break
-
-                with progress_run(self, "Scanning WZSound", f"Scanning {version} WZSound for changes...") as run:
-                        changed = wd.diff_changed_keys_by_hash(version, dest_path, progress_cb=run.update,
-                                                               cancel=run.cancel, same_audio=same_audio)
-                if run.cancelled:
+                if cancelled:
                         QMessageBox.information(self, "Cancelled", "Conversion cancelled.")
                         return
 
@@ -1333,10 +1407,12 @@ class WZSPI_MainWindow(QMainWindow):
                         return
                 unmodified_wzsound, unmodified_demo = self._version_paths(original_version)
 
-                instructions = ie.merged_instructions(
-                        self.working_directory, ie.project_instruction_names(self.working_directory, project_name),
-                        self.read_cutscenes_flag(project_dir))
-                with progress_run(self, "Creating Project Sounds", "Building project sounds...") as run:
+                allow_cutscenes = self.read_cutscenes_flag(project_dir)
+
+                def build(run):
+                        instructions = ie.merged_instructions(
+                                self.working_directory, ie.project_instruction_names(self.working_directory, project_name),
+                                allow_cutscenes)
                         wp.build_converted_project(
                                 version, original_version, instructions,
                                 os.path.join(project_dir, f"InputWZSound{version}", "WZSound.brsar"), import_demo,
@@ -1344,10 +1420,12 @@ class WZSPI_MainWindow(QMainWindow):
                                 os.path.join(project_dir, wp.ORIGINAL_DIR), os.path.join(project_dir, wp.MODIFIED_DIR),
                                 progress_cb=run.update, cancel=run.cancel,
                         )
+
+                self._run_task("Creating Project Sounds", "Building project sounds...", build)
                 self._write_project_version(project_dir, original_version)
 
                 self._open_project(project_name)
-                SuccessDialog(self.working_directory, project_name, self).exec()
+                SuccessDialog(self).exec()
 
         def open_modified_input_dialog(self):
                 dialog = QDialog(self)
@@ -1404,6 +1482,15 @@ class WZSPI_MainWindow(QMainWindow):
 
                 dialog.exec()
 
+
+        def _run_task(self, title, text, task, render=None):
+                """Run a long task behind a progress window (see ``run_with_progress``)."""
+                # The task may be rewriting the files the button refresh reads.
+                self.project_state_timer.stop()
+                try:
+                        return run_with_progress(self, title, text, task, render)
+                finally:
+                        self.project_state_timer.start()
 
         def _project_dir(self, project_name=None):
                 return os.path.join(self.working_directory, "Projects", project_name or self.project_name)
@@ -1486,42 +1573,37 @@ class WZSPI_MainWindow(QMainWindow):
                 """Reduce whatever HD files still need it (WZSound and/or demos).
 
                 Returns True on success or when there is nothing to do; False if
-                cancelled or failed.  Captures the cancel state BEFORE closing the
-                dialog (closing emits ``cancelled``).
+                cancelled or failed.
                 """
-                do_wz, demo_files, total = wp.plan_reduced_hd(self.working_directory)
-                if total == 0:
+                do_wz, demo_files = wp.pending_reduced_hd(self.working_directory)
+                if not do_wz and not demo_files:
                         return True  # already reduced
 
                 line1 = ("Reducing HD WZSound and cutscenes (one time)..." if do_wz
                          else "Reducing HD cutscene (demo) files only...")
 
-                def text(done):
-                        return f"{line1}\nThis can take awhile...\n{done} / {total} sounds"
+                def render(dialog, done, total):
+                        counts = ""
+                        if total:
+                                done = min(done, total)
+                                bar = dialog.ui.progressBar
+                                bar.setMaximum(total)
+                                bar.setValue(done)
+                                bar.setTextVisible(True)
+                                bar.setFormat("%p%  (%v / %m sounds)")
+                                counts = f"{done} / {total} sounds"
+                        dialog.ui.generated_text.setText(f"{line1}\nThis can take awhile...\n{counts}")
 
-                failed = None
-                with progress_run(self, "Reducing HD Output", text(0)) as run:
-                        bar = run.dialog.ui.progressBar
-                        bar.setMaximum(total)
-                        bar.setTextVisible(True)
-                        bar.setFormat("%p%  (%v / %m sounds)")
-
-                        def cb(done, tot, _phase):
-                                bar.setMaximum(tot)
-                                bar.setValue(min(done, tot))
-                                run.dialog.ui.generated_text.setText(text(min(done, tot)))
-                                QApplication.processEvents()
-
-                        try:
-                                wp.build_reduced_hd(self.working_directory, progress_cb=cb, cancel=run.cancel)
-                        except Exception as e:
-                                failed = e
-
-                if failed is not None:
+                try:
+                        _result, cancelled = self._run_task(
+                                "Reducing HD Output", "",
+                                lambda run: wp.build_reduced_hd(self.working_directory, progress_cb=run.update, cancel=run.cancel),
+                                render)
+                except Exception as e:
                         QMessageBox.critical(self, "Reduce Failed",
-                                f"Could not reduce HD output:\n{failed}")
+                                f"Could not reduce HD output:\n{e}")
                         return False
-                return not run.cancelled
+                return not cancelled
 
         def _reduce_hd_enabled(self):
                 return self.settings["reduce_hd_output"]
@@ -1573,18 +1655,21 @@ class WZSPI_MainWindow(QMainWindow):
                 out_demo_dir = os.path.join(out_root, "demo")
                 os.makedirs(out_root, exist_ok=True)
 
-                with progress_run(self, f"Patching {version} WZSound", f"Patching {version} WZSound...") as run:
-                        if version == "HD" and self.reduce_hd_active():
-                                # "Reduce HD Output": patch the size-reduced HD files instead.
-                                summary = wp.patch_reduced_hd(
+                # "Reduce HD Output": patch the size-reduced HD files instead.
+                reduced = version == "HD" and self.reduce_hd_active()
+
+                def patch(run):
+                        if reduced:
+                                return wp.patch_reduced_hd(
                                         project_dir, source, wp.reduced_hd_wzsound_path(self.working_directory),
                                         demo_dir, wp.reduced_hd_demo_dir(self.working_directory),
                                         out_wzsound, out_demo_dir=out_demo_dir, progress_cb=run.update, cancel=run.cancel)
-                        else:
-                                summary = wp.patch_project(
-                                        version, project_dir, source, demo_dir,
-                                        out_wzsound, out_demo_dir=out_demo_dir, progress_cb=run.update, cancel=run.cancel)
-                if run.cancelled:
+                        return wp.patch_project(
+                                version, project_dir, source, demo_dir,
+                                out_wzsound, out_demo_dir=out_demo_dir, progress_cb=run.update, cancel=run.cancel)
+
+                summary, cancelled = self._run_task(f"Patching {version} WZSound", f"Patching {version} WZSound...", patch)
+                if cancelled:
                         return
                 self._report_unencodable(summary)
                 self._show_patch_done(version)
@@ -1789,24 +1874,28 @@ class WZSPI_MainWindow(QMainWindow):
                 """Setup Project: decode the sounds the project's instructions select to
                 ``OriginalWavs`` from whichever WZSound is available (SD preferred)."""
                 project_dir = self._project_dir()
-                instructions = ie.merged_instructions(
-                        self.working_directory, ie.project_instruction_names(self.working_directory, self.project_name),
-                        self.read_cutscenes_flag(project_dir))
+                project_name = self.project_name
+                allow_cutscenes = self.read_cutscenes_flag(project_dir)
                 version = "SD" if self._has_wzsound("SD") else "HD"
                 wzsound_path, demo_dir = self._version_paths(version)
                 original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
-                previous = wd.load_manifest(original_dir)
 
-                with progress_run(self, "Creating Project Sounds", "Extracting sound effects to WAV...") as run:
+                def build(run):
+                        instructions = ie.merged_instructions(
+                                self.working_directory, ie.project_instruction_names(self.working_directory, project_name),
+                                allow_cutscenes)
+                        previous = wd.load_manifest(original_dir)
                         manifest = wp.build_original_wavs(version, instructions, wzsound_path, demo_dir, original_dir,
                                                           progress_cb=run.update, cancel=run.cancel)
-                # Sounds already replaced stay replaced, whatever name they come back under.
-                wp.carry_replacements(version, previous, manifest, project_dir)
+                        # Sounds already replaced stay replaced, whatever name they come back under.
+                        wp.carry_replacements(version, previous, manifest, project_dir)
+
+                self._run_task("Creating Project Sounds", "Extracting sound effects to WAV...", build)
                 self._write_project_version(project_dir, version)
 
                 self.populate_sound_rows()
                 self.update_project_buttons_state()
-                SuccessDialog(self.working_directory, self.project_name, self).exec()
+                SuccessDialog(self).exec()
 
         def _write_project_version(self, project_dir, version):
                 try:

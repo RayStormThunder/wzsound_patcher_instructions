@@ -6,6 +6,7 @@ Run with: python test_wzsound_data.py
 import os
 import struct
 import tempfile
+import time
 
 import build_sound_tables as tables
 import wzsound_data as wd
@@ -298,6 +299,52 @@ def test_setup_again_keeps_replacements_of_renamed_sounds():
         print("CARRIED REPLACEMENTS TESTS PASSED")
 
 
+def test_long_tasks_run_behind_a_progress_window():
+    """The window's long tasks: off its thread, cancelled by closing, errors passed on."""
+    import sys
+    import threading
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    import wzspi_mainwindow as gui
+
+    app = QApplication.instance() or QApplication([])
+
+    def open_window():
+        return next(w for w in app.topLevelWidgets() if isinstance(w, gui.ProgressDialog) and w.isVisible())
+
+    def task(run):
+        run.update(1, 4)
+        return threading.get_ident()
+
+    thread, cancelled = gui.run_with_progress(None, "Title", "Text", task)
+    assert thread != threading.get_ident() and cancelled is False
+
+    def until_cancelled(run):
+        while not run.cancel["cancelled"]:
+            time.sleep(0.01)
+        still_open.append(open_window().ui.generated_text.text())
+        return "stopped"
+
+    still_open = []
+    QTimer.singleShot(100, lambda: open_window().close())
+    assert gui.run_with_progress(None, "Title", "Text", until_cancelled) == ("stopped", True)
+    assert still_open == ["Cancelling..."]        # the window waits for the task to stop
+
+    def failing(run):
+        raise ValueError("no good")
+
+    try:
+        gui.run_with_progress(None, "Title", "Text", failing)
+        raise AssertionError("the task's error was not raised")
+    except ValueError:
+        pass
+    assert not any(isinstance(w, gui.ProgressDialog) and w.isVisible() for w in app.topLevelWidgets())
+    print("PROGRESS WINDOW TESTS PASSED")
+
+
 def test_manifest_is_reread_when_it_changes():
     with tempfile.TemporaryDirectory() as root:
         assert wd.load_manifest(root) == {}
@@ -443,6 +490,7 @@ if __name__ == "__main__":
     test_convert_keeps_one_file_per_game_sound()
     test_instruction_editor()
     test_merged_instructions()
+    test_long_tasks_run_behind_a_progress_window()
     test_manifest_is_reread_when_it_changes()
     test_setup_again_keeps_replacements_of_renamed_sounds()
     test_patch_encodes_replacements_from_wavs()

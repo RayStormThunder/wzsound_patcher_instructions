@@ -422,13 +422,6 @@ def get_hover_descriptions() -> dict[str, str]:
         """,
 
         # ----- Window shown after a project's sounds are set up -----
-        "success_open_project_button": """
-                <div style='font-size:14pt;'>[CHANGE]</div>
-                <div>
-                        The "Open BRWSD Project" button in the window shown after a project is set up.
-                </div>
-        """,
-
         "success_close_button": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
