@@ -316,7 +316,7 @@ def test_instruction_editor():
 
         (group,) = ie.index_groups(root)
         a, b = group.sounds
-        assert group.title == "Index 5" and a.label == "Index 5: 0 - A"
+        assert group.title == "Index 5" and a.label == "Audio 0: A"
         assert set(a.keys) == {("wz", 5, None, 0), ("wz", 200, None, 3)}
 
         # The copy is named, not the extracted sound itself; the file is written back as read.

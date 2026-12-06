@@ -74,6 +74,11 @@ def _label(prefix, audio, name):
     return f"{prefix}: {audio} - {name}" if name else f"{prefix}: {audio}"
 
 
+def _audio_label(audio, name):
+    """A sound listed under its own index: the group title already names the index."""
+    return f"Audio {audio}: {name}" if name else f"Audio {audio}"
+
+
 def index_groups(working_directory):
     """The sounds in the ``Indexes`` folder, one group per index."""
     root = os.path.join(working_directory, wp.INDEX_DIR)
@@ -104,10 +109,10 @@ def index_groups(working_directory):
             key = ("wz", index, None, audio)
             content = key_content.get(key)
             if content is None:
-                sounds.append(Sound(_label(f"Index {index}", audio, None), path))
+                sounds.append(Sound(_audio_label(audio, None), path))
                 continue
             name = key_name.get(key) or content_name.get(content)
-            sounds.append(Sound(_label(f"Index {index}", audio, name), path, key, tuple(content_keys[content])))
+            sounds.append(Sound(_audio_label(audio, name), path, key, tuple(content_keys[content])))
         if sounds:
             groups.append(SoundGroup(f"Index {index}", sounds))
 
