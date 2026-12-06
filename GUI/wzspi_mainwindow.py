@@ -1,6 +1,9 @@
 # This Python file uses the following encoding: utf-8
 import sys
 import os
+import io
+import wave
+import array
 import wzsound_data as wd
 import wav_project as wp
 import rwav_converter
@@ -16,8 +19,8 @@ import ctypes
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QTextEdit, QComboBox, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView
 from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QCursor, QIcon, QPixmap, QPainter, QPalette, QPolygonF
-from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt, QUrl, QPointF, QRectF
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
 # Try importing ui_form from current directory or GUI folder
 try:
@@ -418,6 +421,121 @@ class SuccessDialog(QDialog):
                         subprocess.Popen(f'explorer "{self.success_path}"')  # Windows
                 else:
                         QMessageBox.warning(self, "Folder Not Found", f"The path does not exist:\n{self.release_path}")
+
+
+SOUND_FILE_FILTER = (
+        "Sound Files (*.wav *.mp3 *.ogg *.oga *.opus *.flac *.m4a *.aac *.wma *.aiff *.aif *.mp4 *.webm);;"
+        "All Files (*)"
+)
+
+# Give up on a file whose decoder stops delivering audio for this long.
+DECODE_STALL_MS = 30000
+
+
+def _pcm16_bytes(raw, sample_format):
+        """A decoded buffer's samples as little-endian 16-bit PCM."""
+        formats = QAudioFormat.SampleFormat
+        if sample_format == formats.Int16:
+                return raw
+        np = rwav_converter._np
+        if sample_format == formats.UInt8:
+                if np is not None:
+                        return ((np.frombuffer(raw, np.uint8).astype("<i2") - 128) * 256).tobytes()
+                return array.array("h", ((value - 128) * 256 for value in raw)).tobytes()
+        if sample_format == formats.Int32:
+                if np is not None:
+                        return (np.frombuffer(raw, "<i4") >> 16).astype("<i2").tobytes()
+                values = array.array("i", raw[:len(raw) // 4 * 4])
+                return array.array("h", (value >> 16 for value in values)).tobytes()
+        if sample_format == formats.Float:
+                if np is not None:
+                        scaled = np.nan_to_num(np.frombuffer(raw, "<f4")) * 32767.0
+                        return np.clip(np.rint(scaled), -32768, 32767).astype("<i2").tobytes()
+                values = array.array("f", raw[:len(raw) // 4 * 4])
+                return array.array("h", (
+                        max(-32768, min(32767, int(round(value * 32767.0)))) if value == value else 0
+                        for value in values)).tobytes()
+        raise ValueError("unsupported sample format")
+
+
+def decode_sound_file(path):
+        """Decode a sound file of any format Qt can read (MP3, OGG, FLAC, ...).
+
+        Returns ``(wav_bytes, sample_rate, num_samples)`` as 16-bit PCM with the
+        file's own sample rate and channels.
+        """
+        decoder = QAudioDecoder()
+        decoder.setSource(QUrl.fromLocalFile(os.path.abspath(path)))
+        loop = QEventLoop()
+        stall = QTimer()
+        stall.setSingleShot(True)
+        chunks, layout, problems, done = [], {}, [], []
+
+        def finish(problem=None):
+                if problem:
+                        problems.append(problem)
+                done.append(True)
+                loop.quit()
+
+        def on_buffer():
+                stall.start(DECODE_STALL_MS)
+                while decoder.bufferAvailable():
+                        buffer = decoder.read()
+                        if not buffer.isValid():
+                                continue
+                        fmt = buffer.format()
+                        if not layout:
+                                layout.update(rate=fmt.sampleRate(), channels=fmt.channelCount())
+                        try:
+                                chunks.append(_pcm16_bytes(
+                                        bytes(buffer.constData())[:buffer.byteCount()], fmt.sampleFormat()))
+                        except ValueError as exc:
+                                finish(str(exc))
+                                return
+
+        decoder.bufferReady.connect(on_buffer)
+        decoder.finished.connect(lambda: finish())
+        decoder.error.connect(lambda *_: finish(decoder.errorString() or "the file could not be decoded"))
+        stall.timeout.connect(lambda: finish("the file took too long to decode"))
+        decoder.start()
+        if not done:
+                stall.start(DECODE_STALL_MS)
+                # Clicks are held back so nothing else can start while the file decodes.
+                loop.exec(QEventLoop.ExcludeUserInputEvents)
+        stall.stop()
+        decoder.stop()
+
+        if problems:
+                raise ValueError(problems[0])
+        channels, rate = layout.get("channels", 0), layout.get("rate", 0)
+        pcm = b"".join(chunks)
+        if not pcm or channels <= 0 or rate <= 0:
+                raise ValueError("no audio was found in the file")
+
+        frame = 2 * channels
+        num_samples = len(pcm) // frame
+        out = io.BytesIO()
+        with wave.open(out, "wb") as wav:
+                wav.setnchannels(channels)
+                wav.setsampwidth(2)
+                wav.setframerate(rate)
+                wav.writeframes(pcm[:num_samples * frame])
+        return out.getvalue(), rate, num_samples
+
+
+def read_sound_as_wav(path):
+        """``(wav_bytes, sample_rate, num_samples)`` for any sound file.
+
+        A WAV that is already 16-bit PCM is returned as it is; everything else
+        is converted.
+        """
+        with open(path, "rb") as handle:
+                data = handle.read()
+        try:
+                sample_rate, _channels, num_samples = rwav_converter.wav_info(data)
+                return data, sample_rate, num_samples
+        except Exception:
+                return decode_sound_file(path)
 
 
 class CropBar(QWidget):
@@ -2315,18 +2433,20 @@ class WZSPI_MainWindow(QMainWindow):
                 meta = self._row_meta[filename]
                 keys = meta["keys"]
 
-                file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement WAV", "", "WAV Files (*.wav)")
+                file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement sound", "", SOUND_FILE_FILTER)
                 if not file_path:
                         return
 
+                # Any sound file works: it is converted to a 16-bit WAV here.
+                QApplication.setOverrideCursor(Qt.WaitCursor)
                 try:
-                        with open(file_path, "rb") as f:
-                                wav_bytes = f.read()
-                        sample_rate, _channels, total_samples = rwav_converter.wav_info(wav_bytes)
+                        wav_bytes, sample_rate, total_samples = read_sound_as_wav(file_path)
                 except Exception as e:
-                        QMessageBox.critical(self, "Invalid WAV",
-                                f"Could not read that WAV (must be 16-bit PCM):\n{e}")
+                        QApplication.restoreOverrideCursor()
+                        QMessageBox.critical(self, "Unreadable Sound",
+                                f"Could not read that sound file:\n{e}")
                         return
+                QApplication.restoreOverrideCursor()
 
                 # Let the user keep the whole sound or pick a slice of it.
                 self.media_player.pause()
@@ -2338,8 +2458,8 @@ class WZSPI_MainWindow(QMainWindow):
                 try:
                         rwav_bytes = rwav_converter.wav_bytes_to_rwav(wav_bytes)
                 except Exception as e:
-                        QMessageBox.critical(self, "Invalid WAV",
-                                f"Could not read that WAV (must be 16-bit PCM):\n{e}")
+                        QMessageBox.critical(self, "Unreadable Sound",
+                                f"Could not encode that sound:\n{e}")
                         return
 
                 # Any size is allowed: the patch rebuilds the WZSound to fit.
