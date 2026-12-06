@@ -1794,11 +1794,14 @@ class WZSPI_MainWindow(QMainWindow):
                         self.read_cutscenes_flag(project_dir))
                 version = "SD" if self._has_wzsound("SD") else "HD"
                 wzsound_path, demo_dir = self._version_paths(version)
+                original_dir = os.path.join(project_dir, wp.ORIGINAL_DIR)
+                previous = wd.load_manifest(original_dir)
 
                 with progress_run(self, "Creating Project Sounds", "Extracting sound effects to WAV...") as run:
-                        wp.build_original_wavs(version, instructions, wzsound_path, demo_dir,
-                                               os.path.join(project_dir, wp.ORIGINAL_DIR),
-                                               progress_cb=run.update, cancel=run.cancel)
+                        manifest = wp.build_original_wavs(version, instructions, wzsound_path, demo_dir, original_dir,
+                                                          progress_cb=run.update, cancel=run.cancel)
+                # Sounds already replaced stay replaced, whatever name they come back under.
+                wp.carry_replacements(version, previous, manifest, project_dir)
                 self._write_project_version(project_dir, version)
 
                 self.populate_sound_rows()

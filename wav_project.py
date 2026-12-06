@@ -527,6 +527,22 @@ def rows(manifest, version):
     return result
 
 
+def _key_scope(key):
+    """The file a stable key's sound ids belong to: a demo name, or None for WZSound."""
+    return key.get("demo_name") if key.get("kind") == "demo" else None
+
+
+def _files_by_sound(version, manifest):
+    """``{(scope, sound id): filename}`` for every copy of each manifest file's sounds."""
+    found = {}
+    for filename, keys in manifest.items():
+        for key in keys:
+            scope = _key_scope(key)
+            for sid, _entry in wd.resolve_key_ids(version, key):
+                found.setdefault((scope, sid), filename)
+    return found
+
+
 def filenames_for_instructions(version, instructions, manifest):
     """Ordered, de-duplicated list of manifest filenames selected by a single
     instruction set (used to group the UI list by instruction file).
@@ -534,13 +550,7 @@ def filenames_for_instructions(version, instructions, manifest):
     A file belongs to an instruction that names its sound or any identical
     copy of it, whichever position the project was built from.
     """
-    sound_to_file = {}
-    for filename, keys in manifest.items():
-        for key in keys:
-            scope = key.get("demo_name") if key.get("kind") == "demo" else None
-            for sid, _entry in wd.resolve_key_ids(version, key):
-                sound_to_file.setdefault((scope, sid), filename)
-
+    sound_to_file = _files_by_sound(version, manifest)
     result = []
     seen = set()
     for _key, sid, _entry, demo_name in wd._iter_selections(instructions, version):
@@ -728,6 +738,36 @@ def replaced_sounds(project_dir, manifest=None):
     except OSError:
         return {}
     return {filename: keys for filename, keys in manifest.items() if filename in present}
+
+
+def carry_replacements(version, old_manifest, new_manifest, project_dir):
+    """Keep replacements attached after the project's sounds were built again.
+
+    A file is named after the position its sound was selected by, so the same
+    sound can come back under another name (the instructions now name a
+    different copy of it); its replacement is renamed to match.  Returns how
+    many replacements were renamed.
+    """
+    modified_dir = os.path.join(project_dir, MODIFIED_DIR)
+    try:
+        present = set(os.listdir(modified_dir))
+    except OSError:
+        return 0
+
+    new_names = _files_by_sound(version, new_manifest)
+    renamed = 0
+    for filename, keys in old_manifest.items():
+        if filename not in present or filename in new_manifest:
+            continue
+        target = next((new_names[(_key_scope(key), sid)] for key in keys
+                       for sid, _entry in wd.resolve_key_ids(version, key)
+                       if (_key_scope(key), sid) in new_names), None)
+        if target is None or target in present:
+            continue
+        os.replace(os.path.join(modified_dir, filename), os.path.join(modified_dir, target))
+        present.add(target)
+        renamed += 1
+    return renamed
 
 
 # Encoded replacements of this run by WAV content, so patching SD and then HD

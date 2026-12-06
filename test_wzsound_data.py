@@ -270,6 +270,34 @@ def test_merged_instructions():
         print("MERGED INSTRUCTIONS TESTS PASSED")
 
 
+def test_setup_again_keeps_replacements_of_renamed_sounds():
+    """A replaced sound that is selected through another copy keeps its replacement."""
+    import wav_project as wp
+
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0 with a copy at Index 200 audio 3; B at Index 5 audio 1
+        key = lambda index, audio: {"kind": "wz", "wzprogram_index": index, "rwav_audio_number": audio}
+        old = {"Audio_0200_0003.wav": [key(200, 3)], "Audio_0005_0001.wav": [key(5, 1)]}
+        new = {"Audio_0005_0000.wav": [key(5, 0)], "Audio_0005_0001.wav": [key(5, 1)]}
+        modified = os.path.join(root, wp.MODIFIED_DIR)
+        os.makedirs(modified)
+        for name in old:
+            with open(os.path.join(modified, name), "wb") as f:
+                f.write(name.encode())
+
+        assert wp.carry_replacements("SD", old, new, root) == 1
+        assert sorted(os.listdir(modified)) == ["Audio_0005_0000.wav", "Audio_0005_0001.wav"]
+        with open(os.path.join(modified, "Audio_0005_0000.wav"), "rb") as f:
+            assert f.read() == b"Audio_0200_0003.wav"
+
+        # A replacement already stored under the new name is not overwritten.
+        with open(os.path.join(modified, "Audio_0200_0003.wav"), "wb") as f:
+            f.write(b"older")
+        assert wp.carry_replacements("SD", old, new, root) == 0
+        assert len(os.listdir(modified)) == 3
+        print("CARRIED REPLACEMENTS TESTS PASSED")
+
+
 def test_manifest_is_reread_when_it_changes():
     with tempfile.TemporaryDirectory() as root:
         assert wd.load_manifest(root) == {}
@@ -416,5 +444,6 @@ if __name__ == "__main__":
     test_instruction_editor()
     test_merged_instructions()
     test_manifest_is_reread_when_it_changes()
+    test_setup_again_keeps_replacements_of_renamed_sounds()
     test_patch_encodes_replacements_from_wavs()
     test_convert_scan_on_rebuilt_files()
