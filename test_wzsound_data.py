@@ -78,110 +78,6 @@ def build_fixture(root: str):
     return sd_buf, hd_buf, demo_buf
 
 
-def main():
-    with tempfile.TemporaryDirectory() as root:
-        sd_buf, hd_buf, demo_buf = build_fixture(root)
-
-        program = os.path.join(root, "ProgramData")
-        demo_dir = os.path.join(program, "demo")
-        os.makedirs(demo_dir)
-        sd_path = os.path.join(program, "WZSound.brsar")
-        hd_path = os.path.join(program, "WZSoundHD.brsar")
-        with open(sd_path, "wb") as f:
-            f.write(sd_buf)
-        with open(hd_path, "wb") as f:
-            f.write(hd_buf)
-        with open(os.path.join(demo_dir, "Demo01_01.brsar"), "wb") as f:
-            f.write(demo_buf)
-
-        instructions = {
-            "Index_005": ["All"],        # sound A (audio 0) + sound B (audio 1)
-            "Demo01_01_000": [0],        # demo rwsd 0
-            "Demo01_01_001": [0],        # demo rwsd 1
-        }
-
-        out = os.path.join(root, "Unmod")
-        manifest = wd.extract_unmodified("SD", instructions, sd_path, demo_dir, out)
-
-        files = sorted(f for f in os.listdir(out) if f.endswith(".rwav"))
-        print("Extracted:", files)
-        # A and B both under wzprogram 5; plus two demo files.
-        assert "Audio_0005_0000.rwav" in files, files
-        assert "Audio_0005_0001.rwav" in files, files
-        assert "Demo01_01_00_0000.rwav" in files, files
-        assert "Demo01_01_01_0000.rwav" in files, files
-
-        # Extracted A must be the real RWAV bytes at 0x20.
-        with open(os.path.join(out, "Audio_0005_0000.rwav"), "rb") as f:
-            assert f.read() == bytes(sd_buf[0x20:0x60])
-
-        # --- Simulate editing: shrink A, keep B same size, oversize demo. ---
-        mod = os.path.join(root, "Mod")
-        os.makedirs(mod)
-        new_a = _rwav(0x30, b"\x11")       # smaller than 0x40 -> allowed
-        with open(os.path.join(mod, "Audio_0005_0000.rwav"), "wb") as f:
-            f.write(new_a)
-        big_b = _rwav(0x80, b"\x22")        # larger than 0x30 -> rejected
-        with open(os.path.join(mod, "Audio_0005_0001.rwav"), "wb") as f:
-            f.write(big_b)
-
-        # --- Patch SD ---
-        sd_out = os.path.join(root, "outSD", "WZSound.brsar")
-        summary = wd.patch_version("SD", mod, manifest, sd_path, demo_dir, sd_out,
-                                   out_demo_dir=os.path.join(root, "outSD", "demo"))
-        print("SD summary:", summary)
-        with open(sd_out, "rb") as f:
-            patched = f.read()
-        # A written at both 0x20 and its hash-match copy 0x60, zero padded.
-        assert patched[0x20:0x20 + len(new_a)] == new_a
-        assert patched[0x20 + len(new_a):0x60] == b"\x00" * (0x40 - len(new_a))
-        assert patched[0x60:0x60 + len(new_a)] == new_a
-        # B unchanged because oversize.
-        assert patched[0xA0:0xD0] == bytes(sd_buf[0xA0:0xD0])
-        assert "Audio_0005_0001.rwav" in summary["too_big"]
-        assert summary["locations"] == 2  # two copies of A
-
-        # --- Patch HD using the SAME manifest/edited files ---
-        hd_out = os.path.join(root, "outHD", "WZSound.brsar")
-        hd_summary = wd.patch_version("HD", mod, manifest, hd_path, demo_dir, hd_out,
-                                      out_demo_dir=os.path.join(root, "outHD", "demo"))
-        print("HD summary:", hd_summary)
-        with open(hd_out, "rb") as f:
-            patched_hd = f.read()
-        # A maps to HD offsets 0x40 and 0x90 (hash-match), size 0x50.
-        assert patched_hd[0x40:0x40 + len(new_a)] == new_a
-        assert patched_hd[0x90:0x90 + len(new_a)] == new_a
-        assert patched_hd[0x40 + len(new_a):0x90] == b"\x00" * (0x50 - len(new_a))
-        assert hd_summary["locations"] == 2
-
-        print("ALL TESTS PASSED")
-
-
-def test_diff():
-    with tempfile.TemporaryDirectory() as root:
-        sd_buf, _hd_buf, _demo = build_fixture(root)
-
-        original = os.path.join(root, "orig.brsar")
-        modified = os.path.join(root, "mod.brsar")
-        with open(original, "wb") as f:
-            f.write(sd_buf)
-
-        # Change sound B (wzprogram 5, audio 1) only.
-        edited = bytearray(sd_buf)
-        edited[0xA0:0xD0] = _rwav(0x30, b"\x99")
-        with open(modified, "wb") as f:
-            f.write(edited)
-
-        changed = wd.diff_changed_keys("SD", modified, original)
-        print("diff changed:", changed)
-        assert (5, 1) in changed
-        assert (5, 0) not in changed  # sound A unchanged
-        instructions = wd.changed_keys_to_instructions(changed)
-        print("diff instructions:", instructions)
-        assert instructions == {"Index_005": [1]}, instructions
-        print("DIFF TESTS PASSED")
-
-
 def test_hash_convert():
     """Hash-based change detection against the hashes stored in the table."""
     with tempfile.TemporaryDirectory() as root:
@@ -341,6 +237,55 @@ def test_instruction_editor():
         print("INSTRUCTION EDITOR TESTS PASSED")
 
 
+def test_merged_instructions():
+    """A project's instruction files merged: this order is the order of its sounds."""
+    import instruction_editor as ie
+
+    with tempfile.TemporaryDirectory() as root:
+        folder = os.path.join(root, "Instructions")
+        os.makedirs(folder)
+        files = {
+            "First_Set.yaml": "Index_020:\n  - 4\n  - 1 - 2\nDemo02_01_000:\n  - 3\nIndex_005:\n  - 7\n",
+            "Second_Set.yaml": "Index_005:\n\t- All\nDemo01_01_000:\n\t- 0\nIndex_020:\n\t- 3\n",   # tabs
+        }
+        for name, text in files.items():
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
+
+        merged = ie.merged_instructions(root, ["First Set", "Missing", "Second Set"], True)
+        # By the number after the first underscore; equal numbers in the order first read.
+        assert list(merged.items()) == [
+            ("Demo02_01_000", ["3"]), ("Demo01_01_000", ["0"]),
+            ("Index_005", ["All"]), ("Index_020", ["1 - 4"])], merged
+        assert list(ie.merged_instructions(root, ["First Set", "Second Set"], False)) == ["Index_005", "Index_020"]
+        with open(os.path.join(folder, "Second_Set.yaml")) as f:
+            assert f.read() == files["Second_Set.yaml"]        # the file itself is left alone
+
+        project = os.path.join(root, "Projects", "Mine")
+        os.makedirs(project)
+        assert ie.project_instruction_names(root, "Mine") == []
+        with open(os.path.join(project, "instructions.yaml"), "w") as f:
+            f.write("- Second Set\n- First Set\n")
+        assert ie.project_instruction_names(root, "Mine") == ["Second Set", "First Set"]
+        print("MERGED INSTRUCTIONS TESTS PASSED")
+
+
+def test_manifest_is_reread_when_it_changes():
+    with tempfile.TemporaryDirectory() as root:
+        assert wd.load_manifest(root) == {}
+        path = os.path.join(root, wd.MANIFEST_NAME)
+        with open(path, "w") as f:
+            f.write('{"a.wav": []}')
+        assert wd.load_manifest(root) == {"a.wav": []}
+        assert wd.load_manifest(root) is wd.load_manifest(root)
+        with open(path, "w") as f:
+            f.write('{"a.wav": [], "b.wav": []}')
+        assert sorted(wd.load_manifest(root)) == ["a.wav", "b.wav"]
+        os.remove(path)
+        assert wd.load_manifest(root) == {}
+        print("MANIFEST CACHE TESTS PASSED")
+
+
 def test_patch_encodes_replacements_from_wavs():
     """Patching reads ModifiedWavs directly: project sounds with a WAV are encoded and
     written to every copy, leftover and unreadable WAVs are left out."""
@@ -465,11 +410,11 @@ def test_convert_scan_on_rebuilt_files():
 
 
 if __name__ == "__main__":
-    main()
-    test_diff()
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
     test_convert_keeps_one_file_per_game_sound()
     test_instruction_editor()
+    test_merged_instructions()
+    test_manifest_is_reread_when_it_changes()
     test_patch_encodes_replacements_from_wavs()
     test_convert_scan_on_rebuilt_files()

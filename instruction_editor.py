@@ -298,6 +298,59 @@ def new_instruction_path(working_directory, name):
     return os.path.join(working_directory, INSTRUCTIONS_DIR, name.strip().title().replace(" ", "_") + ".yaml")
 
 
+def project_instruction_names(working_directory, project_name):
+    """The instruction names listed in a project's ``instructions.yaml``, in order."""
+    path = os.path.join(working_directory, "Projects", project_name, "instructions.yaml")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            names = yaml.safe_load(handle)
+    except OSError:
+        return []           # a new project has no list yet
+    except yaml.YAMLError as error:
+        print(f"Could not read {path}: {error}")
+        return []
+    return names if isinstance(names, list) else []
+
+
+def _merge_order(item):
+    try:
+        return int(str(item[0]).split("_")[1])
+    except (IndexError, ValueError):
+        return 0
+
+
+def merged_instructions(working_directory, names, allow_cutscenes=True):
+    """The instruction files ``names`` merged into one ``{key: [values]}``.
+
+    Cutscene (``Demo``) keys are left out when ``allow_cutscenes`` is False.
+    The order of the result is the order of a project's sounds, so it must
+    stay as it is: by the number after the first underscore, keys with the
+    same number in the order they were first read.
+    """
+    merged = {}
+    for name in names:
+        path = os.path.join(working_directory, INSTRUCTIONS_DIR, str(name).replace(" ", "_") + ".yaml")
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as handle:
+                data = yaml.safe_load(handle.read().replace("\t", "    ")) or {}
+        except OSError:
+            print(f"Warning: {os.path.basename(path)} not found at {path}")
+            continue
+
+        for key, values in data.items():
+            if allow_cutscenes is False and str(key).strip().lower().startswith("demo"):
+                continue
+            values = [] if values is None else values if isinstance(values, list) else [values]
+            wanted = wd.parse_audio_filter(values)
+            if wanted == "All":
+                merged[key] = "All"
+            elif merged.setdefault(key, set()) != "All":
+                merged[key] |= wanted
+
+    return {key: ["All"] if numbers == "All" else [str(value) for value in _ranges(numbers)]
+            for key, numbers in sorted(merged.items(), key=_merge_order)}
+
+
 def read_instruction(path):
     with open(path, "r", encoding="utf-8") as handle:
         return Instruction(handle.read())

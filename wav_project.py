@@ -135,7 +135,7 @@ def build_index_wavs(version, wzsound_path, common_folder=None, hd_only_folder=N
         if payload[:4] != wd.RWAV_MAGIC:
             continue
 
-        content = wd._content_hash(payload)
+        content = wd.rwav_data_hash(payload)
         seen = seen_content.setdefault(root, set())
         if content in seen:
             if progress_cb and index % 1000 == 0:
@@ -389,8 +389,9 @@ def build_reduced_hd(working_directory, progress_cb=None, cancel=None):
 
 
 def _wav_filename(key: dict) -> str:
-    base = wd._make_filename(key, key.get("kind") == "demo")
-    return os.path.splitext(base)[0] + ".wav"
+    if key["kind"] == "wz":
+        return "Audio_{:04d}_{:04d}.wav".format(key["wzprogram_index"], key["rwav_audio_number"])
+    return "{}_{:02d}_{:04d}.wav".format(key["demo_name"], key["rank"], key["rwav_audio_number"])
 
 
 def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_folder,
@@ -473,7 +474,6 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
         if progress_cb:
             progress_cb(index + 1, total, filename)
 
-    import json
     with open(os.path.join(output_folder, wd.MANIFEST_NAME), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2)
 
@@ -678,8 +678,6 @@ def build_converted_project(import_version, original_version, instructions,
 
     Returns the manifest dict.
     """
-    import json
-
     # Modified WAVs + manifest from the imported file: one file per game sound,
     # split further only where its copies were given different audio.
     manifest = build_original_wavs(import_version, instructions, imported_path,

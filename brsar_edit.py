@@ -32,11 +32,9 @@ absolute ``rwav_offset``.
 
 import struct
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import List
 
 RSAR_MAGIC = b"RSAR"
-INFO_MAGIC = b"INFO"
-FILE_MAGIC = b"FILE"
 RWAR_MAGIC = b"RWAR"
 TABL_MAGIC = b"TABL"
 DATA_MAGIC = b"DATA"

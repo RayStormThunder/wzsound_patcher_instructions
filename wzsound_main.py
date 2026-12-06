@@ -1,14 +1,10 @@
-import yaml
 import os
 import sys
 import shutil
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
-from GUI.ui_form import Ui_WZSPI_MainWindow
-from rwar_extract import extract_rwar_files
-from rwav_extract import setup_extraction
-from GUI.wzspi_mainwindow import WZSPI_MainWindow, MissingBrsarDialog  # Assuming this is your main window class
+from PySide6.QtWidgets import QApplication
+from GUI.wzspi_mainwindow import WZSPI_MainWindow
 
 # Import version information
 try:
@@ -18,9 +14,6 @@ except ImportError:
 
 # EXE location
 working_directory = os.path.dirname(sys.executable)
-
-# File/Folder Paths
-INSTRUCTIONS_FOLDER = os.path.join(working_directory, "Instructions")
 
 # Folders that need to be extracted
 bundled_folders = ["Instructions"]
@@ -132,20 +125,6 @@ def extract_folders(force_copy: bool = False):
 				print(f"Copied file: {item} -> {folder}")
 
 
-def check_wzsound_file(error_window):
-	program_data_dir = os.path.join(working_directory, "ProgramData")
-	wzsound_path = os.path.join(program_data_dir, "WZSound.brsar")
-
-	if not os.path.exists(wzsound_path):
-		print("WZSound.brsar not found. Prompting user to locate it...")
-		dialog = MissingBrsarDialog(program_data_dir, error_window)
-		result = dialog.exec()
-		if result != QDialog.Accepted:
-			QMessageBox.critical(error_window, "Missing File", "WZSound.brsar is required to continue.")
-			sys.exit(0)
-		else:
-			extract_rwar_files(wzsound_path, working_directory)
-
 def get_icon_path() -> str | None:
 	candidates: list[str] = []
 
@@ -181,11 +160,8 @@ def main():
 		app.setWindowIcon(icon)
 
 	window = WZSPI_MainWindow(working_directory)
-
 	if icon_path:
 		window.setWindowIcon(QIcon(icon_path))
-
-	window = WZSPI_MainWindow(working_directory)
 	window.setWindowTitle(f"WZSound Main - {VERSION} - {COMMIT_ID}")
 	if VERSION == "":
 		window.setWindowTitle(f"WZSound Main - LOCAL - {COMMIT_ID}")

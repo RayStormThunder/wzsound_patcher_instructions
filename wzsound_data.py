@@ -402,112 +402,27 @@ def _iter_selections(instructions: dict, version: str):
                 yield demo_key(a, b, entry), sid, entry, a
 
 
-def extract_unmodified(
-    version,
-    instructions,
-    wzsound_path,
-    demo_dir,
-    output_folder,
-    progress_cb=None,
-    cancel=None,
-):
-    """Extract the original RWAV bytes for every selected sound.
-
-    Reads bytes directly from ``wzsound_path`` (for ``Index_`` keys) and from
-    ``demo_dir/<DemoName>.brsar`` (for ``Demo`` keys) using the offsets in the
-    version's sound table.  Identical sounds (same bytes) are written once; the
-    manifest records every stable key that mapped to each file so patching can
-    expand them again.  Returns the manifest dict.
-    """
-    os.makedirs(output_folder, exist_ok=True)
-    for name in os.listdir(output_folder):
-        if name.lower().endswith(".rwav") or name == MANIFEST_NAME:
-            try:
-                os.remove(os.path.join(output_folder, name))
-            except OSError:
-                pass
-
-    cache = _FileCache()
-    wz_bytes = cache.read(wzsound_path) if wzsound_path else None
-
-    # Group selected sounds by their actual bytes so identical audio is written
-    # once.  hash_by_content maps content-hash -> filename; manifest maps
-    # filename -> list of stable keys.
-    content_to_file = {}
-    manifest = {}
-    seen_keys = set()
-
-    selections = list(_iter_selections(instructions, version))
-    total = len(selections) or 1
-
-    for index, (key, sid, entry, demo_name) in enumerate(selections):
-        if cancel and cancel.get("cancelled"):
-            break
-
-        if demo_name:
-            source = cache.read(os.path.join(demo_dir, f"{demo_name}.brsar")) if demo_dir else None
-        else:
-            source = wz_bytes
-
-        if source is None:
-            continue
-
-        offset = offset_of(entry)
-        size = int(entry.get("rwav_size") or 0)
-        if size <= 0 or offset < 0 or offset + size > len(source):
-            continue
-
-        payload = source[offset:offset + size]
-        if payload[:4] != RWAV_MAGIC:
-            # Offset did not land on an RWAV header; skip rather than corrupt.
-            continue
-
-        dedup_key = sound_group_key(demo_name, entry, payload)
-
-        filename = content_to_file.get(dedup_key)
-        if filename is None:
-            filename = _make_filename(key, demo_name)
-            # Guarantee uniqueness on disk.
-            base, ext = os.path.splitext(filename)
-            suffix = 1
-            while filename in manifest:
-                filename = f"{base}_{suffix}{ext}"
-                suffix += 1
-            content_to_file[dedup_key] = filename
-            manifest[filename] = []
-            with open(os.path.join(output_folder, filename), "wb") as handle:
-                handle.write(payload)
-
-        signature = (filename, _key_signature(key))
-        if signature not in seen_keys:
-            seen_keys.add(signature)
-            manifest[filename].append(key)
-
-        if progress_cb:
-            progress_cb(index + 1, total, filename)
-
-    with open(os.path.join(output_folder, MANIFEST_NAME), "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, indent=2)
-
-    return manifest
-
-
-def _make_filename(key: dict, demo_name) -> str:
-    if key["kind"] == "wz":
-        return "Audio_{:04d}_{:04d}.rwav".format(
-            key["wzprogram_index"], key["rwav_audio_number"]
-        )
-    return "{}_{:02d}_{:04d}.rwav".format(
-        key["demo_name"], key["rank"], key["rwav_audio_number"]
-    )
+_manifest_cache = {}      # path -> ((mtime, size), manifest)
 
 
 def load_manifest(output_folder: str) -> dict:
+    """A project's manifest, ``{filename: [stable keys]}``; empty when there is none.
+
+    The window asks for it several times a second, so the parsed file is kept
+    until the file changes.  Treat the result as read-only.
+    """
     path = os.path.join(output_folder, MANIFEST_NAME)
-    if not os.path.isfile(path):
+    try:
+        info = os.stat(path)
+    except OSError:
+        _manifest_cache.pop(path, None)
         return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    stamp = (info.st_mtime_ns, info.st_size)
+    cached = _manifest_cache.get(path)
+    if cached is None or cached[0] != stamp:
+        with open(path, "r", encoding="utf-8") as handle:
+            cached = _manifest_cache[path] = (stamp, json.load(handle))
+    return cached[1]
 
 
 def rwav_data_hash(payload: bytes) -> str:
@@ -519,12 +434,6 @@ def rwav_data_hash(payload: bytes) -> str:
     return hashlib.blake2b(payload, digest_size=8).hexdigest()
 
 
-def _content_hash(payload: bytes) -> str:
-    """Content fingerprint for deduplication (same function as rwav_data_hash,
-    so for the original file it equals the table's stored hash)."""
-    return rwav_data_hash(payload)
-
-
 def sound_group_key(demo_name, entry, payload):
     """Which extracted sounds share one project file.
 
@@ -533,7 +442,7 @@ def sound_group_key(demo_name, entry, payload):
     same audio, and copies of one sound that were edited differently are split
     by the bytes actually read.
     """
-    return (demo_name or "", entry.get("rwav_data_hash"), _content_hash(payload))
+    return (demo_name or "", entry.get("rwav_data_hash"), rwav_data_hash(payload))
 
 
 def detect_wzsound_version(path: str) -> str:
@@ -674,31 +583,6 @@ def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, 
     return sorted(changed)
 
 
-def diff_changed_keys(version, modified_wzsound_path, original_wzsound_path):
-    """Return a sorted list of ``(wzprogram_index, rwav_audio_number)`` whose
-    bytes differ between the modified and original WZSound (non-demo only)."""
-    table = load_wzsound_table(version)
-    try:
-        with open(modified_wzsound_path, "rb") as handle:
-            modified = handle.read()
-        with open(original_wzsound_path, "rb") as handle:
-            original = handle.read()
-    except OSError:
-        return []
-
-    changed = set()
-    for _sid, entry in table.items():
-        offset = offset_of(entry)
-        size = int(entry.get("rwav_size") or 0)
-        if size <= 0:
-            continue
-        if offset + size > len(modified) or offset + size > len(original):
-            continue
-        if modified[offset:offset + size] != original[offset:offset + size]:
-            changed.add((entry.get("wzprogram_index"), entry.get("rwav_audio_number")))
-    return sorted(k for k in changed if k[0] is not None and k[1] is not None)
-
-
 def changed_keys_to_instructions(changed):
     """Group ``(wzprogram_index, audio_number)`` pairs into an instruction dict
     ``{"Index_NNN": [ranges]}`` with contiguous audio numbers compressed."""
@@ -722,121 +606,3 @@ def changed_keys_to_instructions(changed):
         ranges.append(start if start == prev else f"{start} - {prev}")
         instructions[f"Index_{wzprogram_index:03d}"] = ranges
     return instructions
-
-
-# --------------------------------------------------------------------------- #
-# Patching                                                                     #
-# --------------------------------------------------------------------------- #
-
-def patch_version(
-    version,
-    modified_folder,
-    manifest,
-    wzsound_path,
-    demo_dir,
-    out_wzsound_path,
-    out_demo_dir=None,
-    progress_cb=None,
-    cancel=None,
-):
-    """Apply every modified RWAV to ``version`` using the sound table offsets.
-
-    For each modified file the manifest's stable keys are resolved to ids in
-    ``version`` (expanded through ``rwav_hash_matches``) and the new bytes are
-    written at each offset, as long as they are not larger than the original.
-
-    Returns a summary dict with counts and a ``too_big`` list.
-    """
-    wz_data = None
-    if wzsound_path and os.path.isfile(wzsound_path):
-        with open(wzsound_path, "rb") as handle:
-            wz_data = bytearray(handle.read())
-
-    demo_data = {}          # demo_name -> bytearray
-    demo_changed = set()
-
-    def get_demo_buffer(demo_name):
-        if demo_name not in demo_data:
-            path = os.path.join(demo_dir, f"{demo_name}.brsar") if demo_dir else None
-            if path and os.path.isfile(path):
-                with open(path, "rb") as handle:
-                    demo_data[demo_name] = bytearray(handle.read())
-            else:
-                demo_data[demo_name] = None
-        return demo_data[demo_name]
-
-    summary = {"patched": 0, "locations": 0, "too_big": [], "skipped": []}
-
-    files = sorted(
-        name for name in os.listdir(modified_folder)
-        if name.lower().endswith((".rwav", ".wav")) and name in manifest
-    )
-    total = len(files) or 1
-
-    for index, filename in enumerate(files):
-        if cancel and cancel.get("cancelled"):
-            break
-
-        with open(os.path.join(modified_folder, filename), "rb") as handle:
-            file_bytes = handle.read()
-
-        if filename.lower().endswith(".wav"):
-            import rwav_converter
-            new_bytes = rwav_converter.wav_bytes_to_rwav(file_bytes)
-        else:
-            new_bytes = file_bytes
-
-        wrote_any = False
-        for key in manifest[filename]:
-            for _sid, entry in resolve_key_ids(version, key):
-                size = int(entry.get("rwav_size") or 0)
-                offset = offset_of(entry)
-
-                if key.get("kind") == "demo":
-                    buffer = get_demo_buffer(key.get("demo_name"))
-                    target_name = key.get("demo_name")
-                else:
-                    buffer = wz_data
-                    target_name = None
-
-                if buffer is None:
-                    continue
-                if offset + size > len(buffer):
-                    continue
-                if len(new_bytes) > size:
-                    if filename not in summary["too_big"]:
-                        summary["too_big"].append(filename)
-                    continue
-
-                buffer[offset:offset + len(new_bytes)] = new_bytes
-                tail = size - len(new_bytes)
-                if tail > 0:
-                    buffer[offset + len(new_bytes):offset + size] = b"\x00" * tail
-
-                summary["locations"] += 1
-                wrote_any = True
-                if target_name is not None:
-                    demo_changed.add(target_name)
-
-        if wrote_any:
-            summary["patched"] += 1
-
-        if progress_cb:
-            progress_cb(index + 1, total, filename)
-
-    # Write outputs.
-    if wz_data is not None and out_wzsound_path:
-        os.makedirs(os.path.dirname(out_wzsound_path), exist_ok=True)
-        with open(out_wzsound_path, "wb") as handle:
-            handle.write(wz_data)
-
-    if out_demo_dir and demo_changed:
-        os.makedirs(out_demo_dir, exist_ok=True)
-        for demo_name in sorted(demo_changed):
-            buffer = demo_data.get(demo_name)
-            if buffer is None:
-                continue
-            with open(os.path.join(out_demo_dir, f"{demo_name}.brsar"), "wb") as handle:
-                handle.write(buffer)
-
-    return summary
