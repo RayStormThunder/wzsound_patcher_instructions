@@ -128,30 +128,32 @@ def decode_dsp_adpcm(data: bytes, start: int, num_samples: int, coefs, yn1=0, yn
     # Everything that does not depend on the previous samples is worked out for
     # the whole stream at once; only the feedback itself runs sample by sample.
     stream = _np.frombuffer(data, dtype=_np.uint8, count=frames * BYTES_PER_FRAME, offset=start)
-    stream = stream.reshape(frames, BYTES_PER_FRAME).astype(_np.int64)
-    scale = _np.left_shift(1, stream[:, 0] & 0x0F)
-    coef_index = (stream[:, 0] >> 4) & 0x0F
-    table = _np.asarray(coefs, dtype=_np.int64)
+    stream = stream.reshape(frames, BYTES_PER_FRAME)
+    header = stream[:, 0]
     nibbles = _np.empty((frames, SAMPLES_PER_FRAME), dtype=_np.int64)
     nibbles[:, 0::2] = stream[:, 1:] >> 4
     nibbles[:, 1::2] = stream[:, 1:] & 0x0F
     nibbles[nibbles >= 8] -= 16
-    excitation = (((nibbles * scale[:, None]) << 11) + 1024).reshape(-1)[:num_samples].tolist()
-    c1_all = _np.repeat(table[coef_index * 2], SAMPLES_PER_FRAME)[:num_samples].tolist()
-    c2_all = _np.repeat(table[coef_index * 2 + 1], SAMPLES_PER_FRAME)[:num_samples].tolist()
+    scale_shift = (header & 0x0F).astype(_np.int64)[:, None]
+    excitation = (((nibbles << scale_shift) << 11) + 1024).reshape(-1)[:num_samples].tolist()
+    predictors = [(coefs[index * 2], coefs[index * 2 + 1]) for index in range(len(coefs) // 2)]
 
     out = []
     append = out.append
     hist1, hist2 = yn1, yn2
-    for value, c1, c2 in zip(excitation, c1_all, c2_all):
-        value = (value + c1 * hist1 + c2 * hist2) >> 11
-        if value > 32767:
-            value = 32767
-        elif value < -32768:
-            value = -32768
-        hist2 = hist1
-        hist1 = value
-        append(value)
+    position = 0
+    for coef_index in (header >> 4).tolist():
+        c1, c2 = predictors[coef_index]
+        for value in excitation[position:position + SAMPLES_PER_FRAME]:
+            value = (value + c1 * hist1 + c2 * hist2) >> 11
+            if value > 32767:
+                value = 32767
+            elif value < -32768:
+                value = -32768
+            hist2 = hist1
+            hist1 = value
+            append(value)
+        position += SAMPLES_PER_FRAME
     return out
 
 

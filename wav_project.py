@@ -191,6 +191,7 @@ def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=N
     os.makedirs(out_demo_root, exist_ok=True)
 
     written = 0
+    decoded = {}        # sound content -> the WAV written for it (cutscenes share many sounds)
     total = len(brsar_files) or 1
     for index, fname in enumerate(brsar_files):
         if cancel and cancel.get("cancelled"):
@@ -226,9 +227,15 @@ def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=N
             payload = data[offset:offset + size]
             if payload[:4] != wd.RWAV_MAGIC:
                 continue
+            content = wd.rwav_data_hash(payload)
+            target = os.path.join(out_folder, f"Audio_{int(sid):04d}.wav")
             try:
-                with open(os.path.join(out_folder, f"Audio_{int(sid):04d}.wav"), "wb") as out:
-                    out.write(rwav_converter.rwav_to_wav_bytes(payload))
+                if content in decoded:
+                    shutil.copyfile(decoded[content], target)
+                else:
+                    with open(target, "wb") as out:
+                        out.write(rwav_converter.rwav_to_wav_bytes(payload))
+                    decoded[content] = target
                 written += 1
             except Exception:
                 pass
