@@ -16,8 +16,8 @@ import shutil
 import subprocess
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea
-from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF
-from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop, QThread
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
 # Try importing ui_form from current directory or GUI folder
@@ -37,6 +37,15 @@ except ImportError:
                 from GUI.hover_text import get_hover_descriptions
         except ImportError as e:
                 raise ImportError("Could not import get_hover_descriptions from hover_text or GUI.hover_text") from e
+
+# Try importing hover_editor from current directory or GUI folder
+try:
+        import hover_editor
+except ImportError:
+        try:
+                from GUI import hover_editor
+        except ImportError as e:
+                raise ImportError("Could not import hover_editor or GUI.hover_editor") from e
 
 # Try importing ui_success from current directory or GUI folder
 try:
@@ -653,6 +662,19 @@ class CropDialog(QDialog):
                 super().done(result)
 
 
+class DescriptionStyle(QSyntaxHighlighter):
+        """Shows the first paragraph of an editable description as its title and
+        the rest as ordinary text, however they were typed: it is how they are saved."""
+
+        def highlightBlock(self, text):
+                style = QTextCharFormat()
+                if self.currentBlock().blockNumber() == 0:
+                        style.setFontPointSize(hover_editor.TITLE_POINT_SIZE)
+                else:
+                        style.setFontPointSize(QFontInfo(self.document().defaultFont()).pointSizeF())
+                self.setFormat(0, len(text), style)
+
+
 class InstructionPickerDialog(QDialog):
         """Pick one of the instruction files; ``selected_path`` is set on accept."""
 
@@ -1017,12 +1039,14 @@ class SoundBrowser(QWidget):
 
 
 class WZSPI_MainWindow(QMainWindow):
-        def __init__(self, working_directory, parent=None):
+        def __init__(self, working_directory, parent=None, edit_descriptions=False):
                 super().__init__(parent)
                 self.working_directory = working_directory  # Store for later use
                 self.ui = Ui_WZSPI_MainWindow()
                 self.ui.setupUi(self)
                 self.hover_descriptions = get_hover_descriptions()
+                self._description_file = None       # local builds: where edited descriptions are saved
+                self._described_key = None          # the input whose description the box shows
                 self.settings = self._load_settings()
 
                 # Connect all buttons to functions
@@ -1107,6 +1131,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.description_text.setReadOnly(True)
                 self.ui.description_text.setOpenExternalLinks(True)
                 self.ui.description_text.setTextInteractionFlags(Qt.TextBrowserInteraction)
+                if edit_descriptions:
+                        self._enable_description_editing()
 
                 self.update_cutscene_ui_state()
                 self._apply_settings()
@@ -1296,10 +1322,80 @@ class WZSPI_MainWindow(QMainWindow):
 
         def eventFilter(self, source, event):
                 if event.type() == QEvent.Enter:
-                        description = self.hover_descriptions.get(source.property(HOVER_KEY))
-                        if description:
-                                self.ui.description_text.setHtml(description)
+                        key = source.property(HOVER_KEY)
+                        description = self.hover_descriptions.get(key)
+                        if description and not self._keeps_description(key):
+                                self._described_key = key
+                                with QSignalBlocker(self.ui.description_text):      # showing is not editing
+                                        self.ui.description_text.setHtml(description)
+                                        if self._description_file is not None:
+                                                self._prepare_description_for_typing()
                 return super().eventFilter(source, event)
+
+        # ---- Editing the descriptions (local builds only) ----------------------- #
+
+        def _enable_description_editing(self):
+                """Let the description box be typed in.
+
+                Typing changes the description of the input the box is showing and saves
+                it, as it is typed, to the program's own copy of ``hover_text.py``.
+                """
+                try:
+                        self._description_file = hover_editor.DescriptionFile(
+                                hover_editor.source_path(get_hover_descriptions),
+                                os.path.join(self.working_directory, hover_editor.COPY_NAME))
+                except (OSError, SyntaxError, ValueError) as e:
+                        print(f"[WARN] The descriptions cannot be edited: {e}")
+                        return
+                self.hover_descriptions.update(self._description_file.changed)
+
+                box = self.ui.description_text
+                box.setReadOnly(False)
+                box.setFocusPolicy(Qt.ClickFocus)
+                box.setAcceptRichText(False)
+                box.setUndoRedoEnabled(True)
+                self._description_style = DescriptionStyle(box.document())
+                box.textChanged.connect(self._on_description_edited)
+
+        def _keeps_description(self, key):
+                """Whether hovering the input ``key`` leaves the description box alone.
+
+                While descriptions can be edited, the box keeps what is being typed when
+                its own input is hovered again, and keeps everything while Ctrl is held,
+                so the mouse can be brought to the box across other inputs.
+                """
+                if self._description_file is None:
+                        return False
+                return key == self._described_key or bool(QApplication.queryKeyboardModifiers() & Qt.ControlModifier)
+
+        def _prepare_description_for_typing(self):
+                """Take out the spaces the HTML's own line breaks leave at the ends of
+                each paragraph, so that typing starts right against the text."""
+                document = self.ui.description_text.document()
+                cursor = QTextCursor(document)
+                block = document.lastBlock()
+                while block.isValid():
+                        text = block.text()
+                        kept = text.rstrip(" ")
+                        for start, end in ((len(kept), len(text)), (0, len(kept) - len(kept.lstrip(" ")))):
+                                if end > start:
+                                        cursor.setPosition(block.position() + start)
+                                        cursor.setPosition(block.position() + end, QTextCursor.KeepAnchor)
+                                        cursor.removeSelectedText()
+                        block = block.previous()
+                document.clearUndoRedoStacks()      # undo goes back to this, no further
+
+        def _on_description_edited(self):
+                if self._described_key is None:
+                        return
+                lines = hover_editor.document_lines(self.ui.description_text.document())
+                try:
+                        description = self._description_file.set_lines(self._described_key, lines)
+                except OSError as e:
+                        print(f"[WARN] Could not save the description: {e}")
+                        return
+                if description is not None:
+                        self.hover_descriptions[self._described_key] = description
 
 
 

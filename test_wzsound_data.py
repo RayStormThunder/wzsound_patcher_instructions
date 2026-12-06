@@ -345,6 +345,72 @@ def test_long_tasks_run_behind_a_progress_window():
     print("PROGRESS WINDOW TESTS PASSED")
 
 
+def test_edited_descriptions_are_saved_to_a_copy():
+    """A local build's description box: what it shows is written back as the
+    file's HTML, into a copy that differs only where descriptions were edited."""
+    import sys
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    from PySide6.QtGui import QTextCursor, QTextDocument
+    from PySide6.QtWidgets import QApplication
+    import hover_editor
+
+    app = QApplication.instance() or QApplication([])
+    source = (
+        "def get_hover_descriptions():\n"
+        "    return {\n"
+        "        # first\n"
+        "        \"one\": \"\"\"\n"
+        "                <div style='font-size:14pt;'>One</div>\n"
+        "                <div>\n"
+        "                        The first, with <b>bold</b> and a <a href='https://example.com/'>link</a>.\n"
+        "                </div>\n"
+        "        \"\"\",\n"
+        "        'two': 'plain',   # second\n"
+        "    }\n")
+
+    with tempfile.TemporaryDirectory() as root:
+        built_in, copy = os.path.join(root, "built_in.py"), os.path.join(root, "hover_text.py")
+        with open(built_in, "w", newline="") as f:
+            f.write(source.replace("\n", "\r\n"))
+        descriptions = hover_editor.DescriptionFile(built_in, copy)
+        one = hover_editor.entries(source)["one"]
+
+        # Shown and saved again without typing anything: nothing differs.
+        document = QTextDocument()
+        document.setHtml(one.value)
+        assert descriptions.set_lines("one", hover_editor.document_lines(document)) == one.value
+        with open(copy, newline="") as f:
+            assert f.read() == source.replace("\n", "\r\n")
+
+        # Typed: a new title, a blank line and characters the file must not hold as they are.
+        cursor = QTextCursor(document)
+        cursor.select(QTextCursor.LineUnderCursor)
+        cursor.insertText("Uno")
+        cursor.movePosition(QTextCursor.End)
+        cursor.insertBlock()
+        cursor.insertBlock()
+        cursor.insertText('Quotes """, a back\\slash, <tags> & caf\u00e9')
+        saved = descriptions.set_lines("one", hover_editor.document_lines(document))
+        assert descriptions.set_lines("missing", ["x"]) is None
+
+        with open(copy, encoding="utf-8") as f:
+            text = f.read()
+        found = hover_editor.entries(text)
+        assert found["one"].value == saved and found["two"].value == "plain"
+        assert "# first" in text and "'two': 'plain',   # second" in text
+        assert "<b>bold</b> and a <a href='https://example.com/'>link</a>.<br>" in saved
+
+        # Qt shows the saved description as it was typed, and a restart picks it up.
+        again = QTextDocument()
+        again.setHtml(saved)
+        assert hover_editor.document_lines(again) == hover_editor.document_lines(document)
+        assert again.toPlainText().split("\n")[-1].strip() == 'Quotes """, a back\\slash, <tags> & caf\u00e9'
+        assert hover_editor.DescriptionFile(built_in, copy).changed == {"one": saved}
+        print("DESCRIPTION EDITING TESTS PASSED")
+
+
 def test_manifest_is_reread_when_it_changes():
     with tempfile.TemporaryDirectory() as root:
         assert wd.load_manifest(root) == {}
@@ -491,6 +557,7 @@ if __name__ == "__main__":
     test_instruction_editor()
     test_merged_instructions()
     test_long_tasks_run_behind_a_progress_window()
+    test_edited_descriptions_are_saved_to_a_copy()
     test_manifest_is_reread_when_it_changes()
     test_setup_again_keeps_replacements_of_renamed_sounds()
     test_patch_encodes_replacements_from_wavs()

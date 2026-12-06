@@ -12,6 +12,13 @@ try:
 except ImportError:
 	VERSION, COMMIT_ID = "v0.0.0", "badcafe"
 
+# Only a build made with the local build script sets this.  It lets the hover
+# descriptions be edited in the program (see GUI/hover_editor.py).
+try:
+	from version import LOCAL_BUILD
+except ImportError:
+	LOCAL_BUILD = False
+
 # EXE location
 working_directory = os.path.dirname(sys.executable)
 
@@ -159,7 +166,7 @@ def main():
 		icon = QIcon(icon_path)
 		app.setWindowIcon(icon)
 
-	window = WZSPI_MainWindow(working_directory)
+	window = WZSPI_MainWindow(working_directory, edit_descriptions=LOCAL_BUILD is True)
 	if icon_path:
 		window.setWindowIcon(QIcon(icon_path))
 	window.setWindowTitle(f"WZSound Main - {VERSION} - {COMMIT_ID}")

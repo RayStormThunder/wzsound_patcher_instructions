@@ -43,6 +43,7 @@ jobs:
         run: |
           echo "VERSION = '${{ env.VERSION }}'" > version.py
           echo "COMMIT_ID = '${{ env.COMMIT_ID }}'" >> version.py
+          echo "LOCAL_BUILD = False" >> version.py
 
       - name: Set up Python
         uses: actions/setup-python@v4
