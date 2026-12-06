@@ -1,2 +1,2 @@
-VERSION = "2.0.1" 
-COMMIT_ID = "05d2226" 
+VERSION = "3.0.0" 
+COMMIT_ID = "06d0735" 
