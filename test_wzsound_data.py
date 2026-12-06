@@ -294,6 +294,11 @@ def test_convert_keeps_one_file_per_game_sound():
         groups = sorted(sorted((k["wzprogram_index"], k["rwav_audio_number"]) for k in keys)
                         for keys in manifest.values())
         assert groups == [[(5, 0), (200, 3)], [(5, 1)]], groups
+
+        # The list groups a project file under an instruction naming any copy of its sound.
+        built_from_copy = {"a.wav": [{"kind": "wz", "wzprogram_index": 200, "rwav_audio_number": 3}]}
+        assert wp.filenames_for_instructions("SD", {"Index_005": [0]}, built_from_copy) == ["a.wav"]
+        assert wp.filenames_for_instructions("SD", {"Index_005": [1]}, built_from_copy) == []
         print("CONVERT GROUPING TESTS PASSED")
 
 

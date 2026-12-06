@@ -549,16 +549,22 @@ def rows(manifest, version):
 
 def filenames_for_instructions(version, instructions, manifest):
     """Ordered, de-duplicated list of manifest filenames selected by a single
-    instruction set (used to group the UI list by instruction file)."""
-    sig_to_file = {}
+    instruction set (used to group the UI list by instruction file).
+
+    A file belongs to an instruction that names its sound or any identical
+    copy of it, whichever position the project was built from.
+    """
+    sound_to_file = {}
     for filename, keys in manifest.items():
         for key in keys:
-            sig_to_file[wd._key_signature(key)] = filename
+            scope = key.get("demo_name") if key.get("kind") == "demo" else None
+            for sid, _entry in wd.resolve_key_ids(version, key):
+                sound_to_file.setdefault((scope, sid), filename)
 
     result = []
     seen = set()
-    for key, _sid, _entry, _demo in wd._iter_selections(instructions, version):
-        filename = sig_to_file.get(wd._key_signature(key))
+    for _key, sid, _entry, demo_name in wd._iter_selections(instructions, version):
+        filename = sound_to_file.get((demo_name, sid))
         if filename and filename not in seen:
             seen.add(filename)
             result.append(filename)
