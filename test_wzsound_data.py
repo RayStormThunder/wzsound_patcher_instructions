@@ -768,6 +768,28 @@ def test_project_info_after_the_archive():
         print("PROJECT INFO TESTS PASSED")
 
 
+def test_converted_project_takes_a_free_name():
+    """A converted project never lands on an existing one: a number is added to its name."""
+    import sys
+    import types
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    import wzspi_mainwindow as gui
+
+    with tempfile.TemporaryDirectory() as root:
+        window = types.SimpleNamespace(_project_dir=lambda name: os.path.join(root, name))
+        free = lambda name: gui.WZSPI_MainWindow._free_project_name(window, name)
+        assert free("voice pack") == "Voice_Pack"
+        os.makedirs(os.path.join(root, "Voice_Pack"))
+        assert free("voice pack") == "Voice_Pack_2"
+        os.makedirs(os.path.join(root, "Voice_Pack_2"))
+        assert free("Voice Pack") == "Voice_Pack_3"
+        assert free("Voice Pack 2") == "Voice_Pack_3"      # counts on from a name that already has a number
+        assert free("Other 7") == "Other_7"
+        print("FREE PROJECT NAME TESTS PASSED")
+
+
 if __name__ == "__main__":
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
@@ -782,3 +804,4 @@ if __name__ == "__main__":
     test_sounds_shared_between_files()
     test_convert_scan_on_rebuilt_files()
     test_project_info_after_the_archive()
+    test_converted_project_takes_a_free_name()

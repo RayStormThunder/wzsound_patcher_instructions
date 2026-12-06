@@ -88,30 +88,6 @@ def format_name(name: str) -> str:
         formatted_parts = [part.capitalize() for part in parts if part]
         return "_".join(formatted_parts)
 
-
-def ask_name(parent, title, label, name="", taken=()):
-        """A usable project or instruction name: ``name`` if it is one, otherwise
-        whatever the user enters when asked.  ``None`` when the user gives up.
-
-        ``taken`` are instruction names that may not be used again.
-        """
-        taken = {str(other).replace("_", " ").lower() for other in taken}
-        name = name.strip()
-        while True:
-                problem = None
-                if name and not is_valid_filename(name):
-                        problem = "It may only contain letters, numbers, spaces, underscores (_), and dashes (-)."
-                elif name.replace("_", " ").lower() in taken:
-                        problem = "The project already has an instruction with that name."
-                if name and not problem:
-                        return name
-                if problem:
-                        QMessageBox.critical(parent, f"Invalid {title}", problem)
-                name, ok = QInputDialog.getText(parent, title, label, text=name)
-                if not ok:
-                        return None
-                name = name.strip()
-
 class ProgressDialog(QDialog):
         """The window shown while a long task runs.
 
@@ -1438,11 +1414,19 @@ class WZSPI_MainWindow(QMainWindow):
                 project_name = format_name(project_name)
                 project_dir = self._project_dir(project_name)
                 instruction_file = format_name(instruction_file or "")
+                is_new = not os.path.isdir(project_dir)
+
+                def abandon():
+                        """Leave no half-made project behind (its name would count as taken)."""
+                        if is_new:
+                                shutil.rmtree(project_dir, ignore_errors=True)
 
                 # Step 1: Create the folder if it doesn't exist
                 try:
                         os.makedirs(project_dir, exist_ok=True)
                         print(f"[INFO] Created or found existing folder: {project_dir}")
+                        # Without the cutscene files the project leaves cutscenes alone.
+                        self.write_cutscenes_flag(project_dir, bool(demo_dir))
                 except Exception as e:
                         QMessageBox.critical(self, "Error", f"Failed to create project folder:\n{e}")
                         return
@@ -1487,13 +1471,16 @@ class WZSPI_MainWindow(QMainWindow):
                         (changed, changed_demo), cancelled = self._run_task(
                                 "Scanning WZSound", f"Scanning {version} WZSound for changes...", scan)
                 except OSError as e:
+                        abandon()
                         QMessageBox.critical(self, "Error", f"Failed to copy file:\n{e}")
                         return
                 if cancelled:
+                        abandon()
                         QMessageBox.information(self, "Cancelled", "Conversion cancelled.")
                         return
 
                 if not changed and not changed_demo:
+                        abandon()
                         QMessageBox.information(self, "No Changes Found",
                                 "No modified sounds were detected in that WZSound or demo folder." if demo_dir
                                 else "No modified sounds were detected in that WZSound.")
@@ -1514,15 +1501,15 @@ class WZSPI_MainWindow(QMainWindow):
                 if changed or changed_demo:
                         if not instruction_file:
                                 # The file listed only standard instructions, yet they do not cover everything.
-                                name = ask_name(
-                                        self, "Instruction File Name",
-                                        f"{len(changed) + len(changed_demo)} changed sound(s) are not part of the instructions "
-                                        "this WZSound lists.\nEnter a name for a new instruction to hold them:",
-                                        taken=included)
-                                if name is None:
+                                names = self._ask_convert_names(
+                                        self, instruction=True, taken=included,
+                                        note=f"{len(changed) + len(changed_demo)} changed sound(s) are not part of the instructions "
+                                             "this WZSound lists. They need a new instruction file.")
+                                if names is None:
+                                        abandon()
                                         QMessageBox.information(self, "Cancelled", "Conversion cancelled.")
                                         return
-                                instruction_file = format_name(name)
+                                instruction_file = format_name(names[1])
 
                         instruction_output_dir = os.path.join(self.working_directory, "Instructions")
                         os.makedirs(instruction_output_dir, exist_ok=True)
@@ -1542,6 +1529,7 @@ class WZSPI_MainWindow(QMainWindow):
                                 yaml.dump(project_instructions, f, default_flow_style=False)
                         print(f"[INFO] Wrote instructions.yaml to: {instruction_list_path}")
                 except Exception as e:
+                        abandon()
                         QMessageBox.critical(self, "Error", f"Failed to write instructions.yaml:\n{e}")
                         return
 
@@ -1597,35 +1585,103 @@ class WZSPI_MainWindow(QMainWindow):
                 self._open_project(project_name)
                 SuccessDialog(self).exec()
 
+        def _ask_convert_names(self, parent, project=False, instruction=False, taken=(), note=""):
+                """Ask for the names converting still needs: the project's, the new
+                instruction file's, or both.  Returns ``(project name, instruction name)``
+                with ``""`` for one not asked for, or ``None`` when the user gives up.
+
+                ``taken`` are instruction names that may not be used again.
+                """
+                dialog = QDialog(parent)
+                dialog.setWindowTitle("Convert Modified")
+                layout = QVBoxLayout(dialog)
+                if note:
+                        note_label = QLabel(note)
+                        note_label.setWordWrap(True)
+                        layout.addWidget(note_label)
+
+                project_input = instruction_input = None
+                if project:
+                        project_input = QLineEdit()
+                        project_input.setPlaceholderText("Enter project name")
+                        self.hook_hover(project_input, "convert_project_name_input")
+                        layout.addWidget(QLabel("Project Name:"))
+                        layout.addWidget(project_input)
+                if instruction:
+                        instruction_input = QLineEdit()
+                        instruction_input.setPlaceholderText("Enter instruction file name")
+                        self.hook_hover(instruction_input, "convert_instruction_name_input")
+                        layout.addWidget(QLabel("Instruction File Name (Should be a short description of the types of sounds you edited):"))
+                        layout.addWidget(instruction_input)
+
+                taken = {str(name).replace("_", " ").lower() for name in taken}
+                rules = "may only contain letters, numbers, spaces, underscores (_), and dashes (-)."
+
+                def check():
+                        fields = [("Project name", project_input), ("Instruction file name", instruction_input)]
+                        for label, field in fields:
+                                if field is None:
+                                        continue
+                                name = field.text().strip()
+                                if not name:
+                                        QMessageBox.warning(dialog, "Missing Input", f"{label} must be filled.")
+                                        return
+                                if not is_valid_filename(name):
+                                        QMessageBox.critical(dialog, f"Invalid {label.title()}", f"{label} {rules}")
+                                        return
+                        if instruction_input is not None and instruction_input.text().strip().replace("_", " ").lower() in taken:
+                                QMessageBox.critical(dialog, "Invalid Instruction File Name",
+                                        "The project already has an instruction with that name.")
+                                return
+                        dialog.accept()
+
+                continue_button = QPushButton("Continue")
+                continue_button.setDefault(True)
+                continue_button.clicked.connect(check)
+                cancel_button = QPushButton("Cancel")
+                cancel_button.clicked.connect(dialog.reject)
+                row = QHBoxLayout()
+                row.addStretch(1)
+                row.addWidget(continue_button)
+                row.addWidget(cancel_button)
+                layout.addLayout(row)
+
+                if dialog.exec() != QDialog.Accepted:
+                        return None
+                return (project_input.text().strip() if project_input else "",
+                        instruction_input.text().strip() if instruction_input else "")
+
+        def _free_project_name(self, name):
+                """``name`` as a project folder name no project has yet: when it is taken
+                a number is added to the end (2, 3, 4...)."""
+                name = format_name(name)
+                if not os.path.isdir(self._project_dir(name)):
+                        return name
+                numbered = re.fullmatch(r"(.+)_(\d+)", name)
+                base, number = (numbered.group(1), int(numbered.group(2))) if numbered else (name, 1)
+                while True:
+                        number += 1
+                        if not os.path.isdir(self._project_dir(f"{base}_{number}")):
+                                return f"{base}_{number}"
+
         def open_modified_input_dialog(self):
                 dialog = QDialog(self)
                 dialog.setWindowTitle("Convert Modified")
 
                 layout = QVBoxLayout(dialog)
 
-                project_input = QLineEdit()
-                project_input.setPlaceholderText("Enter project name")
-                instruction_input = QLineEdit()
-                instruction_input.setPlaceholderText("Enter instruction file name")
-
-                include_demo = QCheckBox("Include Demo Folder")
                 submit_button = QPushButton("Submit WZSound")
                 submit_demo_button = QPushButton("Submit Demo Folder")
-                submit_demo_button.setEnabled(False)
-                self.hook_hover(project_input, "convert_project_name_input")
-                self.hook_hover(instruction_input, "convert_instruction_name_input")
-                self.hook_hover(include_demo, "convert_include_demo_checkbox")
+                continue_button = QPushButton("Continue")
+                continue_button.setEnabled(False)
                 self.hook_hover(submit_button, "convert_submit_button")
                 self.hook_hover(submit_demo_button, "convert_submit_demo_button")
+                self.hook_hover(continue_button, "convert_continue_button")
 
-                layout.addWidget(QLabel("Project Name:"))
-                layout.addWidget(project_input)
-                layout.addWidget(QLabel("Instruction File Name (Should be a short description of the types of sounds you edited):"))
-                layout.addWidget(instruction_input)
-                layout.addWidget(include_demo)
                 layout.addWidget(QLabel(
                         "Submit a WZSound file (SD or HD) that IS MODIFIED with sound effects already replaced in it. The version is detected automatically.\n"
-                        "A WZSound patched by this program names its project and instructions itself."))
+                        "If you also modified cutscene files, submit the demo folder that holds them. "
+                        "Without it the project starts with cutscene instructions disallowed."))
                 buttons = QHBoxLayout()
                 buttons.addWidget(submit_button)
                 buttons.addWidget(submit_demo_button)
@@ -1636,90 +1692,35 @@ class WZSPI_MainWindow(QMainWindow):
                 found_label.hide()
                 layout.addWidget(found_label)
 
+                row = QHBoxLayout()
+                row.addStretch(1)
+                row.addWidget(continue_button)
+                layout.addLayout(row)
+
                 submitted = {"wzsound": None, "demo": None, "info": None}
-
-                def names():
-                        """The project's name and the name for the new instruction, asking for
-                        whichever is still needed.  ``None`` when the user gives up.  No
-                        instruction name is needed when the WZSound lists only standard
-                        instructions."""
-                        info = submitted["info"]
-                        while True:
-                                project_name = ask_name(
-                                        dialog, "Project Name", "Enter a name for the project:", project_input.text())
-                                if project_name is None:
-                                        return None
-                                project_input.setText(project_name)
-                                if not os.path.isdir(self._project_dir(format_name(project_name))):
-                                        break
-                                # Easily met now that the name comes from the file: converting
-                                # empties the project's replacements.
-                                answer = QMessageBox.question(
-                                        dialog, "Project Exists",
-                                        f"A project named \"{format_name(project_name).replace('_', ' ')}\" already exists. "
-                                        "Converting replaces its instructions and its replaced sounds.\n\nReplace it?")
-                                if answer == QMessageBox.Yes:
-                                        break
-                                project_input.clear()       # asks for another name
-                        if info is not None and not info.has_custom:
-                                return project_name, ""
-                        instruction_file = ask_name(
-                                dialog, "Instruction File Name",
-                                "Enter a name for the instruction file.\n"
-                                "It should be a short description of the types of sounds you edited.",
-                                instruction_input.text(), taken=info.standard_names if info else ())
-                        if instruction_file is None:
-                                return None
-                        instruction_input.setText(instruction_file)
-                        return project_name, instruction_file
-
-                def update_buttons():
-                        submit_button.setEnabled(submitted["wzsound"] is None)
-                        submit_demo_button.setEnabled(include_demo.isChecked() and submitted["demo"] is None)
-
-                def submit(what, path):
-                        """Take one of the two things to convert; make the project once everything asked for is in."""
-                        submitted[what] = path
-                        include_demo.setEnabled(False)       # what is being converted is settled now
-                        update_buttons()
-                        if submitted["wzsound"] is None or (include_demo.isChecked() and submitted["demo"] is None):
-                                return
-                        chosen = names()
-                        if chosen is None:
-                                submitted[what] = None       # no name: this can be submitted again
-                                update_buttons()
-                                return
-                        project_name, instruction_file = chosen
-                        dialog.accept()
-                        print(f"Submitted project: {project_name}, instruction file: {instruction_file or '(none needed)'}")
-                        self.convert_modified(
-                                project_name, instruction_file, submitted["wzsound"], submitted["demo"], submitted["info"])
 
                 def on_submit_wzsound():
                         file_path, _ = QFileDialog.getOpenFileName(
                                 dialog, "Select Modified WZSound.brsar (SD or HD)", "", "BRSAR Files (*.brsar)")
                         if not file_path:
                                 return
+                        submitted["wzsound"] = file_path
                         # A WZSound patched by this program names its project and instructions.
                         info = submitted["info"] = project_info.read(file_path)
-                        instruction_input.setEnabled(True)
-                        instruction_input.setPlaceholderText("Enter instruction file name")
-                        found_label.hide()
-                        if info is not None:
-                                if is_valid_filename(info.name.strip()):
-                                        project_input.setText(info.name.strip())
+                        if info is None:
+                                found_label.setText(
+                                        "This WZSound does not say which project it came from: "
+                                        "you will be asked for a project name and an instruction file name.")
+                        else:
                                 listed = ", ".join(info.standard_names) or "none"
                                 found_label.setText(
                                         f"This {info.kind} WZSound was patched from the project \"{info.name}\" "
                                         f"(version {info.version}). Its standard instructions will be included: {listed}."
-                                        + (" Changed sounds they do not cover go into the new instruction file."
+                                        + (" You will be asked to name a new instruction file for the changed sounds they do not cover."
                                            if info.has_custom else ""))
-                                found_label.show()
-                                if not info.has_custom:
-                                        instruction_input.clear()
-                                        instruction_input.setEnabled(False)
-                                        instruction_input.setPlaceholderText("Not needed: the WZSound lists its instructions")
-                        submit("wzsound", file_path)
+                        found_label.show()
+                        submit_button.setEnabled(False)
+                        continue_button.setEnabled(True)
 
                 def on_submit_demo():
                         folder = QFileDialog.getExistingDirectory(
@@ -1729,11 +1730,34 @@ class WZSPI_MainWindow(QMainWindow):
                         if not any(name.lower().endswith(".brsar") for name in os.listdir(folder)):
                                 QMessageBox.information(dialog, "No Files Found", "No .brsar files were found in that folder.")
                                 return
-                        submit("demo", folder)
+                        submitted["demo"] = folder
+                        submit_demo_button.setEnabled(False)
 
-                include_demo.toggled.connect(submit_demo_button.setEnabled)
+                def on_continue():
+                        info = submitted["info"]
+                        # The file's own project name is used as it is; names are only asked
+                        # for when the file does not give them.
+                        project_name = info.name.strip() if info is not None else ""
+                        if not is_valid_filename(project_name):
+                                project_name = ""
+                        needs_instruction = info is None or info.has_custom
+                        instruction_file = ""
+                        if not project_name or needs_instruction:
+                                names = self._ask_convert_names(
+                                        dialog, project=not project_name, instruction=needs_instruction,
+                                        taken=info.standard_names if info else ())
+                                if names is None:
+                                        return
+                                project_name, instruction_file = names[0] or project_name, names[1]
+                        project_name = self._free_project_name(project_name)
+                        dialog.accept()
+                        print(f"Submitted project: {project_name}, instruction file: {instruction_file or '(none needed)'}")
+                        self.convert_modified(
+                                project_name, instruction_file, submitted["wzsound"], submitted["demo"], submitted["info"])
+
                 submit_button.clicked.connect(on_submit_wzsound)
                 submit_demo_button.clicked.connect(on_submit_demo)
+                continue_button.clicked.connect(on_continue)
 
                 dialog.exec()
 
