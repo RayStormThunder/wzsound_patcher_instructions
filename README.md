@@ -3,7 +3,7 @@
 The WZSound Patcher Instruction program is a program design to make the modification of .brsar files, more specifically WZSound.brsar, much easier to do.
 This program is intended to be useful for SSRando by making the patching of the file easier and faster. 
 This program can be used to patch WZSound files for both SD and HD (If you have both WZSound files from their respective games.)
-It also creates a patch instruction folder for SD which creates a folder of all the rwav files you want to modify along with a file explaining where those rwavs should be patched.
+A project is a folder of WAV files: the original sounds you picked and the replacements you gave them.
 
 
 # The following is the steps of how the program operates:
@@ -22,15 +22,15 @@ It also creates a patch instruction folder for SD which creates a folder of all 
         3. A sound that exists in several places is listed once; ticking it is enough, because patching replaces every copy.
     c. Instruction files can be created and shared with others.
 
-3. Create a project BRWSD.
-    a. A project BRWSD file is a BRWSD file with every RWAV file you want to modify in it.
-    b. BRWSD can be modified by BrawlCrate and saved (unlike .brsar files), which makes working on it easy.
+3. Set up the project and replace sounds.
+    a. "Setup Project" decodes every sound the instruction files select to a WAV in the project's `OriginalWavs` folder and lists them.
+    b. "Replace" takes any sound file, lets you keep all or part of it, and saves it as a WAV with the same name in `ModifiedWavs`. That WAV is the replacement; nothing else is stored.
 
 4. Patch to SD WZSound.
-    a. The sounds are patched at the positions recorded in the `Data` sound table (no searching of the file, no intermediate patch folder). Every identical copy of a sound (its `duplicates`) is patched too. The file is rebuilt around the new data, so a replacement can be larger or smaller than the original.
+    a. Each replacement WAV is encoded to an ADPCM RWAV while patching and written at the positions recorded in the `Data` sound table (no searching of the file, no intermediate patch folder). Every identical copy of a sound (its `duplicates`) is patched too. The file is rebuilt around the new data, so a replacement can be larger or smaller than the original.
 
 5. Patch to HD WZSound.
-    a. The same modified RWAVs are patched into the HD WZSound using the HD positions from the same table, so HD patching only needs the HD WZSound (and HD demo files) — it does not require the SD files.
+    a. The same replacements are patched into the HD WZSound using the HD positions from the same table, so HD patching only needs the HD WZSound (and HD demo files) — it does not require the SD files.
 
 ## Notes on instruction files
 

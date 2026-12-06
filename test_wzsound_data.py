@@ -341,6 +341,70 @@ def test_instruction_editor():
         print("INSTRUCTION EDITOR TESTS PASSED")
 
 
+def test_patch_encodes_replacements_from_wavs():
+    """Patching reads ModifiedWavs directly: project sounds with a WAV are encoded and
+    written to every copy, leftover and unreadable WAVs are left out."""
+    import io
+    import json
+    import wave
+
+    import brsar_edit as be
+    import rwav_converter as rc
+    import wav_project as wp
+    from test_brsar_edit import _fake_brsar, _fake_rwav
+
+    def wav(frames):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(22050)
+            out.writeframes(b"".join(struct.pack("<h", (i * 53) % 1500 - 750) for i in range(frames)))
+        return buf.getvalue()
+
+    sounds = [_fake_rwav(0x40, 1), _fake_rwav(0x40, 1), _fake_rwav(0x40, 2), _fake_rwav(0x40, 3)]
+    with tempfile.TemporaryDirectory() as root:
+        source = os.path.join(root, "WZSound.brsar")
+        with open(source, "wb") as f:
+            f.write(_fake_brsar([[sounds[0:2]], [sounds[2:4]]]))
+        refs = be.BrsarReader(source).all_rwavs()
+        at = [ref.abs_offset for ref in refs]
+        _use_tables(root, {
+            0: _entry("A", "rwsd", (1, 1), 7, (0, 0), sd=(at[0], sounds[0]), duplicates=[1]),
+            1: _entry(None, "rbnk", (2, 2), 9, (4, 4), sd=(at[1], sounds[1]), duplicates=[0]),
+            2: _entry("B", "rwsd", (1, 1), 7, (1, 1), sd=(at[2], sounds[2])),
+            3: _entry("C", "rwsd", (1, 1), 7, (2, 2), sd=(at[3], sounds[3])),
+        })
+        key = lambda audio: {"kind": "wz", "wzprogram_index": 7, "rwav_audio_number": audio}
+        project = os.path.join(root, "Project")
+        os.makedirs(os.path.join(project, wp.ORIGINAL_DIR))
+        os.makedirs(os.path.join(project, wp.MODIFIED_DIR))
+        with open(os.path.join(project, wp.ORIGINAL_DIR, wd.MANIFEST_NAME), "w", encoding="utf-8") as f:
+            json.dump({"a.wav": [key(0)], "b.wav": [key(1)], "c.wav": [key(2)]}, f)
+        replacement = wav(700)
+        for name, data in (("a.wav", replacement), ("b.wav", b"not a wav"), ("gone.wav", wav(50))):
+            with open(os.path.join(project, wp.MODIFIED_DIR, name), "wb") as f:
+                f.write(data)
+
+        assert sorted(wp.replaced_sounds(project)) == ["a.wav", "b.wav"]
+        out = os.path.join(root, "out", "WZSound.brsar")
+        summary = wp.patch_project("SD", project, source, None, out)
+        assert summary["patched"] == 1 and summary["locations"] == 2 and summary["failed"] == ["b.wav"], summary
+
+        encoded = rc.wav_bytes_to_rwav(replacement)
+        with open(out, "rb") as f:
+            data = f.read()
+        patched = [data[ref.abs_offset:ref.abs_offset + ref.size] for ref in be.BrsarReader(out).all_rwavs()]
+        assert patched[0][:len(encoded)] == encoded and patched[1][:len(encoded)] == encoded   # A and its copy
+        assert patched[2] == sounds[2] and patched[3] == sounds[3]
+
+        # A cancelled patch writes nothing.
+        cancelled = os.path.join(root, "cancelled", "WZSound.brsar")
+        wp.patch_project("SD", project, source, None, cancelled, cancel={"cancelled": True})
+        assert not os.path.exists(cancelled)
+        print("PATCH FROM WAVS TESTS PASSED")
+
+
 def test_convert_scan_on_rebuilt_files():
     """The change scan must follow sounds that moved in a rebuilt file and must
     not report sounds that were only re-encoded (a size-reduced file)."""
@@ -407,4 +471,5 @@ if __name__ == "__main__":
     test_hd_numbering_and_hd_only_sounds()
     test_convert_keeps_one_file_per_game_sound()
     test_instruction_editor()
+    test_patch_encodes_replacements_from_wavs()
     test_convert_scan_on_rebuilt_files()

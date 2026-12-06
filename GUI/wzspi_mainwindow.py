@@ -1714,8 +1714,6 @@ class WZSPI_MainWindow(QMainWindow):
                         progress_cb=cb, cancel=cancel_flag,
                 )
                 self._write_project_version(project_dir, original_version)
-                # Create the patch instruction files automatically for the project.
-                wp.write_patch_instructions(project_dir)
 
                 progress_dialog.close()
 
@@ -1959,8 +1957,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.patch_hd_wzsound(self.working_directory, self.project_name)
 
         def patch_hd_wzsound(self, working_directory, project_name):
-                # Write the pre-encoded ADPCM rwavs into a copy of WZSoundHD using
-                # the HD instruction file (independent of the SD files).
+                # Patch a copy of the HD WZSound with the project's replacements
+                # (independent of the SD files).
                 project_dir = os.path.join(working_directory, "Projects", project_name)
 
                 # When "Reduce HD Output" is on, patch the size-reduced HD files.
@@ -1981,7 +1979,7 @@ class WZSPI_MainWindow(QMainWindow):
                                 f"HD WZSound not found:\n{hd_wzsound}")
                         return
 
-                if not wp.load_modified_manifest(project_dir):
+                if not wp.replaced_sounds(project_dir):
                         QMessageBox.warning(self, "No Replaced Sounds",
                                 "Replace at least one sound before patching.")
                         return
@@ -2003,7 +2001,7 @@ class WZSPI_MainWindow(QMainWindow):
                         QApplication.processEvents()
 
                 if use_reduced:
-                        wp.patch_reduced_hd(
+                        summary = wp.patch_reduced_hd(
                                 project_dir,
                                 wp.wzsound_source_path(working_directory, "HD"),
                                 hd_wzsound,
@@ -2015,7 +2013,7 @@ class WZSPI_MainWindow(QMainWindow):
                                 cancel=cancel_flag,
                         )
                 else:
-                        wp.patch_from_instructions_anysize(
+                        summary = wp.patch_project(
                                 "HD",
                                 project_dir,
                                 hd_wzsound,
@@ -2026,7 +2024,12 @@ class WZSPI_MainWindow(QMainWindow):
                                 cancel=cancel_flag,
                         )
 
+                # Capture the real cancel state before close() (closeEvent emits cancelled).
+                was_cancelled = cancel_flag.get("cancelled")
                 progress_dialog.close()
+                if was_cancelled:
+                        return
+                self._report_unencodable(summary)
                 self.show_confirmation_hd()
 
 
@@ -2062,6 +2065,7 @@ class WZSPI_MainWindow(QMainWindow):
                 was_cancelled = cancel_flag.get("cancelled")
                 progress_dialog.close()
                 if completed:
+                        self._report_unencodable(completed)
                         self.show_confirmation()
                 elif not was_cancelled:
                         QMessageBox.warning(
@@ -2070,6 +2074,16 @@ class WZSPI_MainWindow(QMainWindow):
                                 "Could not apply the SD patch.\n\n"
                                 "Make sure you have replaced at least one sound, then try again.",
                         )
+
+        def _report_unencodable(self, summary):
+                """Tell the user about replacements the patch had to leave out."""
+                failed = summary.get("failed") or []
+                if not failed:
+                        return
+                shown = "\n".join(failed[:15]) + (f"\n... and {len(failed) - 15} more" if len(failed) > 15 else "")
+                QMessageBox.warning(self, "Some Replacements Were Skipped",
+                        "These replacements could not be encoded and were left out of the patch "
+                        "(a replacement must be a 16-bit PCM WAV):\n\n" + shown)
 
         def show_confirmation(self):
             msg_box = QMessageBox(self)
@@ -2383,8 +2397,6 @@ class WZSPI_MainWindow(QMainWindow):
                 wp.build_original_wavs(version, instructions, wzsound_path, demo_dir, out_folder,
                                        progress_cb=cb, cancel=cancel_flag)
                 self._write_project_version(project_dir, version)
-                # Refresh enabled/disabled flags in the patch instruction files.
-                wp.write_patch_instructions(project_dir)
 
         def _write_project_version(self, project_dir, version):
                 try:
@@ -2653,7 +2665,6 @@ class WZSPI_MainWindow(QMainWindow):
                 self._row_group.addButton(btn)
                 self._row_buttons.setdefault(filename, []).append(btn)
                 self._row_meta.setdefault(filename, {
-                        "original_size": row["original_size"],
                         "orig_path": os.path.join(self._original_dir, filename),
                         "mod_path": mod_path,
                         "keys": self._manifest[filename],
@@ -2757,9 +2768,7 @@ class WZSPI_MainWindow(QMainWindow):
                 if not self.selected_filename:
                         return
                 filename = self.selected_filename
-                stem = os.path.splitext(filename)[0]
                 meta = self._row_meta[filename]
-                keys = meta["keys"]
 
                 file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement sound", "", SOUND_FILE_FILTER)
                 if not file_path:
@@ -2783,15 +2792,8 @@ class WZSPI_MainWindow(QMainWindow):
                         return
                 wav_bytes = dialog.result_wav
 
-                try:
-                        rwav_bytes = rwav_converter.wav_bytes_to_rwav(wav_bytes)
-                except Exception as e:
-                        QMessageBox.critical(self, "Unreadable Sound",
-                                f"Could not encode that sound:\n{e}")
-                        return
-
-                # Any size is allowed: the patch rebuilds the WZSound to fit.
-
+                # The WAV is all a replacement is: it is encoded when patching, and
+                # the patch rebuilds the WZSound to fit, so any size is allowed.
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
                 modified_dir = os.path.join(project_dir, wp.MODIFIED_DIR)
                 os.makedirs(modified_dir, exist_ok=True)
@@ -2799,10 +2801,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.media_player.stop()
                 self.media_player.setSource(QUrl())
                 try:
-                        # The WAV (for playback) and the pre-encoded ADPCM rwav (for patching).
                         with open(meta["mod_path"], "wb") as f:
                                 f.write(wav_bytes)
-                        wp.save_modified_rwav(project_dir, stem, keys, rwav_bytes)
                 except Exception as e:
                         QMessageBox.critical(self, "Error", f"Failed to save replacement:\n{e}")
                         self._load_media(autoplay=False)
@@ -2927,11 +2927,9 @@ class WZSPI_MainWindow(QMainWindow):
                         sd_wzsound_path = os.path.join(working_directory, "Projects", project_name, "ModifiedWZSoundSD", "WZSound.brsar")
 
                         # Existence checks
-                        sounds_exist = bool(wd.load_manifest(original_dir))
-                        rwav_dir = os.path.join(working_directory, "Projects", project_name, wp.MODIFIED_RWAV_DIR)
-                        has_modified = os.path.isdir(rwav_dir) and any(
-                                f.lower().endswith(".rwav") for f in os.listdir(rwav_dir)
-                        )
+                        manifest = wd.load_manifest(original_dir)
+                        sounds_exist = bool(manifest)
+                        has_modified = bool(wp.replaced_sounds(os.path.dirname(original_dir), manifest))
                         hd_exists = os.path.exists(hd_wzsound_path)
                         sd_exists = os.path.exists(sd_wzsound_path)
 

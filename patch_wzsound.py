@@ -6,12 +6,10 @@ import wav_project as wp
 
 
 def apply_wzsound_patch(working_directory, project_name, progress_ui=None, cancel_flag=None):
-	"""Apply the SD patch using the pre-encoded ModifiedRwavs + instruction file.
+	"""Apply the project's replacements to a copy of the SD WZSound (and demo files).
 
-	Each enabled sound's ADPCM rwav is written at every byte location listed for
-	SD in ``ModifiedRwavs/patch_instructions_SD.txt``.
+	Returns the patch summary, or ``False`` when nothing was patched.
 	"""
-	programdata_dir = os.path.join(working_directory, "ProgramData")
 	source_wzsound = wp.wzsound_source_path(working_directory, "SD")
 	demo_dir = wp.demo_source_dir(working_directory, "SD")
 
@@ -25,13 +23,13 @@ def apply_wzsound_patch(working_directory, project_name, progress_ui=None, cance
 		print(f"[ERROR] Missing source file: {source_wzsound}")
 		return False
 
-	if not wp.load_modified_manifest(project_dir):
+	if not wp.replaced_sounds(project_dir):
 		print("[ERROR] No replaced sounds found.")
 		return False
 
 	os.makedirs(target_root, exist_ok=True)
 
-	summary = wp.patch_from_instructions_anysize(
+	summary = wp.patch_project(
 		"SD",
 		project_dir,
 		source_wzsound,
@@ -48,7 +46,7 @@ def apply_wzsound_patch(working_directory, project_name, progress_ui=None, cance
 
 	print(f"[SUCCESS] SD patch applied: {summary['patched']} sound(s) at "
 		  f"{summary['locations']} location(s). Output:\n{target_root}")
-	return True
+	return summary
 
 
 def _progress_callback(progress_ui):

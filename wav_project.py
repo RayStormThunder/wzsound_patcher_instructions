@@ -4,11 +4,10 @@ Replaces the old BRWSD / UnmodifiedRwavs workflow:
 
 * ``build_original_wavs`` decodes every selected sound to a 16-bit PCM ``.wav``
   (``OriginalWavs/``) and writes the stable-key manifest.
-* The user replaces individual sounds by dropping ``.wav`` files into
-  ``ModifiedWavs/`` (same filename).
-* ``patch_from_wavs`` re-encodes each modified ``.wav`` to DSP-ADPCM RWAV and
-  writes it at the sound's byte offset(s) (SD or HD), skipping anything that no
-  longer fits the original slot.
+* A sound is replaced by a ``.wav`` of the same name in ``ModifiedWavs/``.
+* ``patch_project`` / ``patch_reduced_hd`` encode each replacement to DSP-ADPCM
+  RWAV while patching and rebuild the files around the new data (SD or HD), so
+  a replacement can be any size.
 
 Naming matches the old scheme but with a ``.wav`` extension, e.g.
 ``Audio_0005_0001.wav`` or ``Demo03_02_00_0007.wav``.
@@ -24,8 +23,6 @@ import wzsound_data as wd
 
 ORIGINAL_DIR = "OriginalWavs"
 MODIFIED_DIR = "ModifiedWavs"
-MODIFIED_RWAV_DIR = "ModifiedRwavs"
-MODIFIED_MANIFEST = "_modified_manifest.json"
 INDEX_DIR = "Indexes"
 INDEX_HD_SUBDIR = "Index_HD"
 DEMO_DIR = "Demo"
@@ -59,14 +56,6 @@ def reduced_hd_wzsound_path(working_directory):
 def reduced_hd_demo_dir(working_directory):
     """Size-reduced (PCM->ADPCM) copies of the HD demo/cutscene files."""
     return os.path.join(working_directory, PROGRAMDATA_DIR, "demoHDsmall")
-
-
-def instructions_filename(version: str) -> str:
-    return f"patch_instructions_{version}.txt"
-
-
-def stem_of(filename: str) -> str:
-    return os.path.splitext(filename)[0]
 
 
 def _clear_index_root(root, keep_hd_subdir=False):
@@ -490,15 +479,6 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
     return manifest
 
 
-def original_slot_size(version, keys) -> int:
-    """Largest original RWAV byte size among the keys' resolved ids."""
-    best = 0
-    for key in keys:
-        for _sid, entry in wd.resolve_key_ids(version, key):
-            best = max(best, int(entry.get("rwav_size") or 0))
-    return best
-
-
 def sound_display_name(version, keys) -> str:
     """Human label for a row, built from the representative stable key."""
     if not keys:
@@ -542,7 +522,6 @@ def rows(manifest, version):
             "filename": filename,
             "display_name": sound_display_name(version, keys),
             "compact_name": sound_compact_name(version, keys),
-            "original_size": original_slot_size(version, keys),
         })
     return result
 
@@ -569,12 +548,6 @@ def filenames_for_instructions(version, instructions, manifest):
             seen.add(filename)
             result.append(filename)
     return result
-
-
-def encoded_rwav_size(wav_path: str) -> int:
-    """Size (bytes) of the ADPCM RWAV the given WAV would encode to."""
-    with open(wav_path, "rb") as handle:
-        return len(rwav_converter.wav_bytes_to_rwav(handle.read()))
 
 
 def _seed_entry(version, key):
@@ -642,22 +615,6 @@ def build_modified_wavs(version, manifest, source_path, demo_dir, out_folder,
 
         if progress_cb:
             progress_cb(index + 1, total, filename)
-
-
-def patch_from_wavs(version, modified_folder, manifest, wzsound_path, demo_dir,
-                    out_wzsound, out_demo_dir=None, progress_cb=None, cancel=None):
-    """Encode each modified WAV to ADPCM RWAV and patch it into ``version``."""
-    return wd.patch_version(
-        version,
-        modified_folder,
-        manifest,
-        wzsound_path,
-        demo_dir,
-        out_wzsound,
-        out_demo_dir=out_demo_dir,
-        progress_cb=progress_cb,
-        cancel=cancel,
-    )
 
 
 # A re-encode of the same audio scores well above this against the original
@@ -739,54 +696,12 @@ def build_converted_project(import_version, original_version, instructions,
     with open(os.path.join(original_dir, wd.MANIFEST_NAME), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2)
 
-    # Pre-encode the imported edits (that fit SD) into ModifiedRwavs + instructions.
-    project_dir = os.path.dirname(original_dir)
-    encode_fitting_modified(project_dir, progress_cb=progress_cb, cancel=cancel)
-
     return manifest
 
 
 # --------------------------------------------------------------------------- #
-# ModifiedRwavs: pre-encoded ADPCM + per-version patch-instruction files       #
+# Patching                                                                     #
 # --------------------------------------------------------------------------- #
-
-def _align32(value: int) -> int:
-    return (value + 31) // 32 * 32
-
-
-def estimate_adpcm_rwav_size(num_samples: int, channels: int) -> int:
-    """Byte size of the ADPCM RWAV built for ``num_samples`` x ``channels``.
-
-    Matches the layout produced by ``rwav_converter.build_rwav``.
-    """
-    info_content = 0x1C + 4 * channels + 0x1C * channels + 0x30 * channels
-    data_off = _align32(0x20 + 8 + info_content)
-    frames = (num_samples + 13) // 14 if num_samples > 0 else 0
-    data_content = channels * frames * 8
-    data_length = _align32(8 + data_content)
-    return data_off + data_length
-
-
-def max_samples_for_size(target_size: int, channels: int) -> int:
-    """Largest sample count whose ADPCM RWAV fits within ``target_size``."""
-    if channels <= 0 or target_size <= 0:
-        return 0
-    lo, hi = 0, 1
-    while estimate_adpcm_rwav_size(hi, channels) <= target_size and hi < 10 ** 8:
-        hi *= 2
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if estimate_adpcm_rwav_size(mid, channels) <= target_size:
-            lo = mid
-        else:
-            hi = mid - 1
-    return lo
-
-
-def sd_slot_size(keys) -> int:
-    """Original slot size in SD (the version the size check always uses)."""
-    return original_slot_size("SD", keys)
-
 
 def _resolve_targets(version, keys):
     """Return ``[(target, offset, size)]`` for every id (and hash-match) of the
@@ -800,244 +715,55 @@ def _resolve_targets(version, keys):
     return [seen[k] for k in sorted(seen, key=lambda t: (t[0] or "", t[1]))]
 
 
-def _modified_rwav_dir(project_dir):
-    return os.path.join(project_dir, MODIFIED_RWAV_DIR)
+def replaced_sounds(project_dir, manifest=None):
+    """``{filename: keys}`` of the project sounds that have a replacement.
 
-
-def load_modified_manifest(project_dir):
-    path = os.path.join(_modified_rwav_dir(project_dir), MODIFIED_MANIFEST)
-    if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as handle:
-            return json.load(handle)
-    return {}
-
-
-def save_modified_manifest(project_dir, data):
-    folder = _modified_rwav_dir(project_dir)
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, MODIFIED_MANIFEST), "w", encoding="utf-8") as handle:
-        json.dump(data, handle, indent=2)
-
-
-def save_modified_rwav(project_dir, stem, keys, rwav_bytes):
-    """Store a pre-encoded ADPCM rwav + remember its stable keys, then refresh
-    the instruction files."""
-    _put_modified_rwav(project_dir, stem, rwav_bytes)
-    manifest = load_modified_manifest(project_dir)
-    manifest[stem] = keys
-    save_modified_manifest(project_dir, manifest)
-    write_patch_instructions(project_dir)
-
-
-def _put_modified_rwav(project_dir, stem, rwav_bytes):
-    folder = _modified_rwav_dir(project_dir)
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, stem + ".rwav"), "wb") as handle:
-        handle.write(rwav_bytes)
-
-
-def encode_fitting_modified(project_dir, progress_cb=None, cancel=None):
-    """Pre-encode every ``ModifiedWavs`` sound into ``ModifiedRwavs`` (used after
-    converting a project).  Any size is kept -- the patch rebuilds the WZSound to
-    fit, so oversize sounds no longer need trimming."""
-    modified_dir = os.path.join(project_dir, MODIFIED_DIR)
-    original = wd.load_manifest(os.path.join(project_dir, ORIGINAL_DIR))
-    manifest = load_modified_manifest(project_dir)
-
-    files = [f for f in os.listdir(modified_dir) if f.lower().endswith(".wav")] \
-        if os.path.isdir(modified_dir) else []
-    total = len(files) or 1
-    for index, filename in enumerate(sorted(files)):
-        if cancel and cancel.get("cancelled"):
-            break
-        keys = original.get(filename)
-        if not keys:
-            continue
-        try:
-            with open(os.path.join(modified_dir, filename), "rb") as handle:
-                rwav = rwav_converter.wav_bytes_to_rwav(handle.read())
-        except Exception:
-            continue
-        _put_modified_rwav(project_dir, stem_of(filename), rwav)
-        manifest[stem_of(filename)] = keys
-        if progress_cb:
-            progress_cb(index + 1, total, stem_of(filename))
-
-    save_modified_manifest(project_dir, manifest)
-    write_patch_instructions(project_dir)
-
-
-def active_stems(project_dir):
-    """Stems that are part of the project's currently-selected sounds."""
-    original = wd.load_manifest(os.path.join(project_dir, ORIGINAL_DIR))
-    return {stem_of(name) for name in original}
-
-
-def write_patch_instructions(project_dir):
-    """(Re)generate ``patch_instructions_SD.txt`` and ``patch_instructions_HD.txt``.
-
-    Each replaced sound lists its target byte locations; it is marked
-    ``disabled`` (data kept, not patched) when it is no longer part of the
-    project's selected sounds, and ``enabled`` again once it is re-added.
+    A replacement is a WAV in ``ModifiedWavs`` with the project sound's name.
+    WAVs left there by sounds that are no longer part of the project are ignored
+    (and count again once the sound is added back).
     """
-    folder = _modified_rwav_dir(project_dir)
-    manifest = load_modified_manifest(project_dir)
-    if not os.path.isdir(folder) and not manifest:
-        return
-    os.makedirs(folder, exist_ok=True)
-    active = active_stems(project_dir)
-
-    for version in ("SD", "HD"):
-        lines = []
-        for stem in sorted(manifest):
-            keys = manifest[stem]
-            has_rwav = os.path.isfile(os.path.join(folder, stem + ".rwav"))
-            enabled = has_rwav and stem in active
-            lines.append(f"{stem}:{'enabled' if enabled else 'disabled'}")
-            for target, offset, _size in _resolve_targets(version, keys):
-                if target:
-                    lines.append(f"\t{target} 0x{offset:X}")
-                else:
-                    lines.append(f"\t0x{offset:X}")
-        with open(os.path.join(folder, instructions_filename(version)), "w", encoding="utf-8") as handle:
-            handle.write("\n".join(lines) + ("\n" if lines else ""))
-
-
-def read_patch_instructions(project_dir, version):
-    """Parse an instruction file into ``{stem: {"enabled": bool, "locations": [(target, offset)]}}``."""
-    path = os.path.join(_modified_rwav_dir(project_dir), instructions_filename(version))
-    result = {}
-    if not os.path.isfile(path):
-        return result
-    current = None
-    with open(path, "r", encoding="utf-8") as handle:
-        for raw in handle:
-            line = raw.rstrip("\n")
-            if not line.strip():
-                continue
-            if not line.startswith((" ", "\t")):
-                name, _, flag = line.partition(":")
-                current = name.strip()
-                result[current] = {"enabled": flag.strip() == "enabled", "locations": []}
-            elif current is not None:
-                parts = line.strip().split()
-                if len(parts) == 2:
-                    result[current]["locations"].append((parts[0], int(parts[1], 16)))
-                elif parts:
-                    result[current]["locations"].append((None, int(parts[0], 16)))
-    return result
-
-
-def patch_from_instructions(version, project_dir, wzsound_path, demo_dir,
-                            out_wzsound, out_demo_dir=None, progress_cb=None, cancel=None):
-    """Patch ``version`` using the pre-encoded ModifiedRwavs + instruction file.
-
-    Only ``enabled`` entries are written.  Offsets/sizes are resolved from the
-    modified manifest so each copy is zero-padded to its original slot.
-    """
-    manifest = load_modified_manifest(project_dir)
-    instructions = read_patch_instructions(project_dir, version)
-    folder = _modified_rwav_dir(project_dir)
-
-    enabled = [
-        stem for stem, info in instructions.items()
-        if info.get("enabled") and os.path.isfile(os.path.join(folder, stem + ".rwav"))
-    ]
-
-    wz_data = None
-    if wzsound_path and os.path.isfile(wzsound_path):
-        with open(wzsound_path, "rb") as handle:
-            wz_data = bytearray(handle.read())
-
-    demo_data = {}
-    demo_changed = set()
-
-    def demo_buffer(name):
-        if name not in demo_data:
-            path = os.path.join(demo_dir, name + ".brsar") if demo_dir else None
-            if path and os.path.isfile(path):
-                with open(path, "rb") as handle:
-                    demo_data[name] = bytearray(handle.read())
-            else:
-                demo_data[name] = None
-        return demo_data[name]
-
-    summary = {"patched": 0, "locations": 0, "too_big": []}
-    total = len(enabled) or 1
-
-    for index, stem in enumerate(sorted(enabled)):
-        if cancel and cancel.get("cancelled"):
-            break
-        with open(os.path.join(folder, stem + ".rwav"), "rb") as handle:
-            rwav = handle.read()
-
-        wrote = False
-        for target, offset, size in _resolve_targets(version, manifest.get(stem, [])):
-            buffer = demo_buffer(target) if target else wz_data
-            if buffer is None or offset + size > len(buffer):
-                continue
-            if len(rwav) > size:
-                if stem not in summary["too_big"]:
-                    summary["too_big"].append(stem)
-                continue
-            buffer[offset:offset + len(rwav)] = rwav
-            if size > len(rwav):
-                buffer[offset + len(rwav):offset + size] = b"\x00" * (size - len(rwav))
-            summary["locations"] += 1
-            wrote = True
-            if target:
-                demo_changed.add(target)
-        if wrote:
-            summary["patched"] += 1
-        if progress_cb:
-            progress_cb(index + 1, total, stem)
-
-    if wz_data is not None and out_wzsound:
-        os.makedirs(os.path.dirname(out_wzsound), exist_ok=True)
-        with open(out_wzsound, "wb") as handle:
-            handle.write(wz_data)
-    if out_demo_dir and demo_changed:
-        os.makedirs(out_demo_dir, exist_ok=True)
-        for name in sorted(demo_changed):
-            buffer = demo_data.get(name)
-            if buffer is not None:
-                with open(os.path.join(out_demo_dir, name + ".brsar"), "wb") as handle:
-                    handle.write(buffer)
-
-    return summary
+    if manifest is None:
+        manifest = wd.load_manifest(os.path.join(project_dir, ORIGINAL_DIR))
+    try:
+        present = set(os.listdir(os.path.join(project_dir, MODIFIED_DIR)))
+    except OSError:
+        return {}
+    return {filename: keys for filename, keys in manifest.items() if filename in present}
 
 
 def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzsound,
                       out_demo_dir=None, wz_offsets=None, demo_offsets=None,
                       progress_cb=None, cancel=None):
-    """Apply every enabled replacement by rebuilding the archives, so a sound may
-    be any size.  Used for the WZSound and for the demo/cutscene files.
+    """Encode every replacement and apply it by rebuilding the archives, so a
+    sound may be any size.  Used for the WZSound and for the demo/cutscene files.
 
     ``wz_offsets`` / ``demo_offsets(name)`` translate table offsets to positions
     in a source whose data has shifted (the reduced HD files); ``None`` means
     the source is an unmodified file and the table offsets apply as they are.
+
+    Returns a summary; ``failed`` lists replacements that could not be encoded.
+    Nothing is written when the patch is cancelled.
     """
     import brsar_edit as be
 
-    manifest = load_modified_manifest(project_dir)
-    instructions = read_patch_instructions(project_dir, version)
-    folder = _modified_rwav_dir(project_dir)
-    enabled = [
-        stem for stem, info in instructions.items()
-        if info.get("enabled") and os.path.isfile(os.path.join(folder, stem + ".rwav"))
-    ]
-
-    summary = {"patched": 0, "locations": 0, "missing": 0}
+    replaced = replaced_sounds(project_dir)
+    modified_dir = os.path.join(project_dir, MODIFIED_DIR)
+    summary = {"patched": 0, "locations": 0, "missing": 0, "failed": []}
     wz_replacements = {}
     demo_replacements = {}   # demo name -> {offset: rwav}
 
-    for stem in sorted(enabled):
+    total = len(replaced)
+    for index, filename in enumerate(sorted(replaced)):
         if cancel and cancel.get("cancelled"):
-            break
-        with open(os.path.join(folder, stem + ".rwav"), "rb") as handle:
-            rwav = handle.read()
+            return summary
+        try:
+            with open(os.path.join(modified_dir, filename), "rb") as handle:
+                rwav = rwav_converter.wav_bytes_to_rwav(handle.read())
+        except Exception:
+            summary["failed"].append(filename)
+            continue
         wrote = False
-        for target, offset, _size in _resolve_targets(version, manifest.get(stem, [])):
+        for target, offset, _size in _resolve_targets(version, replaced[filename]):
             if target is None:
                 real = offset if wz_offsets is None else wz_offsets.get(offset)
                 if real is None:
@@ -1052,13 +778,19 @@ def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzso
             wrote = True
         if wrote:
             summary["patched"] += 1
+        # Encoding is the first half of the progress, rebuilding the second.
+        if progress_cb:
+            progress_cb(index + 1, total * 2, f"Encoding {filename}")
+
+    if cancel and cancel.get("cancelled"):
+        return summary
 
     if wz_source and os.path.isfile(wz_source) and out_wzsound:
         os.makedirs(os.path.dirname(out_wzsound), exist_ok=True)
         if wz_replacements:
             def cb(done, total):
                 if progress_cb:
-                    progress_cb(done, total, "Rebuilding WZSound")
+                    progress_cb(total + done, total * 2, "Rebuilding WZSound")
             summary["missing"] += len(be.rebuild_with_replacement(
                 wz_source, out_wzsound, wz_replacements, progress_cb=cb, ignore_missing=True))
         else:
@@ -1078,9 +810,9 @@ def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzso
     return summary
 
 
-def patch_from_instructions_anysize(version, project_dir, wzsound_path, demo_dir,
-                                    out_wzsound, out_demo_dir=None, progress_cb=None, cancel=None):
-    """Patch unmodified ``version`` files; replacements may be any size."""
+def patch_project(version, project_dir, wzsound_path, demo_dir,
+                  out_wzsound, out_demo_dir=None, progress_cb=None, cancel=None):
+    """Patch unmodified ``version`` files with the project's replacements."""
     return _patch_by_rebuild(version, project_dir, wzsound_path, demo_dir, out_wzsound,
                              out_demo_dir=out_demo_dir, progress_cb=progress_cb, cancel=cancel)
 
