@@ -11,7 +11,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
 1. Create a Project.
     a. A project folder can be created by either creating a new project or converting a previously modified WZSound.
     b. Creating a new project just creates a folder with the name you give it, to store all future changes.
-    c. Converting a project will ask for a modified WZSound (SD or HD — the version is read from the file's header). It detects which sounds changed by comparing each sound's hash with the hashes stored for it in the data table (SD, HD and reduced HD), so no original copy is needed, and builds a project from them.
+    c. Converting a project will ask for a modified WZSound (SD or HD — the version is read from the file's header). It detects which sounds changed by comparing each sound's hash with the hashes stored for it in the data table (SD, HD and reduced HD), so no original copy is needed, and builds a project from them. With "Include Demo Folder" ticked it also asks for the folder of modified cutscene (demo) files and does the same for them.
     d. You can load any of your projects.
 
 2. Select instruction files to get the sounds you want to edit.

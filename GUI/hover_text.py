@@ -448,10 +448,24 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "convert_include_demo_checkbox": """
+                <div style='font-size:14pt;'>Include Demo Folder<br></div>
+                <div>
+                        The "Include Demo Folder" checkbox in the "Convert Modified" window.
+                </div>
+        """,
+
         "convert_submit_button": """
-                <div style='font-size:14pt;'>Submit<br></div>
+                <div style='font-size:14pt;'>Submit WZSound<br></div>
                 <div>
                         Will create a project using a WZSound file that was already edited in the past.
+                </div>
+        """,
+
+        "convert_submit_demo_button": """
+                <div style='font-size:14pt;'>Submit Demo Folder<br></div>
+                <div>
+                        The "Submit Demo Folder" button in the "Convert Modified" window.
                 </div>
         """,
 

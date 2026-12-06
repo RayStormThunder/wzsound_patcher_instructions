@@ -1399,7 +1399,9 @@ class WZSPI_MainWindow(QMainWindow):
 
 
 
-        def convert_modified(self, project_name, instruction_file):
+        def convert_modified(self, project_name, instruction_file, file_path, demo_dir=None):
+                """Make a project out of the modified WZSound ``file_path`` and, when
+                given, the folder of modified cutscene files ``demo_dir``."""
                 project_name = format_name(project_name)
                 project_dir = self._project_dir(project_name)
                 instruction_file = format_name(instruction_file)
@@ -1410,12 +1412,6 @@ class WZSPI_MainWindow(QMainWindow):
                         print(f"[INFO] Created or found existing folder: {project_dir}")
                 except Exception as e:
                         QMessageBox.critical(self, "Error", f"Failed to create project folder:\n{e}")
-                        return
-
-                # Step 2: Ask user to provide the modified WZSound.brsar (SD or HD)
-                file_path, _ = QFileDialog.getOpenFileName(self, "Select Modified WZSound.brsar (SD or HD)", "", "BRSAR Files (*.brsar)")
-                if not file_path:
-                        QMessageBox.information(self, "Cancelled", "No file selected.")
                         return
 
                 # Auto-detect the version from the file's header (a reduced or
@@ -1442,11 +1438,20 @@ class WZSPI_MainWindow(QMainWindow):
                                 if os.path.isfile(reference):
                                         same_audio = wp.make_same_audio_check(reference_version, reference)
                                         break
-                        return wd.diff_changed_keys_by_hash(version, dest_path, progress_cb=run.update,
-                                                            cancel=run.cancel, same_audio=same_audio)
+                        # The cutscene files are the last part of the progress bar.
+                        share = 0.8 if demo_dir else 1.0
+                        changed = wd.diff_changed_keys_by_hash(
+                                version, dest_path, cancel=run.cancel, same_audio=same_audio,
+                                progress_cb=lambda done, total, _name="": run.update(share * done / (total or 1), 1))
+                        changed_demo = []
+                        if demo_dir:
+                                changed_demo = wd.diff_changed_demo_keys(
+                                        version, demo_dir, cancel=run.cancel,
+                                        progress_cb=lambda done, total, _name="": run.update(share + (1 - share) * done / (total or 1), 1))
+                        return changed, changed_demo
 
                 try:
-                        changed, cancelled = self._run_task(
+                        (changed, changed_demo), cancelled = self._run_task(
                                 "Scanning WZSound", f"Scanning {version} WZSound for changes...", scan)
                 except OSError as e:
                         QMessageBox.critical(self, "Error", f"Failed to copy file:\n{e}")
@@ -1455,12 +1460,13 @@ class WZSPI_MainWindow(QMainWindow):
                         QMessageBox.information(self, "Cancelled", "Conversion cancelled.")
                         return
 
-                if not changed:
+                if not changed and not changed_demo:
                         QMessageBox.information(self, "No Changes Found",
-                                "No modified sounds were detected in that WZSound.")
+                                "No modified sounds were detected in that WZSound or demo folder." if demo_dir
+                                else "No modified sounds were detected in that WZSound.")
                         return
 
-                instruction_data = wd.changed_keys_to_instructions(changed)
+                instruction_data = wd.changed_keys_to_instructions(changed, changed_demo)
 
                 instruction_output_dir = os.path.join(self.working_directory, "Instructions")
                 os.makedirs(instruction_output_dir, exist_ok=True)
@@ -1468,7 +1474,7 @@ class WZSPI_MainWindow(QMainWindow):
                 with open(instruction_path, "w", encoding="utf-8") as f:
                         yaml.dump(instruction_data, f, sort_keys=True, default_flow_style=False, allow_unicode=True)
 
-                print(f"[SUCCESS] Detected {version}; {len(changed)} changed sound(s). Instruction file: {instruction_path}")
+                print(f"[SUCCESS] Detected {version}; {len(changed) + len(changed_demo)} changed sound(s). Instruction file: {instruction_path}")
 
                 # Step 5: Write 'instructions.yaml' in the project folder
                 instruction_list_path = os.path.join(project_dir, "instructions.yaml")
@@ -1481,16 +1487,15 @@ class WZSPI_MainWindow(QMainWindow):
                         return
 
                 # Step 6: Generate converted BRWSD for the detected version.
-                self.create_brwsd_converted(project_name, version)
+                self.create_brwsd_converted(project_name, version, demo_dir)
 
         def _version_paths(self, version):
                 return (wp.wzsound_source_path(self.working_directory, version),
                         wp.demo_source_dir(self.working_directory, version))
 
-        def create_brwsd_converted(self, project_name, version="SD"):
+        def create_brwsd_converted(self, project_name, version="SD", demo_dir=None):
                 project_dir = self._project_dir(project_name)
 
-                _import_wzsound, import_demo = self._version_paths(version)
                 # The originals are played from the sounds extracted from whichever
                 # unmodified WZSound the user uploaded (it may be the other version).
                 original_version = next(
@@ -1509,8 +1514,10 @@ class WZSPI_MainWindow(QMainWindow):
                                 allow_cutscenes)
                         # The changed sounds of the imported file are the project's replacements.
                         manifest = wp.extract_sound_wavs(
-                                version, instructions, imported, import_demo, os.path.join(project_dir, wp.MODIFIED_DIR),
-                                progress_cb=run.update, cancel=run.cancel, wz_locations=wd.locate_sounds(version, imported))
+                                version, instructions, imported, demo_dir, os.path.join(project_dir, wp.MODIFIED_DIR),
+                                progress_cb=run.update, cancel=run.cancel, wz_locations=wd.locate_sounds(version, imported),
+                                demo_locations=lambda name: wd.locate_demo_sounds(
+                                        version, name, os.path.join(demo_dir, f"{name}.brsar")))
                         wd.save_manifest(project_dir, manifest)
 
                 self._run_task("Creating Project Sounds", "Building project sounds...", build)
@@ -1530,25 +1537,37 @@ class WZSPI_MainWindow(QMainWindow):
                 instruction_input = QLineEdit()
                 instruction_input.setPlaceholderText("Enter instruction file name")
 
-                submit_button = QPushButton("Submit")
+                include_demo = QCheckBox("Include Demo Folder")
+                submit_button = QPushButton("Submit WZSound")
+                submit_demo_button = QPushButton("Submit Demo Folder")
+                submit_demo_button.setEnabled(False)
                 self.hook_hover(project_input, "convert_project_name_input")
                 self.hook_hover(instruction_input, "convert_instruction_name_input")
+                self.hook_hover(include_demo, "convert_include_demo_checkbox")
                 self.hook_hover(submit_button, "convert_submit_button")
+                self.hook_hover(submit_demo_button, "convert_submit_demo_button")
 
                 layout.addWidget(QLabel("Project Name:"))
                 layout.addWidget(project_input)
                 layout.addWidget(QLabel("Instruction File Name (Should be a short description of the types of sounds you edited):"))
                 layout.addWidget(instruction_input)
+                layout.addWidget(include_demo)
                 layout.addWidget(QLabel("Submit a WZSound file (SD or HD) that IS MODIFIED with sound effects already replaced in it. The version is detected automatically."))
-                layout.addWidget(submit_button)
+                buttons = QHBoxLayout()
+                buttons.addWidget(submit_button)
+                buttons.addWidget(submit_demo_button)
+                layout.addLayout(buttons)
 
-                def on_submit():
+                submitted = {"wzsound": None, "demo": None}
+
+                def names():
+                        """The project and instruction file names, or None after telling why they cannot be used."""
                         project_name = project_input.text().strip()
                         instruction_file = instruction_input.text().strip()
 
                         if not project_name or not instruction_file:
                                 QMessageBox.warning(dialog, "Missing Input", "Both fields must be filled.")
-                                return
+                                return None
 
                         if not is_valid_filename(project_name):
                                 QMessageBox.critical(
@@ -1556,7 +1575,7 @@ class WZSPI_MainWindow(QMainWindow):
                                         "Invalid Project Name",
                                         "Project name may only contain letters, numbers, spaces, underscores (_), and dashes (-)."
                                 )
-                                return
+                                return None
 
                         if not is_valid_filename(instruction_file):
                                 QMessageBox.critical(
@@ -1564,13 +1583,45 @@ class WZSPI_MainWindow(QMainWindow):
                                         "Invalid Instruction File Name",
                                         "Instruction file name may only contain letters, numbers, spaces, underscores (_), and dashes (-)."
                                 )
-                                return
+                                return None
+                        return project_name, instruction_file
 
+                def submit(what, path):
+                        """Take one of the two things to convert; make the project once everything asked for is in."""
+                        submitted[what] = path
+                        include_demo.setEnabled(False)       # what is being converted is settled now
+                        submit_button.setEnabled(submitted["wzsound"] is None)
+                        submit_demo_button.setEnabled(include_demo.isChecked() and submitted["demo"] is None)
+                        if submitted["wzsound"] is None or (include_demo.isChecked() and submitted["demo"] is None):
+                                return
+                        project_name, instruction_file = names()
                         dialog.accept()
                         print(f"Submitted project: {project_name}, instruction file: {instruction_file}")
-                        self.convert_modified(project_name, instruction_file)
+                        self.convert_modified(project_name, instruction_file, submitted["wzsound"], submitted["demo"])
 
-                submit_button.clicked.connect(on_submit)
+                def on_submit_wzsound():
+                        if names() is None:
+                                return
+                        file_path, _ = QFileDialog.getOpenFileName(
+                                dialog, "Select Modified WZSound.brsar (SD or HD)", "", "BRSAR Files (*.brsar)")
+                        if file_path:
+                                submit("wzsound", file_path)
+
+                def on_submit_demo():
+                        if names() is None:
+                                return
+                        folder = QFileDialog.getExistingDirectory(
+                                dialog, "Select the modified demo (cutscene) folder containing .brsar files")
+                        if not folder:
+                                return
+                        if not any(name.lower().endswith(".brsar") for name in os.listdir(folder)):
+                                QMessageBox.information(dialog, "No Files Found", "No .brsar files were found in that folder.")
+                                return
+                        submit("demo", folder)
+
+                include_demo.toggled.connect(submit_demo_button.setEnabled)
+                submit_button.clicked.connect(on_submit_wzsound)
+                submit_demo_button.clicked.connect(on_submit_demo)
 
                 dialog.exec()
 

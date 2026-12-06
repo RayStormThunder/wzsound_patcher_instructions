@@ -469,6 +469,20 @@ def detect_wzsound_version(path: str) -> str:
         return "SD"
 
 
+def _locate(table, path):
+    import brsar_edit
+
+    try:
+        refs = brsar_edit.BrsarReader(path).all_rwavs()
+    except Exception:
+        return None
+    table_offsets = sorted({offset_of(entry) for entry in table.values()})
+    if len(refs) != len(table_offsets):
+        return None
+    current = sorted((ref.abs_offset, ref.size) for ref in refs)
+    return dict(zip(table_offsets, current))
+
+
 def locate_sounds(version, path):
     """Find where every WZSound table sound lives in ``path``.
 
@@ -480,17 +494,35 @@ def locate_sounds(version, path):
     be parsed or does not hold the same number of sounds as the table (callers
     then fall back to the table's own offsets).
     """
-    import brsar_edit
+    return _locate(load_wzsound_table(version), path)
 
-    try:
-        refs = brsar_edit.BrsarReader(path).all_rwavs()
-    except Exception:
+
+def _fitting_demo_table(version, demo_name, path):
+    """The table that describes the cutscene file ``path``, or ``None``.
+
+    The SD and HD versions of a few cutscene files do not hold the same number
+    of sounds, and a folder may come from either game, so the tables of
+    ``version`` are tried first and then those of the other version.
+    """
+    for candidate in (version, "HD" if version == "SD" else "SD"):
+        try:
+            table = load_demo_table(candidate, demo_name)
+        except Exception:
+            continue
+        if table and _locate(table, path) is not None:
+            return table
+    return None
+
+
+def locate_demo_sounds(version, demo_name, path):
+    """Where each sound of the cutscene file ``path`` is, found by position as
+    in ``locate_sounds``: ``{table id: (offset, size)}``, or ``None`` when the
+    file does not fit the tables."""
+    table = _fitting_demo_table(version, demo_name, path)
+    if table is None:
         return None
-    table_offsets = sorted({offset_of(entry) for entry in load_wzsound_table(version).values()})
-    if len(refs) != len(table_offsets):
-        return None
-    current = sorted((ref.abs_offset, ref.size) for ref in refs)
-    return dict(zip(table_offsets, current))
+    locations = _locate(table, path)
+    return {sid: locations[offset_of(entry)] for sid, entry in table.items()}
 
 
 def original_layout_problem(version, path):
@@ -512,26 +544,16 @@ def original_layout_problem(version, path):
     return None
 
 
-def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, cancel=None,
-                              same_audio=None):
-    """Return ``(wzprogram_index, audio_number)`` pairs whose data changed.
-
-    Each sound is located by position (see ``locate_sounds``) and counts as
-    unmodified when its bytes hash to any of the entry's known hashes: SD, HD
-    or the size-reduced HD.
-
-    ``same_audio(entry, payload)`` is only used when most of the file still
-    differs after that (a file reduced by another build of the encoder); it
-    returns True when ``payload`` is the same audio as the original sound.
-    """
-    table = load_wzsound_table(version)
+def _changed_entries(table, path, progress_cb=None, cancel=None, same_audio=None):
+    """The entries of ``table`` whose sound in the file ``path`` is not the
+    original one (see ``diff_changed_keys_by_hash``).  Empty when cancelled."""
     try:
-        with open(modified_wzsound_path, "rb") as handle:
+        with open(path, "rb") as handle:
             data = handle.read()
     except OSError:
         return []
 
-    locations = locate_sounds(version, modified_wzsound_path) or {}
+    locations = _locate(table, path) or {}
 
     hash_cache = {}
     differing = {}          # current offset -> (current size, [entries])
@@ -580,27 +602,76 @@ def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, 
             if progress_cb and (index % 50 == 0 or index + 1 == len(pending)):
                 progress_cb(index + 1, len(pending), "Comparing audio")
 
+    return [entry for _size, entries in differing.values() for entry in entries]
+
+
+def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, cancel=None,
+                              same_audio=None):
+    """Return ``(wzprogram_index, audio_number)`` pairs whose data changed.
+
+    Each sound is located by position (see ``locate_sounds``) and counts as
+    unmodified when its bytes hash to any of the entry's known hashes: SD, HD
+    or the size-reduced HD.
+
+    ``same_audio(entry, payload)`` is only used when most of the file still
+    differs after that (a file reduced by another build of the encoder); it
+    returns True when ``payload`` is the same audio as the original sound.
+    """
     changed = set()
-    for _size, entries in differing.values():
-        for entry in entries:
-            # Sounds without a number in instruction numbering cannot be listed.
-            if entry.get("wzprogram_index") is not None and entry.get("rwav_audio_number") is not None:
-                changed.add((entry.get("wzprogram_index"), entry.get("rwav_audio_number")))
+    for entry in _changed_entries(load_wzsound_table(version), modified_wzsound_path,
+                                  progress_cb, cancel, same_audio):
+        # Sounds without a number in instruction numbering cannot be listed.
+        if entry.get("wzprogram_index") is not None and entry.get("rwav_audio_number") is not None:
+            changed.add((entry.get("wzprogram_index"), entry.get("rwav_audio_number")))
     return sorted(changed)
 
 
-def changed_keys_to_instructions(changed):
-    """Group ``(wzprogram_index, audio_number)`` pairs into an instruction dict
-    ``{"Index_NNNN": [ranges]}`` with contiguous audio numbers compressed."""
+def diff_changed_demo_keys(version, demo_dir, progress_cb=None, cancel=None):
+    """Return ``(demo_name, rank, audio_number)`` for the sounds that changed in
+    the cutscene files (``DemoXX_YY.brsar``) of ``demo_dir``, found the way
+    ``diff_changed_keys_by_hash`` finds them.  ``rank`` is the one instruction
+    keys use."""
+    try:
+        names = sorted(os.path.splitext(name)[0] for name in os.listdir(demo_dir)
+                       if name.lower().endswith(".brsar"))
+    except OSError:
+        return []
+
+    changed = set()
+    for index, name in enumerate(names):
+        if cancel and cancel.get("cancelled"):
+            return []
+        path = os.path.join(demo_dir, f"{name}.brsar")
+        table = _fitting_demo_table(version, name, path)
+        if table:
+            ranks = sorted({entry["rwsd_index"] for entry in table.values()})
+            for entry in _changed_entries(table, path, cancel=cancel):
+                if entry.get("rwav_audio_number") is not None:
+                    changed.add((name, ranks.index(entry["rwsd_index"]), entry["rwav_audio_number"]))
+        if progress_cb:
+            progress_cb(index + 1, len(names), name)
+    return sorted(changed)
+
+
+def changed_keys_to_instructions(changed, changed_demo=()):
+    """Turn changed sounds into an instruction dict, ``{key: [ranges]}`` with
+    contiguous audio numbers compressed.
+
+    ``changed`` holds ``(wzprogram_index, audio_number)`` pairs (keys
+    ``Index_NNNN``) and ``changed_demo`` ``(demo_name, rank, audio_number)``
+    triples (keys ``DemoXX_YY_ZZZZ``).
+    """
     from collections import defaultdict
 
-    by_program = defaultdict(set)
+    selected = defaultdict(set)
     for wzprogram_index, audio_number in changed:
-        by_program[wzprogram_index].add(audio_number)
+        selected[f"Index_{wzprogram_index:04d}"].add(audio_number)
+    for demo_name, rank, audio_number in changed_demo:
+        selected[f"{demo_name}_{rank:04d}"].add(audio_number)
 
     instructions = {}
-    for wzprogram_index in sorted(by_program):
-        numbers = sorted(by_program[wzprogram_index])
+    for key in sorted(selected):
+        numbers = sorted(selected[key])
         ranges = []
         start = prev = numbers[0]
         for number in numbers[1:]:
@@ -610,5 +681,5 @@ def changed_keys_to_instructions(changed):
                 ranges.append(start if start == prev else f"{start} - {prev}")
                 start = prev = number
         ranges.append(start if start == prev else f"{start} - {prev}")
-        instructions[f"Index_{wzprogram_index:04d}"] = ranges
+        instructions[key] = ranges
     return instructions

@@ -4,6 +4,7 @@ Run with: python test_wzsound_data.py
 """
 
 import os
+import shutil
 import struct
 import tempfile
 import time
@@ -575,6 +576,24 @@ def test_convert_scan_on_rebuilt_files():
             assert wd.detect_wzsound_version(edited) == "HD"
         finally:
             del wd.VERSION_HEADER_SIGNATURES[signature]
+
+        # Cutscene files are scanned the same way: here the rebuilt file with the
+        # grown sound, its six sounds split over the sub-tables 3 and 8.
+        demo_table = {
+            i: _entry(None, "rwsd", (3 if i < 2 else 8,) * 2, 0, (i % 4, i % 4), hd=(found.abs_offset, sounds[i]))
+            for i, found in enumerate(refs)
+        }
+        _use_tables(root, table(with_small=True), {"Demo01_01": demo_table})
+        demo_dir = os.path.join(root, "demo")
+        os.makedirs(demo_dir)
+        shutil.copyfile(original, os.path.join(demo_dir, "Demo01_01.brsar"))
+        shutil.copyfile(original, os.path.join(demo_dir, "NotACutscene.brsar"))
+        assert wd.diff_changed_demo_keys("HD", demo_dir) == []
+        be.rebuild_with_replacement(original, os.path.join(demo_dir, "Demo01_01.brsar"),
+                                    {refs[4].abs_offset: _fake_rwav(0xC0, 0x77)})
+        assert wd.diff_changed_demo_keys("HD", demo_dir) == [("Demo01_01", 1, 0)]
+        assert wd.changed_keys_to_instructions([(7, 3), (7, 4), (7, 6)], [("Demo01_01", 1, 0)]) == {
+            "Demo01_01_0001": [0], "Index_0007": ["3 - 4", 6]}
         print("REBUILT-FILE CONVERT TESTS PASSED")
 
 

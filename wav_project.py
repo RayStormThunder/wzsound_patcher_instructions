@@ -500,7 +500,7 @@ def extract_original_wav(working_directory, version, keys):
 
 
 def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_folder,
-                       progress_cb=None, cancel=None, wz_locations=None):
+                       progress_cb=None, cancel=None, wz_locations=None, demo_locations=None):
     """Decode every selected sound of a WZSound (and its cutscene files) to a
     WAV in ``output_folder``, which is emptied of WAVs first.  Returns the
     manifest dict (filename -> [stable keys]).
@@ -511,6 +511,8 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
 
     ``wz_locations`` (from ``wd.locate_sounds``) gives the real position of each
     WZSound sound when ``wzsound_path`` is a rebuilt file whose data has shifted.
+    ``demo_locations(demo_name)`` returns the positions in a cutscene file, by
+    table id (see ``wd.locate_demo_sounds``).
     """
     os.makedirs(output_folder, exist_ok=True)
     for name in os.listdir(output_folder):
@@ -524,17 +526,14 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
     wz_bytes = cache.read(wzsound_path) if wzsound_path else None
 
     content_to_file = {}
-    cache = wd._FileCache()
-    wz_bytes = cache.read(wzsound_path) if wzsound_path else None
-
-    content_to_file = {}
     manifest = {}
     seen_keys = set()
 
     selections = list(wd._iter_selections(instructions, version))
     total = len(selections) or 1
+    located_demos = {}
 
-    for index, (key, _sid, entry, demo_name) in enumerate(selections):
+    for index, (key, sid, entry, demo_name) in enumerate(selections):
         if cancel and cancel.get("cancelled"):
             break
 
@@ -547,7 +546,12 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
 
         offset = wd.offset_of(entry)
         size = int(entry.get("rwav_size") or 0)
-        if wz_locations and not demo_name:
+        if demo_name:
+            if demo_locations is not None:
+                if demo_name not in located_demos:
+                    located_demos[demo_name] = demo_locations(demo_name) or {}
+                offset, size = located_demos[demo_name].get(sid, (offset, size))
+        elif wz_locations:
             offset, size = wz_locations.get(offset, (offset, size))
         if size <= 0 or offset < 0 or offset + size > len(source):
             continue
