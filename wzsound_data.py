@@ -8,10 +8,10 @@ so the entry id is the cross-version identity of that sound.
 
 Key conventions
 ---------------
-* Instruction key ``Index_NNN`` selects every sound whose ``wzprogram_index``
+* Instruction key ``Index_NNNN`` selects every sound whose ``wzprogram_index``
   equals ``NNN``.  The range values filter the sound's audio number.
-* Instruction key ``DemoXX_YY_ZZZ`` selects sounds from the demo table
-  ``DemoXX_YY``.  ``ZZZ`` is the 0-based rank of the demo's ``rwsd_index``
+* Instruction key ``DemoXX_YY_ZZZZ`` selects sounds from the demo table
+  ``DemoXX_YY``.  ``ZZZZ`` is the 0-based rank of the demo's ``rwsd_index``
   sub-tables ordered ascending (which matches their physical order in the
   file).  The range values filter the sound's audio number.
 * Audio numbers in instructions, project manifests and file names are the SD
@@ -246,7 +246,7 @@ def _audio_matches(entry: dict, audio_filter) -> bool:
 
 @lru_cache(maxsize=None)
 def _wz_program_index(version: str):
-    """``wzprogram_index -> [(id, entry)]`` for fast ``Index_NNN`` lookup."""
+    """``wzprogram_index -> [(id, entry)]`` for fast ``Index_NNNN`` lookup."""
     index = {}
     for sid, entry in load_wzsound_table(version).items():
         index.setdefault(entry.get("wzprogram_index"), []).append((sid, entry))
@@ -263,7 +263,7 @@ def _demo_rwsd_index(version: str, demo_name: str):
 
 
 def resolve_wz_selection(version: str, wzprogram_index: int, audio_filter):
-    """Return ``[(id, entry)]`` for an ``Index_NNN`` selection."""
+    """Return ``[(id, entry)]`` for an ``Index_NNNN`` selection."""
     entries = _wz_program_index(version).get(wzprogram_index, [])
     return [(sid, entry) for sid, entry in entries if _audio_matches(entry, audio_filter)]
 
@@ -277,7 +277,7 @@ def demo_rank_to_rwsd(version: str, demo_name: str, rank: int):
 
 
 def resolve_demo_selection(version: str, demo_name: str, rank: int, audio_filter):
-    """Return ``[(id, entry)]`` for a ``DemoXX_YY_ZZZ`` selection."""
+    """Return ``[(id, entry)]`` for a ``DemoXX_YY_ZZZZ`` selection."""
     rwsd_index = demo_rank_to_rwsd(version, demo_name, rank)
     if rwsd_index is None:
         return []
@@ -591,7 +591,7 @@ def diff_changed_keys_by_hash(version, modified_wzsound_path, progress_cb=None, 
 
 def changed_keys_to_instructions(changed):
     """Group ``(wzprogram_index, audio_number)`` pairs into an instruction dict
-    ``{"Index_NNN": [ranges]}`` with contiguous audio numbers compressed."""
+    ``{"Index_NNNN": [ranges]}`` with contiguous audio numbers compressed."""
     from collections import defaultdict
 
     by_program = defaultdict(set)
@@ -610,5 +610,5 @@ def changed_keys_to_instructions(changed):
                 ranges.append(start if start == prev else f"{start} - {prev}")
                 start = prev = number
         ranges.append(start if start == prev else f"{start} - {prev}")
-        instructions[f"Index_{wzprogram_index:03d}"] = ranges
+        instructions[f"Index_{wzprogram_index:04d}"] = ranges
     return instructions

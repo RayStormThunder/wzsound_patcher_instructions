@@ -99,7 +99,7 @@ def test_hash_convert():
         changed = wd.diff_changed_keys_by_hash("SD", modified)
         print("hash-diff changed:", changed)
         assert changed == [(5, 1)], changed  # A and its copy unchanged
-        assert wd.changed_keys_to_instructions(changed) == {"Index_005": [1]}
+        assert wd.changed_keys_to_instructions(changed) == {"Index_0005": [1]}
 
         # The same check works on the HD layout of the same table.
         hd_modified = os.path.join(root, "ModifiedHD.brsar")
@@ -246,25 +246,26 @@ def test_instruction_editor():
         assert group.title == "Index 5" and a.label == "Audio 0: A"
         assert set(a.keys) == {("wz", 5, None, 0), ("wz", 200, None, 3)}
 
-        # The copy is named, not the extracted sound itself; the file is written back as read.
-        text = "Index_200:\n  - All\nNotes:\n- 7\n"
-        instruction = ie.Instruction(text)
+        # The copy is named, not the extracted sound itself; the file is written back as
+        # read, except that keys get their four digits (older files have three).
+        text = "Index_0200:\n  - All\nNotes:\n- 7\n"
+        instruction = ie.Instruction("Index_200:\n  - All\nNotes:\n- 7\n")
         assert instruction.includes(a) and not instruction.includes(b)
         assert instruction.to_text() == text
 
         instruction.set_included(b, True)
-        assert instruction.to_text() == text + "Index_005:\n  - 1\n"
+        assert instruction.to_text() == text + "Index_0005:\n  - 1\n"
         instruction.set_included(a, False)      # removes every copy's entry
-        assert instruction.to_text() == "Notes:\n- 7\nIndex_005:\n  - 1\n"
+        assert instruction.to_text() == "Notes:\n- 7\nIndex_0005:\n  - 1\n"
 
         ranged = ie.Instruction("Index_005:\n  - 0 - 1\n")
         ranged.set_included(a, False)
-        assert ranged.to_text() == "Index_005:\n  - 1\n"
+        assert ranged.to_text() == "Index_0005:\n  - 1\n"
 
         (demo,) = ie.demo_groups(root)
-        assert [sound.label for sound in demo.sounds] == ["Demo01_01_000: 0", "Demo01_01_001: 0"]
+        assert [sound.label for sound in demo.sounds] == ["Demo01_01_0000: 0", "Demo01_01_0001: 0"]
         ranged.set_included(demo.sounds[1], True)
-        assert ranged.to_text() == "Index_005:\n  - 1\nDemo01_01_001:\n  - 0\n"
+        assert ranged.to_text() == "Index_0005:\n  - 1\nDemo01_01_0001:\n  - 0\n"
         print("INSTRUCTION EDITOR TESTS PASSED")
 
 

@@ -2,9 +2,9 @@
 
 An instruction file names sounds by position::
 
-    Index_036:
+    Index_0036:
       - 1 - 21
-    Demo04_01_000:
+    Demo04_01_0000:
       - All
 
 The editor lists the *unique* sounds that were decoded to WAV (the ``Indexes``
@@ -174,7 +174,7 @@ def demo_groups(working_directory):
             if key is None:
                 sounds.append(Sound(f"{demo_name}: {name or filename}", path))
             else:
-                sounds.append(Sound(_label(f"{demo_name}_{key[2]:03d}", key[3], name), path,
+                sounds.append(Sound(_label(f"{demo_name}_{key[2]:04d}", key[3], name), path,
                                     key, tuple(content_keys[content])))
         if sounds:
             groups.append(SoundGroup(demo_name, sounds))
@@ -196,7 +196,7 @@ def _ranges(numbers):
 
 def _group_text(group):
     kind, a, b = group
-    return f"Index_{a:03d}" if kind == "wz" else f"{a}_{b:03d}"
+    return f"Index_{a:04d}" if kind == "wz" else f"{a}_{b:04d}"
 
 
 def _all_numbers(group):
@@ -272,10 +272,11 @@ class Instruction:
                 continue
             written.add(group)
             current = self.numbers.get(group) or set()
+            # The key is always written with four digits, however it was typed.
             if current == as_read:
-                emit(key, values)       # untouched: keep its own wording ("All", ranges as typed)
+                emit(_group_text(group), values)    # untouched: keep its own wording ("All", ranges as typed)
             elif current:
-                emit(key, _ranges(current))
+                emit(_group_text(group), _ranges(current))
 
         added = [group for group, numbers in self.numbers.items() if numbers and group not in written]
         for group in sorted(added, key=lambda g: (g[0] == "demo", g[1] if g[0] == "wz" else 0, str(g[1]), g[2] or 0)):
