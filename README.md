@@ -27,7 +27,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
     b. "Replace" takes any sound file, lets you keep all or part of it, and saves it as a WAV with the same name in `ModifiedWavs`. That WAV is the replacement; nothing else is stored.
 
 4. Patch to SD WZSound.
-    a. Each replacement WAV is encoded to an ADPCM RWAV while patching and written at the positions recorded in the `Data` sound table (no searching of the file, no intermediate patch folder). Every identical copy of a sound (its `duplicates`) is patched too. The file is rebuilt around the new data, so a replacement can be larger or smaller than the original.
+    a. Each replacement WAV is encoded to an ADPCM RWAV while patching and written at the positions recorded in the `Data` sound table (no searching of the file, no intermediate patch folder). Every identical copy of a sound (its `duplicates`) is patched too, in WZSound and in the cutscene files alike (unless the project disallows cutscenes). The file is rebuilt around the new data, so a replacement can be larger or smaller than the original.
 
 5. Patch to HD WZSound.
     a. The same replacements are patched into the HD WZSound using the HD positions from the same table, so HD patching only needs the HD WZSound (and HD demo files) — it does not require the SD files.
@@ -36,4 +36,4 @@ A project is a folder of WAV files: the original sounds you picked and the repla
 
 * An instruction key `Index_NNNN` selects every sound whose `wzprogram_index` equals `NNNN`; the range values under it filter the sound's SD audio number, `rwav_audio_number_sd` (e.g. `6 - 18`). HD shifts some of its own numbers (`rwav_audio_number_hd`); instructions always use the SD ones.
 * An instruction key `DemoXX_YY_ZZZZ` selects sounds from the demo table `DemoXX_YY`; `ZZZZ` is the 0-based rank of that demo's sub-tables and the range values filter the audio number.
-* The `Data` folder contains the pre-computed sound tables that drive extraction and patching: one entry per sound with its offset, size and hash in SD, HD and the size-reduced HD, plus the ids of its duplicates. `build_sound_tables.py` writes them; the reduced-HD values come from this program's encoder, so they are rebuilt with that script whenever the encoder's output changes.
+* The `Data` folder contains the pre-computed sound tables that drive extraction and patching: one entry per sound with its offset, size and hash in SD, HD and the size-reduced HD, plus its duplicates: the other entries with the same audio, listed by file (`{'WZSound': [ids], 'Demo05_01': [ids]}`), since about half of the cutscene sounds are copies of WZSound sounds. Each sound is kept as a WAV once: `Indexes` has WZSound's, and `Demo` only the cutscene sounds WZSound does not have. `build_sound_tables.py` writes them; the reduced-HD values come from this program's encoder, so they are rebuilt with that script whenever the encoder's output changes.

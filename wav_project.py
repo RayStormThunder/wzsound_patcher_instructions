@@ -6,6 +6,11 @@
 * The original of a sound is played from the ``Indexes`` and ``Demo`` folders
   every sound was decoded to when the game files were uploaded
   (``original_wav_path``; ``extract_original_wav`` puts back one that is gone).
+  Each sound is kept once: ``Indexes`` has the sounds of WZSound, ``Demo`` only
+  the cutscene sounds WZSound does not have.
+* The game keeps many sounds in several places, across WZSound and the
+  cutscene files.  They are one sound to a project, and patching replaces
+  every copy (``wd.resolve_key_copies``).
 * A sound is replaced by a ``.wav`` named after it in ``ModifiedWavs/``.
 * ``patch_project`` / ``patch_reduced_hd`` encode each replacement to DSP-ADPCM
   RWAV while patching and rebuild the files around the new data (SD or HD), so
@@ -173,13 +178,25 @@ def build_index_wavs(version, wzsound_path, common_folder=None, hd_only_folder=N
     return written
 
 
-def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=None):
-    """Decode every sound from the uploaded demo (cutscene) ``.brsar`` files.
+def _index_wav_path(index_root, entry):
+    """Where ``Indexes`` keeps the WAV of a WZSound table entry, or ``None``
+    for an entry without a position there."""
+    if entry.get("wzprogram_index") is None or entry.get("rwav_audio_number") is None:
+        return None
+    return os.path.join(index_root, f"Index_{entry['wzprogram_index']:04d}",
+                        f"Audio_{entry['rwav_audio_number']:04d}.wav")
 
-    Each ``DemoXX_YY.brsar`` becomes a subfolder ``<out_demo_root>/DemoXX_YY``
-    containing ``Audio_{index:04d}.wav`` for every sound in that demo.  SD and HD
-    demos share the same layout (only byte sizes differ), so this works for
-    either version.  Returns the number of WAVs written.
+
+def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=None, index_root=None):
+    """Decode the sounds of the uploaded demo (cutscene) ``.brsar`` files.
+
+    ``<out_demo_root>/DemoXX_YY/Audio_{id:04d}.wav`` is written for each sound,
+    once: a sound several cutscene files share is kept under the first of
+    them, and a sound that is a copy of a WZSound sound is not written at all
+    when its WAV is already in ``index_root`` (the ``Indexes`` folder), which
+    is the case for about half of them.  SD and HD demos share the same layout
+    (only byte sizes differ), so this works for either version.  Returns the
+    number of WAVs written.
     """
     if not os.path.isdir(demo_dir):
         return 0
@@ -188,9 +205,19 @@ def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=N
         f for f in os.listdir(demo_dir) if f.lower().endswith(".brsar")
     )
     os.makedirs(out_demo_root, exist_ok=True)
+    wzsound = wd.load_wzsound_table("HD")       # the HD view holds every sound
+
+    def in_indexes(entry):
+        if not index_root:
+            return False
+        for sid in entry["other_file_matches"].get(wd.WZSOUND_TABLE, ()):
+            path = _index_wav_path(index_root, wzsound[sid]) if sid in wzsound else None
+            if path and os.path.isfile(path):
+                return True
+        return False
 
     written = 0
-    decoded = {}        # sound content -> the WAV written for it (cutscenes share many sounds)
+    kept = set()        # the content of the sounds dealt with so far
     total = len(brsar_files) or 1
     for index, fname in enumerate(brsar_files):
         if cancel and cancel.get("cancelled"):
@@ -216,9 +243,9 @@ def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=N
         out_folder = os.path.join(out_demo_root, stem)
         if os.path.isdir(out_folder):
             shutil.rmtree(out_folder, ignore_errors=True)
-        os.makedirs(out_folder, exist_ok=True)
 
-        for sid, entry in table.items():
+        for sid in sorted(table):
+            entry = table[sid]
             size = int(entry.get("rwav_size") or 0)
             offset = wd.offset_of(entry)
             if size <= 0 or offset < 0 or offset + size > len(data):
@@ -227,14 +254,16 @@ def build_demo_wavs(version, demo_dir, out_demo_root, progress_cb=None, cancel=N
             if payload[:4] != wd.RWAV_MAGIC:
                 continue
             content = wd.rwav_data_hash(payload)
-            target = os.path.join(out_folder, f"Audio_{int(sid):04d}.wav")
+            if content in kept:
+                continue
+            kept.add(content)
+            if in_indexes(entry):
+                continue
             try:
-                if content in decoded:
-                    shutil.copyfile(decoded[content], target)
-                else:
-                    with open(target, "wb") as out:
-                        out.write(rwav_converter.rwav_to_wav_bytes(payload))
-                    decoded[content] = target
+                wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
+                os.makedirs(out_folder, exist_ok=True)
+                with open(os.path.join(out_folder, f"Audio_{int(sid):04d}.wav"), "wb") as out:
+                    out.write(wav_bytes)
                 written += 1
             except Exception:
                 pass
@@ -399,13 +428,20 @@ def _wav_filename(key: dict) -> str:
     return "{}_{:02d}_{:04d}.wav".format(key["demo_name"], key["rank"], key["rwav_audio_number"])
 
 
+def _wzsound_first(selections):
+    """The selections with the WZSound positions before the cutscene ones (each
+    in their own order), so that a sound both have is named after WZSound's."""
+    return sorted(selections, key=lambda selection: selection[3] is not None)
+
+
 def select_sounds(version, instructions, working_directory):
     """The manifest, ``{filename: [stable keys]}``, of the sounds ``instructions``
     select, worked out from the sound tables alone.
 
-    Copies of one game sound share a file, named after the first position that
-    selects it.  A cutscene sound is only part of a project when its cutscene
-    file was uploaded: that file is what gets patched.
+    Copies of one game sound share a file, whichever of WZSound and the
+    cutscene files they are in.  The file is named after the first position
+    that selects the sound, a WZSound position if there is one.  A cutscene
+    position only counts when its cutscene file was uploaded.
     """
     demo_dirs = [demo_source_dir(working_directory, v) for v in ("SD", "HD")]
     uploaded = {}
@@ -418,10 +454,10 @@ def select_sounds(version, instructions, working_directory):
     sound_file = {}
     manifest = {}
     seen_keys = set()
-    for key, _sid, entry, demo_name in wd._iter_selections(instructions, version):
+    for key, _sid, entry, demo_name in _wzsound_first(wd._iter_selections(instructions, version)):
         if demo_name and not has_demo(demo_name):
             continue
-        sound = (demo_name or "", entry.get("rwav_data_hash"))
+        sound = entry.get("rwav_data_hash")
         filename = sound_file.get(sound)
         if filename is None:
             filename = _wav_filename(key)
@@ -446,17 +482,19 @@ def original_wav_path(working_directory, version, keys):
     Returns ``(path, found)``.  When the WAV is not there, ``path`` is where it
     belongs, or ``None`` if the tables do not know the sound.
     """
+    index_root = os.path.join(working_directory, INDEX_DIR)
     candidates = []
     for key in keys:
-        # ``Indexes`` holds each sound once, under the first of its copies.
-        for sid, entry in sorted(wd.resolve_key_ids(version, key), key=lambda found: found[0]):
-            if key.get("kind") == "demo":
-                candidates.append(os.path.join(working_directory, DEMO_DIR, key["demo_name"],
-                                               f"Audio_{int(sid):04d}.wav"))
-            elif entry.get("wzprogram_index") is not None and entry.get("rwav_audio_number") is not None:
-                candidates.append(os.path.join(working_directory, INDEX_DIR,
-                                               f"Index_{entry['wzprogram_index']:04d}",
-                                               f"Audio_{entry['rwav_audio_number']:04d}.wav"))
+        # Each sound is kept once, under the first of its copies: WZSound's
+        # (``Indexes``) before those of the cutscene files (``Demo``).
+        copies = wd.resolve_key_copies(version, key)
+        for file, sid, entry in sorted(copies, key=lambda copy: (copy[0] is not None, copy[0] or "", copy[1])):
+            if file is None:
+                path = _index_wav_path(index_root, entry)
+            else:
+                path = os.path.join(working_directory, DEMO_DIR, file, f"Audio_{int(sid):04d}.wav")
+            if path and path not in candidates:
+                candidates.append(path)
         if candidates:
             break
     for path in candidates:
@@ -475,27 +513,31 @@ def extract_original_wav(working_directory, version, keys):
     path, found = original_wav_path(working_directory, version, keys)
     if found or path is None:
         return path
-    for key in keys:
-        for source_version in ("SD", "HD"):
-            if key.get("kind") == "demo":
-                source = os.path.join(demo_source_dir(working_directory, source_version), f"{key['demo_name']}.brsar")
-            else:
-                source = wzsound_source_path(working_directory, source_version)
-            entries = wd.resolve_key_ids(source_version, key)
-            if not entries or not os.path.isfile(source):
-                continue
-            entry = entries[0][1]
-            try:
-                with open(source, "rb") as handle:
-                    handle.seek(wd.offset_of(entry))
-                    payload = handle.read(int(entry.get("rwav_size") or 0))
-                wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
-            except Exception:
-                continue
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "wb") as handle:
-                handle.write(wav_bytes)
-            return path
+    absent = set()
+    for source_version in (version, "HD" if version == "SD" else "SD"):
+        for key in keys:
+            # Any copy will do: they are the same bytes.
+            for file, _sid, entry in wd.resolve_key_copies(source_version, key):
+                if file is None:
+                    source = wzsound_source_path(working_directory, source_version)
+                else:
+                    source = os.path.join(demo_source_dir(working_directory, source_version), f"{file}.brsar")
+                if source in absent:
+                    continue
+                if not os.path.isfile(source):
+                    absent.add(source)
+                    continue
+                try:
+                    with open(source, "rb") as handle:
+                        handle.seek(wd.offset_of(entry))
+                        payload = handle.read(int(entry.get("rwav_size") or 0))
+                    wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
+                except Exception:
+                    continue
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as handle:
+                    handle.write(wav_bytes)
+                return path
     return None
 
 
@@ -506,8 +548,10 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
     manifest dict (filename -> [stable keys]).
 
     This is how a modified WZSound becomes a project: the WAVs are its
-    replacements.  Copies of one game sound share a file unless the file being
-    read gives them different audio (see ``wd.sound_group_key``).
+    replacements.  Copies of one game sound share a file, across WZSound and
+    the cutscene files, unless the files being read give them different audio
+    (see ``wd.sound_group_key``); the file is named after a WZSound position
+    if there is one.
 
     ``wz_locations`` (from ``wd.locate_sounds``) gives the real position of each
     WZSound sound when ``wzsound_path`` is a rebuilt file whose data has shifted.
@@ -529,7 +573,7 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
     manifest = {}
     seen_keys = set()
 
-    selections = list(wd._iter_selections(instructions, version))
+    selections = _wzsound_first(wd._iter_selections(instructions, version))
     total = len(selections) or 1
     located_demos = {}
 
@@ -560,7 +604,7 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
         if payload[:4] != wd.RWAV_MAGIC:
             continue
 
-        dedup_key = wd.sound_group_key(demo_name, entry, payload)
+        dedup_key = wd.sound_group_key(entry, payload)
 
         filename = content_to_file.get(dedup_key)
         if filename is None:
@@ -639,19 +683,14 @@ def rows(manifest, version):
     return result
 
 
-def _key_scope(key):
-    """The file a stable key's sound ids belong to: a demo name, or None for WZSound."""
-    return key.get("demo_name") if key.get("kind") == "demo" else None
-
-
 def _files_by_sound(version, manifest):
-    """``{(scope, sound id): filename}`` for every copy of each manifest file's sounds."""
+    """``{(file, sound id): filename}`` for every copy of each manifest file's
+    sounds; ``file`` is ``None`` for WZSound, else a cutscene file's name."""
     found = {}
     for filename, keys in manifest.items():
         for key in keys:
-            scope = _key_scope(key)
-            for sid, _entry in wd.resolve_key_ids(version, key):
-                found.setdefault((scope, sid), filename)
+            for file, sid, _entry in wd.resolve_key_copies(version, key):
+                found.setdefault((file, sid), filename)
     return found
 
 
@@ -660,7 +699,8 @@ def filenames_for_instructions(version, instructions, manifest):
     instruction set (used to group the UI list by instruction file).
 
     A file belongs to an instruction that names its sound or any identical
-    copy of it, whichever position the project was built from.
+    copy of it, in WZSound or a cutscene file, whichever position the project
+    was built from.
     """
     sound_to_file = _files_by_sound(version, manifest)
     result = []
@@ -723,12 +763,11 @@ def make_same_audio_check(reference_version, reference_path):
 # --------------------------------------------------------------------------- #
 
 def _resolve_targets(version, keys):
-    """Return ``[(target, offset, size)]`` for every id (and hash-match) of the
-    keys.  ``target`` is ``None`` for WZSound, else the demo file name."""
+    """Return ``[(target, offset, size)]`` for every copy of the keys' sounds.
+    ``target`` is ``None`` for WZSound, else the demo file name."""
     seen = {}
     for key in keys:
-        target = key.get("demo_name") if key.get("kind") == "demo" else None
-        for _sid, entry in wd.resolve_key_ids(version, key):
+        for target, _sid, entry in wd.resolve_key_copies(version, key):
             offset = wd.offset_of(entry)
             seen[(target, offset)] = (target, offset, int(entry.get("rwav_size") or 0))
     return [seen[k] for k in sorted(seen, key=lambda t: (t[0] or "", t[1]))]
@@ -769,9 +808,9 @@ def carry_replacements(version, old_manifest, new_manifest, project_dir):
     for filename, keys in old_manifest.items():
         if filename not in present or filename in new_manifest:
             continue
-        target = next((new_names[(_key_scope(key), sid)] for key in keys
-                       for sid, _entry in wd.resolve_key_ids(version, key)
-                       if (_key_scope(key), sid) in new_names), None)
+        target = next((new_names[(file, sid)] for key in keys
+                       for file, sid, _entry in wd.resolve_key_copies(version, key)
+                       if (file, sid) in new_names), None)
         if target is None or target in present:
             continue
         os.replace(os.path.join(modified_dir, filename), os.path.join(modified_dir, target))
@@ -822,10 +861,23 @@ def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzso
     in a source whose data has shifted (the reduced HD files); ``None`` means
     the source is an unmodified file and the table offsets apply as they are.
 
+    A replacement goes to every copy of its sound, in WZSound and in the
+    cutscene files; the copies in cutscene files that are not in
+    ``demo_source_dir`` (or all of them, without ``out_demo_dir``) are left out.
+
     Returns a summary; ``failed`` lists replacements that could not be encoded.
     Nothing is written when the patch is cancelled.
     """
     import brsar_edit as be
+
+    demo_sources = {}
+
+    def demo_source(name):
+        """The cutscene file ``name`` to patch, or ``None`` when it is not there."""
+        if name not in demo_sources:
+            source = os.path.join(demo_source_dir, name + ".brsar") if out_demo_dir and demo_source_dir else None
+            demo_sources[name] = source if source and os.path.isfile(source) else None
+        return demo_sources[name]
 
     replaced = replaced_sounds(project_dir)
     modified_dir = os.path.join(project_dir, MODIFIED_DIR)
@@ -861,6 +913,8 @@ def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzso
                     continue
                 wz_replacements[real] = rwav
             else:
+                if demo_source(target) is None:
+                    continue
                 real = offset if demo_offsets is None else demo_offsets(target).get(offset)
                 if real is None:
                     continue
@@ -881,15 +935,10 @@ def _patch_by_rebuild(version, project_dir, wz_source, demo_source_dir, out_wzso
         else:
             shutil.copyfile(wz_source, out_wzsound)
 
-    if out_demo_dir and demo_source_dir:
-        for name, replacements in sorted(demo_replacements.items()):
-            source = os.path.join(demo_source_dir, name + ".brsar")
-            if not os.path.isfile(source):
-                summary["missing"] += len(replacements)
-                continue
-            os.makedirs(out_demo_dir, exist_ok=True)
-            summary["missing"] += len(be.rebuild_with_replacement(
-                source, os.path.join(out_demo_dir, name + ".brsar"), replacements, ignore_missing=True))
+    for name, replacements in sorted(demo_replacements.items()):
+        os.makedirs(out_demo_dir, exist_ok=True)
+        summary["missing"] += len(be.rebuild_with_replacement(
+            demo_source(name), os.path.join(out_demo_dir, name + ".brsar"), replacements, ignore_missing=True))
 
     summary["locations"] -= summary["missing"]
     return summary

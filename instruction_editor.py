@@ -8,12 +8,13 @@ An instruction file names sounds by position::
       - All
 
 The editor lists the *unique* sounds that were decoded to WAV (the ``Indexes``
-and ``Demo`` folders).  A game sound usually sits in many positions and an
-instruction may name any of them, so a sound counts as included when the
-instruction names it or any byte-identical copy of it; patching replaces every
-copy either way.  Ticking a sound adds its own position, unticking it removes
-the positions of all its copies, and everything else in the file is written
-back the way it was read.
+and ``Demo`` folders).  A game sound usually sits in many positions, in WZSound
+and in the cutscene files, and an instruction may name any of them, so a sound
+counts as included when the instruction names it or any byte-identical copy of
+it; patching replaces every copy either way.  A sound WZSound and a cutscene
+file both have is listed with WZSound's.  Ticking a sound adds its own
+position, unticking it removes the positions of all its copies, and everything
+else in the file is written back the way it was read.
 """
 
 import os
@@ -79,27 +80,62 @@ def _audio_label(audio, name):
     return f"Audio {audio}: {name}" if name else f"Audio {audio}"
 
 
-def index_groups(working_directory):
+class _Catalogue:
+    """Every sound of the tables by content: its positions in WZSound and in
+    the cutscene files, and a name for it."""
+
+    def __init__(self):
+        self.keys = {}              # content -> [positions], WZSound's first
+        self.name = {}              # content -> a name one of the copies has
+        self.in_wzsound = set()     # contents WZSound has a position for
+        self.wz_content = {}        # WZSound position -> content
+        self.wz_name = {}           # WZSound position -> its own name
+        self.hd_only_name = {}      # (index, HD audio number) -> name, for sounds only HD has
+        self.demo = {}              # cutscene file -> (table, {id: position or None})
+
+        for entry in wd.load_wzsound_table(TABLE_VERSION).values():
+            index, audio, name = entry.get("wzprogram_index"), entry.get("rwav_audio_number"), entry.get("sound_name")
+            if audio is None:
+                if name:
+                    self.hd_only_name.setdefault((index, entry.get("version_audio_number")), name)
+                continue
+            key = ("wz", index, None, audio)
+            content = entry.get("rwav_data_hash")
+            if key not in self.wz_content:
+                self.wz_content[key] = content
+                self._add(content, key)
+                self.in_wzsound.add(content)
+            if name:
+                self.wz_name.setdefault(key, name)
+                self.name.setdefault(content, name)
+
+        for demo_name in wd.demo_table_names():
+            table = wd.load_demo_table(TABLE_VERSION, demo_name)
+            ranks = sorted({entry["rwsd_index"] for entry in table.values()})    # as wd.demo_rank_to_rwsd
+            positions = {}
+            for sid, entry in table.items():
+                content = entry.get("rwav_data_hash")
+                audio = entry.get("rwav_audio_number")
+                key = None if audio is None else ("demo", demo_name, ranks.index(entry["rwsd_index"]), audio)
+                positions[sid] = key
+                if key is not None:
+                    self._add(content, key)
+                if entry.get("sound_name"):
+                    self.name.setdefault(content, entry["sound_name"])
+            self.demo[demo_name] = (table, positions)
+
+    def _add(self, content, key):
+        keys = self.keys.setdefault(content, [])
+        if key not in keys:
+            keys.append(key)
+
+
+def index_groups(working_directory, catalogue=None):
     """The sounds in the ``Indexes`` folder, one group per index."""
     root = os.path.join(working_directory, wp.INDEX_DIR)
     if not os.path.isdir(root):
         return []
-
-    key_content, key_name, content_keys, content_name, hd_only_name = {}, {}, {}, {}, {}
-    for entry in wd.load_wzsound_table(TABLE_VERSION).values():
-        index, audio, name = entry.get("wzprogram_index"), entry.get("rwav_audio_number"), entry.get("sound_name")
-        if audio is None:
-            if name:
-                hd_only_name.setdefault((index, entry.get("version_audio_number")), name)
-            continue
-        key = ("wz", index, None, audio)
-        content = entry.get("rwav_data_hash")
-        if key not in key_content:
-            key_content[key] = content
-            content_keys.setdefault(content, []).append(key)
-        if name:
-            key_name.setdefault(key, name)
-            content_name.setdefault(content, name)
+    catalogue = catalogue or _Catalogue()
 
     groups = []
     for folder, index in _numbered(root, _INDEX_DIR):
@@ -107,19 +143,20 @@ def index_groups(working_directory):
         for filename, audio in _numbered(os.path.join(root, folder), _AUDIO_FILE):
             path = os.path.join(root, folder, filename)
             key = ("wz", index, None, audio)
-            content = key_content.get(key)
+            content = catalogue.wz_content.get(key)
             if content is None:
                 sounds.append(Sound(_audio_label(audio, None), path))
                 continue
-            name = key_name.get(key) or content_name.get(content)
-            sounds.append(Sound(_audio_label(audio, name), path, key, tuple(content_keys[content])))
+            name = catalogue.wz_name.get(key) or catalogue.name.get(content)
+            sounds.append(Sound(_audio_label(audio, name), path, key, tuple(catalogue.keys[content])))
         if sounds:
             groups.append(SoundGroup(f"Index {index}", sounds))
 
     # Sounds only the HD game has: they have no number instruction files can use.
     hd_root = os.path.join(root, wp.INDEX_HD_SUBDIR)
     hd_only = [
-        Sound(_label(f"Index {index}", audio, hd_only_name.get((index, audio))), os.path.join(hd_root, folder, filename))
+        Sound(_label(f"Index {index}", audio, catalogue.hd_only_name.get((index, audio))),
+              os.path.join(hd_root, folder, filename))
         for folder, index in _numbered(hd_root, _INDEX_DIR)
         for filename, audio in _numbered(os.path.join(hd_root, folder), _AUDIO_FILE)
     ]
@@ -128,57 +165,48 @@ def index_groups(working_directory):
     return groups
 
 
-def demo_groups(working_directory):
+def demo_groups(working_directory, catalogue=None):
     """The sounds in the ``Demo`` folder, one group per cutscene file.
 
-    The WAVs there are named after the table id of each entry; identical
-    entries of one cutscene file are listed once.
+    The WAVs there are named after the table id of each entry.  Each sound is
+    listed once: not again in a later cutscene file, and not at all when
+    WZSound has it too (it is listed with the indexes).
     """
     root = os.path.join(working_directory, wp.DEMO_DIR)
     if not os.path.isdir(root):
         return []
+    catalogue = catalogue or _Catalogue()
 
-    groups = []
+    groups, listed = [], set()
     for demo_name in sorted(os.listdir(root)):
         folder = os.path.join(root, demo_name)
-        table = wd.load_demo_table(TABLE_VERSION, demo_name) if os.path.isdir(folder) else {}
-        if not table:
-            continue
-        ranks = sorted({entry["rwsd_index"] for entry in table.values()})    # as wd.demo_rank_to_rwsd
-
-        def key_of(entry):
-            audio = entry.get("rwav_audio_number")
-            if audio is None:
-                return None
-            return ("demo", demo_name, ranks.index(entry["rwsd_index"]), audio)
-
-        content_keys, content_name = {}, {}
-        for entry in table.values():
-            content = entry.get("rwav_data_hash")
-            key = key_of(entry)
-            if key is not None and key not in content_keys.setdefault(content, []):
-                content_keys[content].append(key)
-            if entry.get("sound_name"):
-                content_name.setdefault(content, entry["sound_name"])
-
-        sounds, listed = [], set()
-        for filename, sound_id in _numbered(folder, _AUDIO_FILE):
+        table, positions = catalogue.demo.get(demo_name, ({}, {})) if os.path.isdir(folder) else ({}, {})
+        sounds = []
+        for filename, sound_id in _numbered(folder, _AUDIO_FILE) if table else ():
             entry = table.get(sound_id)
-            if entry is None or entry.get("rwav_data_hash") in listed:
+            if entry is None:
                 continue
             content = entry.get("rwav_data_hash")
+            if content in listed or content in catalogue.in_wzsound:
+                continue
             listed.add(content)
-            key = key_of(entry)
-            name = entry.get("sound_name") or content_name.get(content)
+            key = positions[sound_id]
+            name = entry.get("sound_name") or catalogue.name.get(content)
             path = os.path.join(folder, filename)
             if key is None:
                 sounds.append(Sound(f"{demo_name}: {name or filename}", path))
             else:
                 sounds.append(Sound(_label(f"{demo_name}_{key[2]:04d}", key[3], name), path,
-                                    key, tuple(content_keys[content])))
+                                    key, tuple(catalogue.keys[content])))
         if sounds:
             groups.append(SoundGroup(demo_name, sounds))
     return groups
+
+
+def sound_groups(working_directory):
+    """``{"index": index_groups, "demo": demo_groups}``, reading the tables once."""
+    catalogue = _Catalogue()
+    return {"index": index_groups(working_directory, catalogue), "demo": demo_groups(working_directory, catalogue)}
 
 
 def _ranges(numbers):

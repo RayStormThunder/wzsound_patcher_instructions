@@ -17,7 +17,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'b314e798e6a6b567',
 		"rwav_hash_hd"         : '968231935ba39e04',
 		"rwav_hash_hd_small"   : 'ed094c6d11e31fed',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	1: {
 		"sound_name"           : 'SE_Demo73_01_C4_37',
@@ -36,7 +36,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '0fe007c5e71d328e',
 		"rwav_hash_hd"         : '8b550bb21d2573c4',
 		"rwav_hash_hd_small"   : 'a574222328e1af22',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	2: {
 		"sound_name"           : 'SE_Demo73_01_C5',
@@ -55,7 +55,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '1e4bcbdd2603fdea',
 		"rwav_hash_hd"         : '608b5b37317ad54e',
 		"rwav_hash_hd_small"   : '3b282feb1ef29fa6',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	3: {
 		"sound_name"           : 'SE_Demo73_01_C0_87',
@@ -74,7 +74,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '6dd354f6ab34c975',
 		"rwav_hash_hd"         : '93b8f1f50cec9f39',
 		"rwav_hash_hd_small"   : 'ed7426957f478e95',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	4: {
 		"sound_name"           : 'SE_Demo73_01_C4_20',
@@ -93,7 +93,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'b073b5e651ee5381',
 		"rwav_hash_hd"         : '296a889f1b16980c',
 		"rwav_hash_hd_small"   : 'c3cb8ba4831a9f2f',
-		"duplicates"           : [],
+		"duplicates"           : {'Demo70_02': [28]},
 	},
 	5: {
 		"sound_name"           : 'SE_Demo73_01_Link_V_SET',
@@ -112,7 +112,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '119817a54cf7202c',
 		"rwav_hash_hd"         : '0c40fc6bff9c55cc',
 		"rwav_hash_hd_small"   : '54a7bfaeb9befe0f',
-		"duplicates"           : [],
+		"duplicates"           : {'Demo51_01': [11]},
 	},
 	6: {
 		"sound_name"           : 'SE_Demo73_01_C12_81',
@@ -131,7 +131,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '8b138835ba4c3150',
 		"rwav_hash_hd"         : '470fcbe4891c9db6',
 		"rwav_hash_hd_small"   : 'ac527a92e90cd03f',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	7: {
 		"sound_name"           : 'SE_Demo73_01_C14_7',
@@ -150,7 +150,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '57decb20c69c2c68',
 		"rwav_hash_hd"         : 'e7cefdea5775585c',
 		"rwav_hash_hd_small"   : '96c0f3d0e1baa7b2',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	8: {
 		"sound_name"           : 'SE_Demo73_01_C14_70',
@@ -169,7 +169,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '53b4b3fdc7fe7f6c',
 		"rwav_hash_hd"         : 'e7f93a9cf044a703',
 		"rwav_hash_hd_small"   : 'e7f903c1b3785d50',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	9: {
 		"sound_name"           : 'SE_Demo03_01_SWORD_GACHA',
@@ -188,7 +188,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '626ce2656df3a0b3',
 		"rwav_hash_hd"         : 'db66812b004a824a',
 		"rwav_hash_hd_small"   : '2e67029e67929cc9',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	10: {
 		"sound_name"           : 'SE_Demo73_01_SWORD_SWING',
@@ -207,7 +207,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '52324796a6b6ac28',
 		"rwav_hash_hd"         : '35df3bfdb19cf9f4',
 		"rwav_hash_hd_small"   : 'afdbc2a874ddc6dc',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	11: {
 		"sound_name"           : 'SE_Demo73_01_SWORD_SWING2',
@@ -226,7 +226,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '9fdac6df184d7322',
 		"rwav_hash_hd"         : '3ead4cbdf23f2d5c',
 		"rwav_hash_hd_small"   : '8f82d34a69104df1',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	12: {
 		"sound_name"           : 'SE_Demo73_01_C1_3',
@@ -245,7 +245,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '68ebb785bfe18ad6',
 		"rwav_hash_hd"         : 'a20854200256e1eb',
 		"rwav_hash_hd_small"   : '68be6f2a915b6621',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	13: {
 		"sound_name"           : 'SE_Demo73_01_C3',
@@ -264,7 +264,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '3d2a3e91cb493e39',
 		"rwav_hash_hd"         : '00e28eda730824ab',
 		"rwav_hash_hd_small"   : '8059748c53f41509',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	14: {
 		"sound_name"           : 'SE_Demo73_01_Girahim_V_UPPER',
@@ -283,7 +283,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'c3f49aeb0d0ffb53',
 		"rwav_hash_hd"         : 'b1a381b7a4cfbb8f',
 		"rwav_hash_hd_small"   : 'ee5b22746ebc5cf2',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	15: {
 		"sound_name"           : 'SE_Demo73_01_C6_40',
@@ -302,7 +302,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'c0b518e65495ddb6',
 		"rwav_hash_hd"         : '006bca0ba9fd93e6',
 		"rwav_hash_hd_small"   : '17371addd5467523',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	16: {
 		"sound_name"           : 'SE_Demo73_01_C7_26',
@@ -321,7 +321,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'b10bd037c5e23c8b',
 		"rwav_hash_hd"         : '039ae1eec38ad5b8',
 		"rwav_hash_hd_small"   : 'abdaa690d2ca8a46',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	17: {
 		"sound_name"           : 'SE_Demo73_01_C13_3',
@@ -340,7 +340,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '08a0578b8ea85592',
 		"rwav_hash_hd"         : 'aad4d0e14c126035',
 		"rwav_hash_hd_small"   : '4198ee16e93da0a8',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	18: {
 		"sound_name"           : 'SE_Demo73_01_Girahim_V_GROWL',
@@ -359,7 +359,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'bcb72514698197f6',
 		"rwav_hash_hd"         : '8250e9fb3934678c',
 		"rwav_hash_hd_small"   : 'e9e7dc184ca45ff9',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	19: {
 		"sound_name"           : 'SE_Demo73_01_Girahim_V_GROWL2',
@@ -378,7 +378,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'fa73501b06dcc63c',
 		"rwav_hash_hd"         : '9eb45301bab35009',
 		"rwav_hash_hd_small"   : '83357a9190216964',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	20: {
 		"sound_name"           : 'SE_Demo73_01_Girahim_V_SWORD',
@@ -397,7 +397,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'c6cc7f00f63e9450',
 		"rwav_hash_hd"         : '428c3e4c493bcacf',
 		"rwav_hash_hd_small"   : '811365e111e548b5',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	21: {
 		"sound_name"           : 'SE_Demo73_01_C15',
@@ -416,7 +416,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '507e7664e8c3ed3c',
 		"rwav_hash_hd"         : 'da7c4f6fa2018db1',
 		"rwav_hash_hd_small"   : 'c1cfc527fd0ac573',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	22: {
 		"sound_name"           : 'SE_Demo73_01_C8_82',
@@ -435,7 +435,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '3b29027b1365efb3',
 		"rwav_hash_hd"         : 'd696e6088163f3a2',
 		"rwav_hash_hd_small"   : '46af101ddad8bc85',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	23: {
 		"sound_name"           : 'SE_Demo73_01_M8_W0_102',
@@ -454,7 +454,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'c6ee27de7abe6b0c',
 		"rwav_hash_hd"         : '8cdac40bb74d5c52',
 		"rwav_hash_hd_small"   : 'cf1047bc19bfd39c',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	24: {
 		"sound_name"           : 'SE_Demo73_01_M4_W0_43',
@@ -473,7 +473,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a68c76db3d1a6939',
 		"rwav_hash_hd"         : 'ddb20642700aaf6c',
 		"rwav_hash_hd_small"   : 'bc1fb65226e6be8f',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	25: {
 		"sound_name"           : None,
@@ -492,7 +492,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '3e15c22a5aaa5e9d',
 		"rwav_hash_hd"         : 'd4d98940e958340e',
 		"rwav_hash_hd_small"   : 'e80f445dd02dbacf',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	26: {
 		"sound_name"           : None,
@@ -511,7 +511,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '035ac5dc6a5dc4ad',
 		"rwav_hash_hd"         : '4dee6f5a95c1b9ea',
 		"rwav_hash_hd_small"   : '210eeaa4b449a515',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	27: {
 		"sound_name"           : None,
@@ -530,7 +530,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '8941e8d73ef6d079',
 		"rwav_hash_hd"         : 'da61136159e64af7',
 		"rwav_hash_hd_small"   : '31d06927a174d6a4',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	28: {
 		"sound_name"           : None,
@@ -549,7 +549,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '5b7ddcb019f6874d',
 		"rwav_hash_hd"         : 'e32b9b0c99ab824b',
 		"rwav_hash_hd_small"   : '863e9ee335685139',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	29: {
 		"sound_name"           : None,
@@ -568,7 +568,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '54619224748994e1',
 		"rwav_hash_hd"         : 'cd59fa95ef92675f',
 		"rwav_hash_hd_small"   : '8375845d0cbe03c1',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	30: {
 		"sound_name"           : None,
@@ -587,7 +587,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'b79048a20a3595d8',
 		"rwav_hash_hd"         : '4a24452c510fecdc',
 		"rwav_hash_hd_small"   : '3ad30ba723804731',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	31: {
 		"sound_name"           : None,
@@ -606,7 +606,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'dc026fc08568a551',
 		"rwav_hash_hd"         : '22316686139a0bd7',
 		"rwav_hash_hd_small"   : '123c56e40ec2c6c3',
-		"duplicates"           : [],
+		"duplicates"           : {},
 	},
 	32: {
 		"sound_name"           : None,
@@ -625,7 +625,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'd50c208d2ba46b4e',
 		"rwav_hash_hd"         : 'dc0f66351a59a170',
 		"rwav_hash_hd_small"   : 'd9a9aa7a681214d6',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [136, 1571, 1572, 2578, 2579, 2580, 2581, 2582, 2583, 2584, 3190], 'Demo04_01': [79], 'Demo05_01': [59], 'Demo08_01': [49], 'Demo11_01': [53], 'Demo15_01': [9], 'Demo15_02': [13], 'Demo15_03': [22], 'Demo17_01': [31], 'Demo21_01': [67], 'Demo23_01': [13], 'Demo29_01': [27], 'Demo31_01': [16], 'Demo36_01': [133], 'Demo41_01': [17], 'Demo43_02': [24], 'Demo44_01': [16], 'Demo47_01': [57], 'Demo48_01': [16], 'Demo50_01': [20], 'Demo51_01': [78], 'Demo52_01': [57], 'Demo59_01': [39], 'Demo62_01': [50], 'Demo64_01': [11], 'Demo64_06': [27], 'Demo68_01': [29], 'Demo69_01': [13], 'Demo69_02': [5], 'Demo69_03': [12], 'Demo70_01': [47], 'Demo70_02': [88], 'Demo75_04': [24], 'Demo77_01': [80], 'Demo79_01': [48]},
 	},
 	33: {
 		"sound_name"           : None,
@@ -644,7 +644,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '1249dc2a4731d9ab',
 		"rwav_hash_hd"         : '22724573db66aba3',
 		"rwav_hash_hd_small"   : '6c5e10851fc56ded',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [137, 1573, 1574, 2585, 2586, 2587, 2588, 2589, 2590, 2591, 3191], 'Demo04_01': [80], 'Demo05_01': [60], 'Demo08_01': [50], 'Demo11_01': [54], 'Demo15_01': [10], 'Demo15_02': [14], 'Demo15_03': [23], 'Demo17_01': [32], 'Demo21_01': [68], 'Demo23_01': [14], 'Demo29_01': [28], 'Demo31_01': [17], 'Demo36_01': [134], 'Demo41_01': [18], 'Demo43_02': [25], 'Demo44_01': [17], 'Demo47_01': [58], 'Demo48_01': [17], 'Demo50_01': [21], 'Demo51_01': [79], 'Demo52_01': [58], 'Demo59_01': [40], 'Demo62_01': [51], 'Demo64_01': [12], 'Demo64_06': [28], 'Demo68_01': [30], 'Demo69_01': [14], 'Demo69_02': [6], 'Demo69_03': [13], 'Demo70_01': [48], 'Demo70_02': [89], 'Demo75_04': [25], 'Demo77_01': [81], 'Demo79_01': [49]},
 	},
 	34: {
 		"sound_name"           : None,
@@ -663,7 +663,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '075a64310cc8b006',
 		"rwav_hash_hd"         : '006f48af702fe6a5',
 		"rwav_hash_hd_small"   : '7d204a07e0a67a77',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [138, 1575, 1576, 2592, 2593, 2594, 2595, 2596, 2597, 2598, 3192], 'Demo04_01': [81], 'Demo05_01': [61], 'Demo08_01': [51], 'Demo11_01': [55], 'Demo15_01': [11], 'Demo15_02': [15], 'Demo15_03': [24], 'Demo17_01': [33], 'Demo21_01': [69], 'Demo23_01': [15], 'Demo29_01': [29], 'Demo31_01': [18], 'Demo36_01': [135], 'Demo41_01': [19], 'Demo43_02': [26], 'Demo44_01': [18], 'Demo47_01': [59], 'Demo48_01': [18], 'Demo50_01': [22], 'Demo51_01': [80], 'Demo52_01': [59], 'Demo59_01': [41], 'Demo62_01': [52], 'Demo64_01': [13], 'Demo64_06': [29], 'Demo68_01': [31], 'Demo69_01': [15], 'Demo69_02': [7], 'Demo69_03': [14], 'Demo70_01': [49], 'Demo70_02': [90], 'Demo75_04': [26], 'Demo77_01': [82], 'Demo79_01': [50]},
 	},
 	35: {
 		"sound_name"           : None,
@@ -682,7 +682,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '46feea3bd0d5fa0a',
 		"rwav_hash_hd"         : 'e26e829ff68a6375',
 		"rwav_hash_hd_small"   : '11850b73a1247c28',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [139, 1577, 1578, 2599, 2600, 2601, 2602, 2603, 2604, 2605, 3193], 'Demo04_01': [82, 108, 132], 'Demo05_01': [62], 'Demo08_01': [47, 52, 78], 'Demo11_01': [56], 'Demo13_01': [60], 'Demo15_01': [12], 'Demo15_02': [16], 'Demo15_03': [25], 'Demo17_01': [29, 34], 'Demo21_01': [70], 'Demo23_01': [16], 'Demo29_01': [30], 'Demo31_01': [19], 'Demo36_01': [136], 'Demo41_01': [20], 'Demo43_02': [27], 'Demo44_01': [19], 'Demo47_01': [60], 'Demo48_01': [19], 'Demo49_01': [77, 90], 'Demo50_01': [23], 'Demo51_01': [81], 'Demo52_01': [60], 'Demo59_01': [42], 'Demo62_01': [53], 'Demo64_01': [14], 'Demo64_02': [30], 'Demo64_03': [18], 'Demo64_04': [25], 'Demo64_06': [30], 'Demo68_01': [32], 'Demo69_01': [16], 'Demo69_02': [8], 'Demo69_03': [15], 'Demo70_01': [50], 'Demo70_02': [91], 'Demo72_01': [89, 102], 'Demo75_04': [27], 'Demo77_01': [83], 'Demo79_01': [51]},
 	},
 	36: {
 		"sound_name"           : None,
@@ -701,7 +701,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '4886b0c16c3ca847',
 		"rwav_hash_hd"         : '7cc1432e2ed65cb6',
 		"rwav_hash_hd_small"   : 'd41aaf18359bf1ce',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [152, 1603, 1604, 2690, 2691, 2692, 2693, 2694, 2695, 2696, 3206], 'Demo04_01': [95], 'Demo05_01': [75], 'Demo08_01': [65], 'Demo11_01': [69], 'Demo15_01': [25], 'Demo15_02': [29], 'Demo15_03': [38], 'Demo17_01': [47], 'Demo21_01': [83], 'Demo23_01': [29], 'Demo29_01': [43], 'Demo31_01': [32], 'Demo36_01': [149], 'Demo41_01': [33], 'Demo43_02': [40], 'Demo44_01': [32], 'Demo47_01': [73], 'Demo48_01': [32], 'Demo50_01': [36], 'Demo51_01': [94], 'Demo52_01': [73], 'Demo59_01': [55], 'Demo62_01': [66], 'Demo64_01': [27], 'Demo64_06': [43], 'Demo68_01': [45], 'Demo69_01': [29], 'Demo69_02': [21], 'Demo69_03': [28], 'Demo70_01': [63], 'Demo70_02': [104], 'Demo75_04': [40], 'Demo77_01': [96], 'Demo79_01': [64]},
 	},
 	37: {
 		"sound_name"           : None,
@@ -720,7 +720,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a086a014014d20ee',
 		"rwav_hash_hd"         : '974ea8c35798bf20',
 		"rwav_hash_hd_small"   : '2cdb9b36dad7c492',
-		"duplicates"           : [86],
+		"duplicates"           : {'WZSound': [118, 1541, 1542, 3175], 'Demo04_01': [78, 96, 112], 'Demo05_01': [58], 'Demo08_01': [27, 48, 66], 'Demo11_01': [52], 'Demo13_01': [45], 'Demo15_01': [8], 'Demo15_02': [12], 'Demo15_03': [21], 'Demo17_01': [9, 30], 'Demo21_01': [66], 'Demo23_01': [12], 'Demo29_01': [26], 'Demo31_01': [15], 'Demo36_01': [132], 'Demo41_01': [16], 'Demo43_01': [16], 'Demo43_02': [23], 'Demo44_01': [15], 'Demo47_01': [56], 'Demo48_01': [15], 'Demo49_01': [62, 78], 'Demo50_01': [19], 'Demo51_01': [77], 'Demo52_01': [56], 'Demo59_01': [38], 'Demo62_01': [49], 'Demo64_01': [10], 'Demo64_02': [10], 'Demo64_03': [6], 'Demo64_04': [5], 'Demo64_05': [23], 'Demo64_06': [26], 'Demo68_01': [28], 'Demo69_01': [12], 'Demo69_02': [4], 'Demo69_03': [11], 'Demo70_01': [46], 'Demo70_02': [87], 'Demo72_01': [69, 90], 'Demo73_01': [86], 'Demo75_01': [28], 'Demo75_02': [30], 'Demo75_04': [23], 'Demo77_01': [79], 'Demo79_01': [47]},
 	},
 	38: {
 		"sound_name"           : None,
@@ -739,7 +739,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'f5df5b30632f5c0f',
 		"rwav_hash_hd"         : 'e0378214c73c481d',
 		"rwav_hash_hd_small"   : '7b80dae09a57a932',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [151, 1601, 1602, 2683, 2684, 2685, 2686, 2687, 2688, 2689, 3205], 'Demo04_01': [94], 'Demo05_01': [74], 'Demo08_01': [64], 'Demo11_01': [68], 'Demo15_01': [24], 'Demo15_02': [28], 'Demo15_03': [37], 'Demo17_01': [46], 'Demo21_01': [82], 'Demo23_01': [28], 'Demo29_01': [42], 'Demo31_01': [31], 'Demo36_01': [148], 'Demo41_01': [32], 'Demo43_02': [39], 'Demo44_01': [31], 'Demo47_01': [72], 'Demo48_01': [31], 'Demo50_01': [35], 'Demo51_01': [93], 'Demo52_01': [72], 'Demo59_01': [54], 'Demo62_01': [65], 'Demo64_01': [26], 'Demo64_06': [42], 'Demo68_01': [44], 'Demo69_01': [28], 'Demo69_02': [20], 'Demo69_03': [27], 'Demo70_01': [62], 'Demo70_02': [103], 'Demo75_04': [39], 'Demo77_01': [95], 'Demo79_01': [63]},
 	},
 	39: {
 		"sound_name"           : None,
@@ -758,7 +758,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a6d783ae7306a5ce',
 		"rwav_hash_hd"         : '26799a1d1a2d9bb5',
 		"rwav_hash_hd_small"   : 'c11c22d78efeee9d',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [247, 974, 975, 976, 1175, 1401, 1402, 3124, 4980, 7690, 8131, 8146, 9383, 11757, 11758, 11759, 11760, 12673, 13537, 14082, 20304, 20474, 22511, 23025, 23646, 24021, 24686, 24816, 25005, 25227, 25388, 26102, 27187, 27351, 27635, 28005, 28248, 28605, 28992, 29238, 29685, 29725, 29755, 29775, 29975, 30456, 31030, 31719, 31904, 32180, 32811, 33177, 33909, 34819, 35242, 37423, 37792, 42431, 42502, 42573, 42644, 42715, 42788, 42808, 42880, 42954, 42998, 43078, 43155, 43227, 43297, 43366, 43448, 43470, 43500, 43574, 43603, 43648, 43764], 'Demo36_01': [113]},
 	},
 	40: {
 		"sound_name"           : None,
@@ -777,7 +777,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a6438acb45b15984',
 		"rwav_hash_hd"         : 'f713c41098e796c2',
 		"rwav_hash_hd_small"   : '0c8de1677b962335',
-		"duplicates"           : [75],
+		"duplicates"           : {'WZSound': [93, 1345, 1346, 3096, 5493, 5494, 5495, 5496, 5630, 5631, 6595, 7470, 7471, 8116, 9623, 9880, 18475, 18476, 18659, 21116, 22980, 24183, 26506, 26629, 26837, 29892, 30072, 30209, 40867, 41183, 41241, 41398, 41530], 'Demo04_01': [56], 'Demo08_01': [25], 'Demo12_02': [33, 64], 'Demo21_01': [52], 'Demo36_01': [99], 'Demo51_01': [66], 'Demo72_01': [58], 'Demo73_01': [75]},
 	},
 	41: {
 		"sound_name"           : None,
@@ -796,7 +796,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'd06fa18b32468992',
 		"rwav_hash_hd"         : 'af7de40f20dbaf71',
 		"rwav_hash_hd_small"   : '99027ef94524f120',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1231, 1232, 3039, 4988, 5051, 11789, 11790, 11791, 11792, 12681, 13545, 14090, 19653, 20312, 20482, 22518, 22730, 23033, 23612, 23929, 24477, 24865, 25235, 25396, 26109, 27195, 27359, 27643, 28013, 28256, 28613, 29000, 29246, 29693, 30464, 31038, 31727, 31912, 32188, 32819, 32903, 33185, 33917, 34827, 35250, 37431, 37800], 'Demo36_01': [114]},
 	},
 	42: {
 		"sound_name"           : None,
@@ -815,7 +815,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'c6b55f8e03de250f',
 		"rwav_hash_hd"         : '9aca226118713cd1',
 		"rwav_hash_hd_small"   : 'a44308a567d9fdfd',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [8774, 39239, 39545, 39743], 'Demo36_01': [115]},
 	},
 	43: {
 		"sound_name"           : None,
@@ -834,7 +834,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '37eb626b1320789f',
 		"rwav_hash_hd"         : 'a92f3daf60064450',
 		"rwav_hash_hd_small"   : '3f3c349324f04d83',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [8775, 39240, 39546, 39744], 'Demo36_01': [116]},
 	},
 	44: {
 		"sound_name"           : None,
@@ -853,7 +853,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'd294b9b1ddcd2fff',
 		"rwav_hash_hd"         : '3f454b093c9ba036',
 		"rwav_hash_hd_small"   : '9113f52a5072f6bd',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1291, 1292, 3069, 5646, 5647, 40875, 41249, 41406]},
 	},
 	45: {
 		"sound_name"           : None,
@@ -872,7 +872,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a19295e64e3efdc1',
 		"rwav_hash_hd"         : 'f0630f694d8e6be1',
 		"rwav_hash_hd_small"   : 'c1b13381da13c450',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1293, 1294, 3070, 5648, 5649, 6039, 6040, 6041, 6042, 6043, 6194, 26857, 26992, 40876, 41250, 41407]},
 	},
 	46: {
 		"sound_name"           : None,
@@ -891,7 +891,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '0a163101fa722bd4',
 		"rwav_hash_hd"         : 'd1a421a3b097d3f8',
 		"rwav_hash_hd_small"   : 'd27dc335eac7b976',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1295, 1296, 3071, 5650, 5651, 40877, 41251, 41408]},
 	},
 	47: {
 		"sound_name"           : None,
@@ -910,7 +910,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'c79ebc167a4bc5a0',
 		"rwav_hash_hd"         : 'ddc037dda14068e4',
 		"rwav_hash_hd_small"   : '2037d66f3c75961e',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5642, 5643, 40873, 41247, 41404]},
 	},
 	48: {
 		"sound_name"           : None,
@@ -929,7 +929,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'e5713bbece3967cd',
 		"rwav_hash_hd"         : '89883f273402de67',
 		"rwav_hash_hd_small"   : 'd913b730134314fb',
-		"duplicates"           : [67],
+		"duplicates"           : {'WZSound': [5461, 5462, 5463, 5464, 5614, 5615, 6587, 7454, 7455, 9872, 22972, 26498, 26621, 26829, 29884, 30064, 30201, 40859, 41175, 41233, 41390, 41522], 'Demo12_02': [56], 'Demo21_01': [44], 'Demo51_01': [58], 'Demo72_01': [50], 'Demo73_01': [67]},
 	},
 	49: {
 		"sound_name"           : None,
@@ -948,7 +948,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '8c0ca3fa3399765b',
 		"rwav_hash_hd"         : '2990a7a860ee157b',
 		"rwav_hash_hd_small"   : '282a626499c588f6',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [4364, 37050, 37118, 37575, 42422, 43719, 43739, 43743]},
 	},
 	50: {
 		"sound_name"           : None,
@@ -967,7 +967,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '92b185a93ace421b',
 		"rwav_hash_hd"         : 'd141d93ec5edc566',
 		"rwav_hash_hd_small"   : '9dce1d8a9b88d19f',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [4568, 5393, 5394, 5395, 5396, 5580, 5581, 5979, 5980, 5981, 5982, 5983, 6570, 7420, 7421, 9855, 22955, 26481, 26604, 26812, 26980, 29834, 29952, 30047, 30184, 40843, 41158, 41216, 41374, 41505], 'Demo12_02': [39], 'Demo21_01': [27], 'Demo36_01': [81], 'Demo51_01': [41], 'Demo70_02': [74], 'Demo72_01': [33], 'Demo75_01': [24]},
 	},
 	51: {
 		"sound_name"           : None,
@@ -986,7 +986,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '473406aca805a0b9',
 		"rwav_hash_hd"         : 'f861548cc3a8c836',
 		"rwav_hash_hd_small"   : '91729dd20e859092',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [4569, 5397, 5398, 5399, 5400, 5582, 5583, 5984, 5985, 5986, 5987, 5988, 6571, 7422, 7423, 9856, 22956, 26482, 26605, 26813, 26981, 29835, 29953, 30048, 30185, 40844, 41159, 41217, 41375, 41506], 'Demo12_02': [40], 'Demo21_01': [28], 'Demo36_01': [82], 'Demo51_01': [42], 'Demo70_02': [75], 'Demo72_01': [34], 'Demo75_01': [25]},
 	},
 	52: {
 		"sound_name"           : None,
@@ -1005,7 +1005,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'bbc49c99feb680bf',
 		"rwav_hash_hd"         : '51d24d5a9f4834b6',
 		"rwav_hash_hd_small"   : '7e76eb78aa3944e3',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5401, 5402, 5403, 5404, 5584, 5585, 6572, 7424, 7425, 9857, 22957, 26483, 26606, 26814, 29870, 30049, 30186, 40845, 41160, 41218, 41376, 41507], 'Demo12_02': [41], 'Demo21_01': [29], 'Demo51_01': [43], 'Demo70_02': [76], 'Demo72_01': [35]},
 	},
 	53: {
 		"sound_name"           : None,
@@ -1024,7 +1024,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '8ab7f2498d8ede6f',
 		"rwav_hash_hd"         : '9ececd7dd8469dbd',
 		"rwav_hash_hd_small"   : '7b16c824c975e784',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5405, 5406, 5407, 5408, 5586, 5587, 6573, 7426, 7427, 9858, 22958, 26484, 26607, 26815, 29871, 30050, 30187, 40846, 41161, 41219, 41377, 41508], 'Demo12_02': [42], 'Demo21_01': [30], 'Demo36_01': [83], 'Demo51_01': [44], 'Demo70_02': [77], 'Demo72_01': [36]},
 	},
 	54: {
 		"sound_name"           : None,
@@ -1043,7 +1043,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '82cb9e09c3764eb7',
 		"rwav_hash_hd"         : 'f2a83bd8812f4468',
 		"rwav_hash_hd_small"   : 'b93e573fd61e8534',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5409, 5410, 5411, 5412, 5588, 5589, 6574, 7428, 7429, 9859, 22959, 26485, 26608, 26816, 29872, 30051, 30188, 40847, 41162, 41220, 41378, 41509], 'Demo12_02': [43], 'Demo21_01': [31], 'Demo51_01': [45], 'Demo70_02': [78], 'Demo72_01': [37]},
 	},
 	55: {
 		"sound_name"           : None,
@@ -1062,7 +1062,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'b1e3e0931f4105d2',
 		"rwav_hash_hd"         : '205f0cc504e663a5',
 		"rwav_hash_hd_small"   : 'b7cdbb65bc908105',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5413, 5414, 5415, 5416, 5590, 5591, 6575, 7430, 7431, 9860, 22960, 26486, 26609, 26817, 29873, 30052, 30189, 40848, 41163, 41221, 41379, 41510], 'Demo12_02': [44], 'Demo21_01': [32], 'Demo36_01': [84], 'Demo51_01': [46], 'Demo70_02': [79], 'Demo72_01': [38], 'Demo75_01': [26]},
 	},
 	56: {
 		"sound_name"           : None,
@@ -1081,7 +1081,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'caf7487d429df366',
 		"rwav_hash_hd"         : 'dd6a1e69897bb7ff',
 		"rwav_hash_hd_small"   : 'f70fe8edd3f702b2',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [4570, 5417, 5418, 5419, 5420, 5592, 5593, 5989, 5990, 5991, 5992, 5993, 6576, 7432, 7433, 9861, 22961, 26487, 26610, 26818, 26982, 29836, 29954, 30053, 30190, 40849, 41164, 41222, 41380, 41511], 'Demo12_02': [45], 'Demo21_01': [33], 'Demo36_01': [85], 'Demo51_01': [47], 'Demo70_02': [80], 'Demo72_01': [39], 'Demo75_01': [27]},
 	},
 	57: {
 		"sound_name"           : None,
@@ -1100,7 +1100,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '26c1cf72ec8ddd6a',
 		"rwav_hash_hd"         : 'baca1e1f8ca92c5a',
 		"rwav_hash_hd_small"   : '83e61603f9a27cf6',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5421, 5422, 5423, 5424, 5594, 5595, 6577, 7434, 7435, 9862, 22962, 26488, 26611, 26819, 29874, 30054, 30191, 40850, 41165, 41223, 41381, 41512], 'Demo12_02': [46], 'Demo21_01': [34], 'Demo51_01': [48], 'Demo72_01': [40]},
 	},
 	58: {
 		"sound_name"           : None,
@@ -1119,7 +1119,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'fbab003505a14272',
 		"rwav_hash_hd"         : 'd131b516021bec09',
 		"rwav_hash_hd_small"   : 'b5b7c9da7d0037f2',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5425, 5426, 5427, 5428, 5596, 5597, 6578, 7436, 7437, 9863, 22963, 26489, 26612, 26820, 29875, 30055, 30192, 40851, 41166, 41224, 41382, 41513], 'Demo12_02': [47], 'Demo21_01': [35], 'Demo36_01': [86], 'Demo51_01': [49], 'Demo70_02': [69], 'Demo72_01': [41]},
 	},
 	59: {
 		"sound_name"           : None,
@@ -1138,7 +1138,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '18a01d0b0d5263a8',
 		"rwav_hash_hd"         : '32c8fb72d843c2c0',
 		"rwav_hash_hd_small"   : '9e96edcfe046a98d',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5429, 5430, 5431, 5432, 5598, 5599, 6579, 7438, 7439, 9864, 22964, 26490, 26613, 26821, 29876, 30056, 30193, 40852, 41167, 41225, 41383, 41514], 'Demo12_02': [48], 'Demo21_01': [36], 'Demo36_01': [87], 'Demo51_01': [50], 'Demo70_02': [70], 'Demo72_01': [42]},
 	},
 	60: {
 		"sound_name"           : None,
@@ -1157,7 +1157,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '4ce4f03856d921c9',
 		"rwav_hash_hd"         : 'e83ed2b5e86a8c35',
 		"rwav_hash_hd_small"   : '8493c0312dc17714',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5433, 5434, 5435, 5436, 5600, 5601, 6580, 7440, 7441, 9865, 22965, 26491, 26614, 26822, 29877, 30057, 30194, 40853, 41168, 41226, 41384, 41515], 'Demo12_02': [49], 'Demo21_01': [37], 'Demo36_01': [88], 'Demo51_01': [51], 'Demo70_02': [71], 'Demo72_01': [43]},
 	},
 	61: {
 		"sound_name"           : None,
@@ -1176,7 +1176,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '5d46502317a78624',
 		"rwav_hash_hd"         : 'af8115a87375da65',
 		"rwav_hash_hd_small"   : '418bbbbbd1441988',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5437, 5438, 5439, 5440, 5602, 5603, 6581, 7442, 7443, 9866, 22966, 26492, 26615, 26823, 29878, 30058, 30195, 40854, 41169, 41227, 41385, 41516], 'Demo12_02': [50], 'Demo21_01': [38], 'Demo36_01': [89], 'Demo51_01': [52], 'Demo70_02': [72], 'Demo72_01': [44]},
 	},
 	62: {
 		"sound_name"           : None,
@@ -1195,7 +1195,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '51caf65b315267ed',
 		"rwav_hash_hd"         : 'f35ecf70ec57435c',
 		"rwav_hash_hd_small"   : 'fc31e619ce65ebbf',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5441, 5442, 5443, 5444, 5604, 5605, 6582, 7444, 7445, 9867, 22967, 26493, 26616, 26824, 29879, 30059, 30196, 40855, 41170, 41228, 41386, 41517], 'Demo12_02': [51], 'Demo21_01': [39], 'Demo36_01': [90], 'Demo51_01': [53], 'Demo70_02': [73], 'Demo72_01': [45]},
 	},
 	63: {
 		"sound_name"           : None,
@@ -1214,7 +1214,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '94e8cfe3d0323e3b',
 		"rwav_hash_hd"         : '82ea299f3f2e1d3a',
 		"rwav_hash_hd_small"   : '0967a2876bb0d790',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5445, 5446, 5447, 5448, 5606, 5607, 6583, 7446, 7447, 9868, 22968, 26494, 26617, 26825, 29880, 30060, 30197, 40856, 41171, 41229, 41387, 41518], 'Demo12_02': [52], 'Demo21_01': [40], 'Demo36_01': [91], 'Demo51_01': [54], 'Demo70_02': [68], 'Demo72_01': [46]},
 	},
 	64: {
 		"sound_name"           : None,
@@ -1233,7 +1233,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'e0aff986be7a3acb',
 		"rwav_hash_hd"         : '10db04b29d38c805',
 		"rwav_hash_hd_small"   : '1c6f66e17cebbb33',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1297, 1298, 3072, 5449, 5450, 5451, 5452, 5608, 5609, 6584, 7448, 7449, 9869, 22969, 26495, 26618, 26826, 29881, 30061, 30198, 40857, 41172, 41230, 41388, 41519], 'Demo12_02': [53], 'Demo21_01': [41], 'Demo51_01': [55], 'Demo72_01': [47]},
 	},
 	65: {
 		"sound_name"           : None,
@@ -1252,7 +1252,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '57bad676a97e0872',
 		"rwav_hash_hd"         : 'ae2fc9077d5fd0cb',
 		"rwav_hash_hd_small"   : 'd5755a9d6cadaf8f',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1299, 1300, 3073, 5453, 5454, 5455, 5456, 5610, 5611, 6585, 7450, 7451, 9870, 22970, 26496, 26619, 26827, 29882, 30062, 30199, 40858, 41173, 41231, 41389, 41520], 'Demo12_02': [54], 'Demo21_01': [42], 'Demo51_01': [56], 'Demo72_01': [48]},
 	},
 	66: {
 		"sound_name"           : None,
@@ -1271,7 +1271,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a7420cea7fe8b1f0',
 		"rwav_hash_hd"         : 'f60014495e00600b',
 		"rwav_hash_hd_small"   : '058962f7ef778087',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [239, 1419, 1420, 3133, 5457, 5458, 5459, 5460, 5612, 5613, 6119, 6120, 6121, 6122, 6123, 6586, 6625, 7452, 7453, 9273, 9276, 9426, 9871, 20363, 22243, 22971, 24870, 25035, 26256, 26497, 26620, 26828, 27008, 27225, 27389, 27675, 28129, 28287, 29883, 30063, 30200, 40842, 41174, 41232, 41351, 41373, 41521, 41749, 41767, 41783, 41799], 'Demo12_02': [36, 55], 'Demo21_01': [43], 'Demo36_01': [92], 'Demo51_01': [57], 'Demo72_01': [49]},
 	},
 	67: {
 		"sound_name"           : None,
@@ -1290,7 +1290,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'e5713bbece3967cd',
 		"rwav_hash_hd"         : '89883f273402de67',
 		"rwav_hash_hd_small"   : 'd913b730134314fb',
-		"duplicates"           : [48],
+		"duplicates"           : {'WZSound': [5461, 5462, 5463, 5464, 5614, 5615, 6587, 7454, 7455, 9872, 22972, 26498, 26621, 26829, 29884, 30064, 30201, 40859, 41175, 41233, 41390, 41522], 'Demo12_02': [56], 'Demo21_01': [44], 'Demo51_01': [58], 'Demo72_01': [50], 'Demo73_01': [48]},
 	},
 	68: {
 		"sound_name"           : None,
@@ -1309,7 +1309,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '0083a9d1ad57621a',
 		"rwav_hash_hd"         : 'a5a6891abc1509c6',
 		"rwav_hash_hd_small"   : '9d921b6d29c42e4b',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5465, 5466, 5467, 5468, 5616, 5617, 6588, 7456, 7457, 9873, 22973, 26499, 26622, 26830, 29885, 30065, 30202, 40860, 41176, 41234, 41391, 41523], 'Demo12_02': [57], 'Demo21_01': [45], 'Demo51_01': [59], 'Demo72_01': [51]},
 	},
 	69: {
 		"sound_name"           : None,
@@ -1328,7 +1328,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'f620d7a62895dc31',
 		"rwav_hash_hd"         : '705f6a16a0660300',
 		"rwav_hash_hd_small"   : '2af584f75430edc9',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5469, 5470, 5471, 5472, 5618, 5619, 6589, 7458, 7459, 9874, 22974, 26500, 26623, 26831, 29886, 30066, 30203, 40861, 41177, 41235, 41392, 41524], 'Demo12_02': [58], 'Demo21_01': [46], 'Demo36_01': [93], 'Demo51_01': [60], 'Demo72_01': [52]},
 	},
 	70: {
 		"sound_name"           : None,
@@ -1347,7 +1347,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '622c5c9585c00882',
 		"rwav_hash_hd"         : '87924949bc9be42c',
 		"rwav_hash_hd_small"   : '835367947642f610',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5473, 5474, 5475, 5476, 5620, 5621, 6590, 7460, 7461, 9875, 22975, 26501, 26624, 26832, 29887, 30067, 30204, 40862, 41178, 41236, 41393, 41525], 'Demo12_02': [59], 'Demo21_01': [47], 'Demo36_01': [94], 'Demo51_01': [61], 'Demo70_02': [81], 'Demo72_01': [53]},
 	},
 	71: {
 		"sound_name"           : None,
@@ -1366,7 +1366,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'd7246faab61dc77d',
 		"rwav_hash_hd"         : '554a213787e72979',
 		"rwav_hash_hd_small"   : 'fbca0a8db119c6a1',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5477, 5478, 5479, 5480, 5622, 5623, 6591, 7462, 7463, 9876, 22976, 26502, 26625, 26833, 29888, 30068, 30205, 40863, 41179, 41237, 41394, 41526], 'Demo12_02': [60], 'Demo21_01': [48], 'Demo36_01': [95], 'Demo51_01': [62], 'Demo72_01': [54]},
 	},
 	72: {
 		"sound_name"           : None,
@@ -1385,7 +1385,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'f8bb5e06c80828e3',
 		"rwav_hash_hd"         : 'ebbcb345e08b4d7b',
 		"rwav_hash_hd_small"   : 'e4f404d23eba726f',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5481, 5482, 5483, 5484, 5624, 5625, 6592, 7464, 7465, 9877, 22977, 26503, 26626, 26834, 29889, 30069, 30206, 40864, 41180, 41238, 41395, 41527], 'Demo12_02': [61], 'Demo21_01': [49], 'Demo36_01': [96], 'Demo51_01': [63], 'Demo72_01': [55]},
 	},
 	73: {
 		"sound_name"           : None,
@@ -1404,7 +1404,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '2824405a624093ae',
 		"rwav_hash_hd"         : 'b756e82cd925339e',
 		"rwav_hash_hd_small"   : '908a577713a7117b',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5485, 5486, 5487, 5488, 5626, 5627, 6593, 7466, 7467, 9878, 22978, 26504, 26627, 26835, 29890, 30070, 30207, 40865, 41181, 41239, 41396, 41528], 'Demo12_02': [62], 'Demo21_01': [50], 'Demo36_01': [97], 'Demo51_01': [64], 'Demo70_02': [82], 'Demo72_01': [56]},
 	},
 	74: {
 		"sound_name"           : None,
@@ -1423,7 +1423,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '99ecff26573e3ba3',
 		"rwav_hash_hd"         : '120707c9e9cf811d',
 		"rwav_hash_hd_small"   : '17f32e117d434195',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [92, 1343, 1344, 3095, 4974, 5489, 5490, 5491, 5492, 5628, 5629, 6594, 7468, 7469, 9879, 22979, 26505, 26628, 26836, 29891, 30071, 30208, 31520, 31841, 32941, 33894, 34091, 34311, 34472, 34592, 34921, 35057, 40866, 41182, 41240, 41397, 41529], 'Demo04_01': [55], 'Demo08_01': [24], 'Demo12_02': [63], 'Demo21_01': [51], 'Demo36_01': [98], 'Demo38_01': [23], 'Demo51_01': [65], 'Demo69_03': [10], 'Demo72_01': [57]},
 	},
 	75: {
 		"sound_name"           : None,
@@ -1442,7 +1442,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a6438acb45b15984',
 		"rwav_hash_hd"         : 'f713c41098e796c2',
 		"rwav_hash_hd_small"   : '0c8de1677b962335',
-		"duplicates"           : [40],
+		"duplicates"           : {'WZSound': [93, 1345, 1346, 3096, 5493, 5494, 5495, 5496, 5630, 5631, 6595, 7470, 7471, 8116, 9623, 9880, 18475, 18476, 18659, 21116, 22980, 24183, 26506, 26629, 26837, 29892, 30072, 30209, 40867, 41183, 41241, 41398, 41530], 'Demo04_01': [56], 'Demo08_01': [25], 'Demo12_02': [33, 64], 'Demo21_01': [52], 'Demo36_01': [99], 'Demo51_01': [66], 'Demo72_01': [58], 'Demo73_01': [40]},
 	},
 	76: {
 		"sound_name"           : None,
@@ -1461,7 +1461,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a11b3a2f6fba94f8',
 		"rwav_hash_hd"         : '9bec21b55af2db14',
 		"rwav_hash_hd_small"   : 'c1d7a1d689365d5e',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [90, 1283, 1284, 3065, 5497, 5498, 5499, 5500, 5632, 5633, 6596, 7472, 7473, 9881, 22981, 26507, 26630, 26838, 29893, 30073, 30210, 40868, 41184, 41242, 41399, 41531], 'Demo12_02': [65], 'Demo21_01': [53], 'Demo51_01': [67], 'Demo72_01': [59]},
 	},
 	77: {
 		"sound_name"           : None,
@@ -1480,7 +1480,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'fc5cf3c565747495',
 		"rwav_hash_hd"         : '1fbf8b1c6cbab510',
 		"rwav_hash_hd_small"   : 'fdc799a3dfce0333',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5501, 5502, 5503, 5504, 5634, 5635, 6597, 7474, 7475, 9882, 22982, 26508, 26631, 26839, 29894, 30074, 30211, 40869, 41185, 41243, 41400, 41532], 'Demo12_02': [66], 'Demo21_01': [54], 'Demo36_01': [100], 'Demo51_01': [68], 'Demo72_01': [60]},
 	},
 	78: {
 		"sound_name"           : None,
@@ -1499,7 +1499,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '3b3e248f2f50b633',
 		"rwav_hash_hd"         : 'ff2f4b774e84e496',
 		"rwav_hash_hd_small"   : '828ea50ecf73a832',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5505, 5506, 5507, 5508, 5636, 5637, 6598, 7476, 7477, 9883, 22983, 26509, 26632, 26840, 29895, 30075, 30212, 40870, 41186, 41244, 41401, 41533], 'Demo12_02': [67], 'Demo21_01': [55], 'Demo36_01': [101], 'Demo51_01': [69], 'Demo72_01': [61]},
 	},
 	79: {
 		"sound_name"           : None,
@@ -1518,7 +1518,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '96ea59c586d0b42a',
 		"rwav_hash_hd"         : '5a07951f3d6306b9',
 		"rwav_hash_hd_small"   : '80c72c0a3b454a4b',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [5509, 5510, 5511, 5512, 5638, 5639, 6599, 7478, 7479, 9884, 22984, 26510, 26633, 26841, 29896, 30076, 30213, 40871, 41187, 41245, 41402, 41534], 'Demo12_02': [68], 'Demo21_01': [56], 'Demo36_01': [102], 'Demo51_01': [70], 'Demo72_01': [62]},
 	},
 	80: {
 		"sound_name"           : None,
@@ -1537,7 +1537,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '23345a75c0e96bce',
 		"rwav_hash_hd"         : '5ac5063ffafdf18b',
 		"rwav_hash_hd_small"   : 'b4e0adcdc03cbb80',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1255, 1256, 3051, 5513, 5514, 5515, 5516, 5772, 5773, 6024, 6025, 6026, 6027, 6028, 6189, 6600, 7480, 7481, 9885, 22985, 26511, 26634, 26842, 26989, 29897, 30077, 30214, 40938, 41188, 41312, 41469, 41535], 'Demo12_02': [69], 'Demo21_01': [57], 'Demo51_01': [71], 'Demo72_01': [63]},
 	},
 	81: {
 		"sound_name"           : None,
@@ -1556,7 +1556,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '4e97ec0d45bc1098',
 		"rwav_hash_hd"         : '051cc58746b32e8a',
 		"rwav_hash_hd_small"   : '7e266ec02c045b66',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1275, 1276, 3061, 5517, 5518, 5519, 5520, 5774, 5775, 6014, 6015, 6016, 6017, 6018, 6187, 6601, 7482, 7483, 8230, 9886, 21325, 21482, 21739, 21862, 22986, 26512, 26635, 26843, 26987, 29898, 30078, 30215, 40939, 41189, 41313, 41470, 41536], 'Demo12_02': [70], 'Demo21_01': [58], 'Demo36_01': [77], 'Demo51_01': [72], 'Demo72_01': [64]},
 	},
 	82: {
 		"sound_name"           : None,
@@ -1575,7 +1575,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'c2d4d81958d09a5b',
 		"rwav_hash_hd"         : '0d4f010714e9a17e',
 		"rwav_hash_hd_small"   : '06c582ffc6ccf01e',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [1285, 1286, 3066, 5521, 5522, 5523, 5524, 5656, 5657, 6034, 6035, 6036, 6037, 6038, 6191, 6602, 7484, 7485, 9887, 22987, 26513, 26636, 26844, 26991, 29899, 30079, 30216, 40880, 41190, 41254, 41411, 41537], 'Demo12_02': [71], 'Demo21_01': [59], 'Demo51_01': [73], 'Demo72_01': [65]},
 	},
 	83: {
 		"sound_name"           : None,
@@ -1594,7 +1594,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : None,
 		"rwav_hash_hd"         : 'dfe792229dbdb4e1',
 		"rwav_hash_hd_small"   : 'e3adc62b6ec1ea47',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [96, 1411, 1412, 3129, 5525, 5526, 5527, 5528, 5776, 5777, 6603, 7486, 7487, 9888, 22988, 26514, 26637, 26845, 29900, 30080, 30217, 40940, 41191, 41314, 41471, 41538], 'Demo12_02': [72], 'Demo21_01': [60], 'Demo51_01': [74], 'Demo72_01': [66]},
 	},
 	84: {
 		"sound_name"           : None,
@@ -1613,7 +1613,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : None,
 		"rwav_hash_hd"         : '226638e751511561',
 		"rwav_hash_hd_small"   : '2a5360d19b21d7bb',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [97, 1413, 1414, 3130, 4986, 5529, 5530, 5531, 5532, 5778, 5779, 6604, 7488, 7489, 9889, 11781, 11782, 11783, 11784, 12679, 13543, 14088, 20310, 20480, 22517, 22989, 23031, 23652, 24027, 24692, 24863, 25233, 25394, 26108, 26515, 26638, 26846, 27193, 27357, 27641, 28011, 28254, 28611, 28998, 29244, 29691, 29901, 30081, 30218, 30462, 31036, 31725, 31910, 32186, 32817, 33183, 33915, 34825, 35248, 37429, 37798, 40941, 41192, 41315, 41472, 41539], 'Demo12_02': [73], 'Demo21_01': [61], 'Demo51_01': [75], 'Demo72_01': [67]},
 	},
 	85: {
 		"sound_name"           : None,
@@ -1632,7 +1632,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : None,
 		"rwav_hash_hd"         : '93e08995e023afbd',
 		"rwav_hash_hd_small"   : 'baf847a62834046f',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [98, 1415, 1416, 3131, 5533, 5534, 5535, 5536, 5780, 5781, 6605, 7490, 7491, 9890, 22990, 26516, 26639, 26847, 29902, 30082, 30219, 40942, 41193, 41316, 41473, 41540], 'Demo12_02': [74], 'Demo21_01': [62], 'Demo51_01': [76], 'Demo72_01': [68]},
 	},
 	86: {
 		"sound_name"           : None,
@@ -1651,7 +1651,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a086a014014d20ee',
 		"rwav_hash_hd"         : '974ea8c35798bf20',
 		"rwav_hash_hd_small"   : '2cdb9b36dad7c492',
-		"duplicates"           : [37],
+		"duplicates"           : {'WZSound': [118, 1541, 1542, 3175], 'Demo04_01': [78, 96, 112], 'Demo05_01': [58], 'Demo08_01': [27, 48, 66], 'Demo11_01': [52], 'Demo13_01': [45], 'Demo15_01': [8], 'Demo15_02': [12], 'Demo15_03': [21], 'Demo17_01': [9, 30], 'Demo21_01': [66], 'Demo23_01': [12], 'Demo29_01': [26], 'Demo31_01': [15], 'Demo36_01': [132], 'Demo41_01': [16], 'Demo43_01': [16], 'Demo43_02': [23], 'Demo44_01': [15], 'Demo47_01': [56], 'Demo48_01': [15], 'Demo49_01': [62, 78], 'Demo50_01': [19], 'Demo51_01': [77], 'Demo52_01': [56], 'Demo59_01': [38], 'Demo62_01': [49], 'Demo64_01': [10], 'Demo64_02': [10], 'Demo64_03': [6], 'Demo64_04': [5], 'Demo64_05': [23], 'Demo64_06': [26], 'Demo68_01': [28], 'Demo69_01': [12], 'Demo69_02': [4], 'Demo69_03': [11], 'Demo70_01': [46], 'Demo70_02': [87], 'Demo72_01': [69, 90], 'Demo73_01': [37], 'Demo75_01': [28], 'Demo75_02': [30], 'Demo75_04': [23], 'Demo77_01': [79], 'Demo79_01': [47]},
 	},
 	87: {
 		"sound_name"           : None,
@@ -1670,7 +1670,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'ce4daf5d82698e8f',
 		"rwav_hash_hd"         : '1d7ac79269020a7e',
 		"rwav_hash_hd_small"   : 'cc7d92abf7d86294',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [119, 1449, 1450, 3148], 'Demo04_01': [125], 'Demo08_01': [40], 'Demo17_01': [22], 'Demo36_01': [78], 'Demo43_01': [17], 'Demo64_02': [23], 'Demo64_04': [18], 'Demo64_05': [24], 'Demo72_01': [82], 'Demo75_01': [29], 'Demo75_02': [31]},
 	},
 	88: {
 		"sound_name"           : None,
@@ -1689,7 +1689,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '7d3239352b3fedca',
 		"rwav_hash_hd"         : '9ccc7fc29c9cf6d9',
 		"rwav_hash_hd_small"   : '1c6b0b96885f25c7',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [120, 1451, 1452, 3149], 'Demo36_01': [79], 'Demo43_01': [18], 'Demo64_05': [25], 'Demo75_01': [30], 'Demo75_02': [32]},
 	},
 	89: {
 		"sound_name"           : None,
@@ -1708,7 +1708,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '01c8c536d28a99d0',
 		"rwav_hash_hd"         : 'ae6794b56e287f87',
 		"rwav_hash_hd_small"   : 'd071f32f6cce6b8f',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [121, 1453, 1454, 3150], 'Demo04_01': [126], 'Demo08_01': [41], 'Demo17_01': [23], 'Demo36_01': [80], 'Demo43_01': [19], 'Demo64_02': [24], 'Demo64_04': [19], 'Demo64_05': [26], 'Demo72_01': [83], 'Demo75_01': [31], 'Demo75_02': [33]},
 	},
 	90: {
 		"sound_name"           : None,
@@ -1727,7 +1727,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '513883233377b68a',
 		"rwav_hash_hd"         : '32e3daaee6ef0388',
 		"rwav_hash_hd_small"   : 'c82d56b3a559bd24',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [122, 1543, 1544, 3176], 'Demo04_01': [127], 'Demo08_01': [42], 'Demo17_01': [24], 'Demo43_01': [20], 'Demo64_02': [25], 'Demo64_04': [20], 'Demo64_05': [27], 'Demo72_01': [84], 'Demo75_01': [32], 'Demo75_02': [34]},
 	},
 	91: {
 		"sound_name"           : None,
@@ -1746,7 +1746,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '653896bdad935d3c',
 		"rwav_hash_hd"         : 'fecf8bb98d9d7f05',
 		"rwav_hash_hd_small"   : '3a8390e89931875d',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [123, 1545, 1546, 3177], 'Demo43_01': [21], 'Demo64_05': [28], 'Demo75_01': [33], 'Demo75_02': [35]},
 	},
 	92: {
 		"sound_name"           : None,
@@ -1765,7 +1765,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '7601aa021e82bfc5',
 		"rwav_hash_hd"         : 'f17942ada37429bf',
 		"rwav_hash_hd_small"   : 'cf1d0aa3d97a9885',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [124, 1547, 1548, 3178], 'Demo04_01': [128], 'Demo08_01': [43], 'Demo17_01': [25], 'Demo43_01': [22], 'Demo64_02': [26], 'Demo64_04': [21], 'Demo64_05': [29], 'Demo72_01': [85], 'Demo75_01': [34], 'Demo75_02': [36]},
 	},
 	93: {
 		"sound_name"           : None,
@@ -1784,7 +1784,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'e87190dbcd782528',
 		"rwav_hash_hd"         : '4f537eaa68163327',
 		"rwav_hash_hd_small"   : 'f6c297132e1c4339',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [125, 1549, 1550, 3179], 'Demo43_01': [23], 'Demo64_05': [30], 'Demo75_01': [35], 'Demo75_02': [37]},
 	},
 	94: {
 		"sound_name"           : None,
@@ -1803,7 +1803,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '59a1375d952738eb',
 		"rwav_hash_hd"         : '0e43931e35933941',
 		"rwav_hash_hd_small"   : 'b9e3a8391c5bdaad',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [126, 1551, 1552, 3180], 'Demo43_01': [24], 'Demo64_05': [31], 'Demo75_01': [36], 'Demo75_02': [38]},
 	},
 	95: {
 		"sound_name"           : None,
@@ -1822,7 +1822,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'de2e3922c57dc768',
 		"rwav_hash_hd"         : '5dd83a04d005f8bb',
 		"rwav_hash_hd_small"   : '4c0478105f1e42bc',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [127, 1553, 1554, 3181], 'Demo43_01': [25], 'Demo64_05': [32], 'Demo75_01': [37], 'Demo75_02': [39]},
 	},
 	96: {
 		"sound_name"           : None,
@@ -1841,7 +1841,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '3c9431fe0ce46cb3',
 		"rwav_hash_hd"         : 'f96bac0fdb4ebf78',
 		"rwav_hash_hd_small"   : '30f704c9caa69a32',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [128, 1555, 1556, 3182], 'Demo43_01': [26], 'Demo64_05': [33], 'Demo75_01': [38], 'Demo75_02': [40]},
 	},
 	97: {
 		"sound_name"           : None,
@@ -1860,7 +1860,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'ebc4285e02ce39fb',
 		"rwav_hash_hd"         : '411da836bbbf20e5',
 		"rwav_hash_hd_small"   : 'cb93d09ca89a95a4',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [129, 1557, 1558, 3183], 'Demo43_01': [27], 'Demo64_05': [34], 'Demo75_01': [39], 'Demo75_02': [41]},
 	},
 	98: {
 		"sound_name"           : None,
@@ -1879,7 +1879,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '39694e73490f0be9',
 		"rwav_hash_hd"         : '15fbc3fb423c7c4a',
 		"rwav_hash_hd_small"   : '895adca7f573cb23',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [130, 1559, 1560, 3184], 'Demo43_01': [28], 'Demo64_05': [35], 'Demo75_01': [40], 'Demo75_02': [42]},
 	},
 	99: {
 		"sound_name"           : None,
@@ -1898,7 +1898,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'dd01764db911758d',
 		"rwav_hash_hd"         : '6b1355c12c35dc93',
 		"rwav_hash_hd_small"   : '269054434fdee72e',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [131, 1561, 1562, 3185], 'Demo43_01': [29], 'Demo64_05': [36], 'Demo75_01': [41], 'Demo75_02': [43]},
 	},
 	100: {
 		"sound_name"           : None,
@@ -1917,7 +1917,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '4570436f7781103e',
 		"rwav_hash_hd"         : 'fc717a29f8d417f4',
 		"rwav_hash_hd_small"   : 'cddab5dcb7eb5bf5',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [132, 1563, 1564, 3186], 'Demo43_01': [30], 'Demo64_05': [37], 'Demo75_01': [42], 'Demo75_02': [44]},
 	},
 	101: {
 		"sound_name"           : None,
@@ -1936,7 +1936,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : '9069853f23c82430',
 		"rwav_hash_hd"         : '71d351e2ad7573f6',
 		"rwav_hash_hd_small"   : 'cbf9f55b5e8058d6',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [133, 1565, 1566, 3187], 'Demo43_01': [31], 'Demo64_05': [38], 'Demo75_01': [43], 'Demo75_02': [45]},
 	},
 	102: {
 		"sound_name"           : None,
@@ -1955,7 +1955,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'a6cd8b8aa8bfe5a4',
 		"rwav_hash_hd"         : 'dd7461418adb9bf6',
 		"rwav_hash_hd_small"   : '87615ab4f6f264e8',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [134, 1567, 1568, 3188], 'Demo43_01': [32], 'Demo64_05': [39], 'Demo75_01': [44], 'Demo75_02': [46]},
 	},
 	103: {
 		"sound_name"           : None,
@@ -1974,6 +1974,6 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'f381496bb9d46f39',
 		"rwav_hash_hd"         : 'd66f7c23d6acc4f3',
 		"rwav_hash_hd_small"   : '1b093b5b9797a943',
-		"duplicates"           : [],
+		"duplicates"           : {'WZSound': [135, 1569, 1570, 3189], 'Demo43_01': [33], 'Demo64_05': [40], 'Demo75_01': [45], 'Demo75_02': [47]},
 	},
 }

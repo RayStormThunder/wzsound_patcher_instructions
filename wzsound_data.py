@@ -19,11 +19,14 @@ Key conventions
   numbers (``rwav_audio_number_hd``).  A sound that only exists in HD keeps its
   HD number when that number is unused in SD (the extra cutscene bank sounds)
   and otherwise cannot be selected (the four inserted WZSound sounds).
-* ``duplicates`` lists every other id whose audio bytes are identical, so
-  patching one sound also patches all of its copies.
+* ``duplicates`` lists every other entry whose audio bytes are identical, by
+  file (``{'WZSound': [ids], 'Demo05_01': [ids]}``), so patching one sound
+  also patches all of its copies, in WZSound and in the cutscene files alike
+  (``resolve_key_copies``).
 * ``load_wzsound_table(version)`` / ``load_demo_table(version, name)`` return a
   per-version view of a table with the field names the rest of the code uses
-  (``rwav_offset``, ``rwav_size``, ``rwav_data_hash``, ``rwav_hash_matches``).
+  (``rwav_offset``, ``rwav_size``, ``rwav_data_hash``, ``rwav_hash_matches``,
+  ``other_file_matches``).
 """
 
 import hashlib
@@ -44,6 +47,10 @@ VERSION_SIZE_THRESHOLD = 1024 ** 3
 VERSION_HEADER_SIGNATURES = {(482496, 1129312): "SD", (482752, 1129760): "HD"}
 
 DATA_FOLDER = "Data"
+
+# The name WZSound goes by in the ``duplicates`` of the sound tables; the
+# cutscene files go by their own name (``Demo05_01``).
+WZSOUND_TABLE = "WZSound"
 
 # Field suffix of each version in the sound tables.
 VERSION_SUFFIX = {"SD": "sd", "HD": "hd"}
@@ -88,6 +95,17 @@ def _parse_sound_table(text: str) -> dict:
                     raise ValueError(raw)
                 inner = raw[1:-1].strip()
                 value = [int(item) for item in inner.split(",")] if inner else []
+            elif lead == "{":       # {'WZSound': [1, 2], 'Demo05_01': [3]}
+                if raw[-1] != "}":
+                    raise ValueError(raw)
+                value = {}
+                inner = raw[1:-1].strip()
+                for part in inner.split("], ") if inner else ():
+                    key, _, ids = part.partition(": [")
+                    key = key.strip()
+                    if key[0] not in "'\"" or key[-1] != key[0]:
+                        raise ValueError(raw)
+                    value[key[1:-1]] = [int(item) for item in ids.rstrip("]").split(",")]
             else:
                 value = int(raw)
             entry[name.strip()[1:-1]] = value
@@ -129,8 +147,8 @@ def load_sound_table(demo_name=None) -> dict:
     return read_sound_file(path)
 
 
-def _version_view(table: dict, version: str) -> dict:
-    """``{id: entry}`` for the sounds that exist in ``version``.
+def _version_view(table: dict, version: str, name: str) -> dict:
+    """``{id: entry}`` for the sounds of the table ``name`` that exist in ``version``.
 
     ``rwav_audio_number`` is the number used in instructions and keys (see the
     module notes); ``version_audio_number`` is the sound's own position in this
@@ -150,6 +168,9 @@ def _version_view(table: dict, version: str) -> dict:
     for sid, entry in table.items():
         if sid not in present:
             continue
+        duplicates = entry.get("duplicates") or {}
+        if isinstance(duplicates, list):        # the older layout: ids in the same file
+            duplicates = {name: duplicates}
         own_number = entry.get(f"rwav_audio_number_{suffix}")
         key_number = entry.get("rwav_audio_number_sd")
         if key_number is None and own_number not in sd_numbers.get(entry.get("wzprogram_index"), ()):
@@ -165,7 +186,10 @@ def _version_view(table: dict, version: str) -> dict:
             "rwav_offset": entry.get(offset_field),
             "rwav_size": entry.get(size_field),
             "rwav_data_hash": entry.get(hash_field),
-            "rwav_hash_matches": [other for other in entry.get("duplicates") or [] if other in present],
+            # Identical sounds: ids in this file, and by file name in the others
+            # (those are not checked against ``version`` here).
+            "rwav_hash_matches": [other for other in duplicates.get(name, ()) if other in present],
+            "other_file_matches": {other: ids for other, ids in duplicates.items() if other != name},
             "known_hashes": frozenset(entry[name] for name in HASH_FIELDS if entry.get(name)),
         }
     return view
@@ -173,12 +197,21 @@ def _version_view(table: dict, version: str) -> dict:
 
 @lru_cache(maxsize=None)
 def load_wzsound_table(version: str) -> dict:
-    return _version_view(load_sound_table(), version)
+    return _version_view(load_sound_table(), version, WZSOUND_TABLE)
 
 
 @lru_cache(maxsize=None)
 def load_demo_table(version: str, demo_name: str) -> dict:
-    return _version_view(load_sound_table(demo_name), version)
+    return _version_view(load_sound_table(demo_name), version, demo_name)
+
+
+def demo_table_names():
+    """The cutscene files that have a sound table."""
+    try:
+        names = os.listdir(os.path.join(data_root(), DATA_FOLDER, "demo"))
+    except OSError:
+        return []
+    return sorted(name[:-len("_sounds.py")] for name in names if name.endswith("_sounds.py"))
 
 
 def parse_audio_filter(values):
@@ -339,9 +372,29 @@ def _demo_index(version: str, demo_name: str):
     return index
 
 
+def resolve_key_copies(version: str, key: dict):
+    """Every place the sound of a stable key is kept in ``version``:
+    ``[(file, id, entry)]``, with ``file`` ``None`` for WZSound and otherwise
+    the name of a cutscene file.  The key's own file comes first."""
+    own = key.get("demo_name") if key.get("kind") == "demo" else None
+    found = {}
+    others = {}
+    for sid, entry in resolve_key_ids(version, key):
+        found[(own, sid)] = entry
+        for name, ids in entry["other_file_matches"].items():
+            others.setdefault(name, set()).update(ids)
+    for name in sorted(others, key=lambda name: (name != WZSOUND_TABLE, name)):
+        file = None if name == WZSOUND_TABLE else name
+        table = load_wzsound_table(version) if file is None else load_demo_table(version, file)
+        for sid in sorted(others[name]):
+            if sid in table:
+                found[(file, sid)] = table[sid]
+    return [(file, sid, entry) for (file, sid), entry in found.items()]
+
+
 def resolve_key_ids(version: str, key: dict):
-    """Resolve a stable key to ``[(id, entry)]`` in ``version``, expanded to
-    include every ``rwav_hash_matches`` copy.
+    """Resolve a stable key to ``[(id, entry)]`` in ``version`` within the key's
+    own file, expanded to include every ``rwav_hash_matches`` copy there.
 
     Uses the pre-built index so each lookup is O(1) instead of scanning the
     whole table (which has tens of thousands of entries).
@@ -440,15 +493,14 @@ def rwav_data_hash(payload: bytes) -> str:
     return hashlib.blake2b(payload, digest_size=8).hexdigest()
 
 
-def sound_group_key(demo_name, entry, payload):
-    """Which extracted sounds share one project file.
+def sound_group_key(entry, payload):
+    """Which sounds read from a modified file share one project file.
 
-    Byte-identical copies of one game sound (the table hash) form a file.  Two
-    different game sounds stay separate even when a modified file gives them the
-    same audio, and copies of one sound that were edited differently are split
-    by the bytes actually read.
+    Copies of one game sound do (they have the same original hash, in WZSound
+    and in the cutscene files alike), unless the file gives them different
+    audio.  Different game sounds never do, even when given the same audio.
     """
-    return (demo_name or "", entry.get("rwav_data_hash"), rwav_data_hash(payload))
+    return (entry.get("rwav_data_hash"), rwav_data_hash(payload))
 
 
 def detect_wzsound_version(path: str) -> str:

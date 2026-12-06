@@ -813,7 +813,7 @@ class SoundBrowser(QWidget):
                 QApplication.setOverrideCursor(Qt.WaitCursor)
                 try:
                         directory = self.window_.working_directory
-                        self._sources = {"index": ie.index_groups(directory), "demo": ie.demo_groups(directory)}
+                        self._sources = ie.sound_groups(directory)
                 finally:
                         QApplication.restoreOverrideCursor()
 
@@ -1291,8 +1291,10 @@ class WZSPI_MainWindow(QMainWindow):
                                         run.update(index + 1, len(brsar_files))
                         extracted = 0
                         if not have_demo:
+                                # Sounds WZSound has too are already in Indexes and are not kept twice.
                                 extracted = wp.build_demo_wavs(version, demo_dir, demo_out,
-                                                               progress_cb=run.update, cancel=run.cancel)
+                                                               progress_cb=run.update, cancel=run.cancel,
+                                                               index_root=os.path.join(self.working_directory, wp.INDEX_DIR))
                         return copied, errors, extracted
 
                 if have_demo:
@@ -1799,7 +1801,9 @@ class WZSPI_MainWindow(QMainWindow):
 
                 out_root = self._patched_folder(version)
                 out_wzsound = os.path.join(out_root, "WZSound.brsar")
-                out_demo_dir = os.path.join(out_root, "demo")
+                # A sound is replaced wherever the game keeps a copy of it, the cutscene
+                # files included, unless the project leaves cutscenes alone.
+                out_demo_dir = os.path.join(out_root, "demo") if self.read_cutscenes_flag(project_dir) else None
                 os.makedirs(out_root, exist_ok=True)
 
                 # "Reduce HD Output": patch the size-reduced HD files instead.

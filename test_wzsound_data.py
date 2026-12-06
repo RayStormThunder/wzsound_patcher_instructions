@@ -21,13 +21,14 @@ def _rwav(payload_len: int, fill: bytes) -> bytes:
     return chunk
 
 
-def _entry(name, fmt, rwsd, wz, audio, sd=None, hd=None, small=None, duplicates=()):
+def _entry(name, fmt, rwsd, wz, audio, sd=None, hd=None, small=None):
     """One table entry.  ``rwsd`` and ``audio`` are ``(sd, hd)`` pairs; ``sd``,
-    ``hd`` and ``small`` are ``(offset, bytes)`` of the sound in that version."""
+    ``hd`` and ``small`` are ``(offset, bytes)`` of the sound in that version.
+    Its duplicates are worked out from the hashes when the tables are written."""
     entry = {"sound_name": name, "format": fmt, "wzprogram_index": wz,
              "rwsd_index_sd": rwsd[0], "rwsd_index_hd": rwsd[1],
              "rwav_audio_number_sd": audio[0], "rwav_audio_number_hd": audio[1],
-             "duplicates": list(duplicates)}
+             "duplicates": {}}
     for version, sound in (("sd", sd), ("hd", hd), ("hd_small", small)):
         offset, payload = sound if sound else (None, None)
         entry[f"rwav_offset_{version}"] = None if offset is None else f"0x{offset:X}"
@@ -38,6 +39,7 @@ def _entry(name, fmt, rwsd, wz, audio, sd=None, hd=None, small=None, duplicates=
 
 def _use_tables(root, wzsound, demos=None):
     """Write the tables under ``root`` and point the loaders at them."""
+    tables.link_duplicates({None: wzsound, **(demos or {})})
     tables.write_table(os.path.join(root, wd.DATA_FOLDER, "WZSound_sounds.py"), wzsound)
     for name, table in (demos or {}).items():
         tables.write_table(os.path.join(root, wd.DATA_FOLDER, "demo", f"{name}_sounds.py"), table)
@@ -61,8 +63,8 @@ def build_fixture(root: str):
     hd_buf[0x90:0xE0] = a_hd
     hd_buf[0xE0:0x120] = b_hd
     wzsound = {
-        0: _entry("A", "rwsd", (10, 11), 5, (0, 0), sd=(0x20, a_sd), hd=(0x40, a_hd), duplicates=[1]),
-        1: _entry(None, "rbnk", (99, 120), 200, (3, 3), sd=(0x60, a_sd), hd=(0x90, a_hd), duplicates=[0]),
+        0: _entry("A", "rwsd", (10, 11), 5, (0, 0), sd=(0x20, a_sd), hd=(0x40, a_hd)),
+        1: _entry(None, "rbnk", (99, 120), 200, (3, 3), sd=(0x60, a_sd), hd=(0x90, a_hd)),
         2: _entry("B", "rwsd", (10, 11), 5, (1, 1), sd=(0xA0, b_sd), hd=(0xE0, b_hd)),
     }
 
@@ -174,8 +176,8 @@ def test_convert_keeps_one_file_per_game_sound():
     size = len(a)
     at = [0x20, 0x20 + size, 0x20 + 2 * size]          # A, A's copy, B
     wzsound = {
-        0: _entry("A", "rwsd", (10, 10), 5, (0, 0), sd=(at[0], a), duplicates=[1]),
-        1: _entry(None, "rbnk", (99, 99), 200, (3, 3), sd=(at[1], a), duplicates=[0]),
+        0: _entry("A", "rwsd", (10, 10), 5, (0, 0), sd=(at[0], a)),
+        1: _entry(None, "rbnk", (99, 99), 200, (3, 3), sd=(at[1], a)),
         2: _entry("B", "rwsd", (10, 10), 5, (1, 1), sd=(at[2], b)),
     }
     # An in-place patch: every slot holds the same new sound, zero padded.
@@ -487,8 +489,8 @@ def test_patch_encodes_replacements_from_wavs():
         refs = be.BrsarReader(source).all_rwavs()
         at = [ref.abs_offset for ref in refs]
         _use_tables(root, {
-            0: _entry("A", "rwsd", (1, 1), 7, (0, 0), sd=(at[0], sounds[0]), duplicates=[1]),
-            1: _entry(None, "rbnk", (2, 2), 9, (4, 4), sd=(at[1], sounds[1]), duplicates=[0]),
+            0: _entry("A", "rwsd", (1, 1), 7, (0, 0), sd=(at[0], sounds[0])),
+            1: _entry(None, "rbnk", (2, 2), 9, (4, 4), sd=(at[1], sounds[1])),
             2: _entry("B", "rwsd", (1, 1), 7, (1, 1), sd=(at[2], sounds[2])),
             3: _entry("C", "rwsd", (1, 1), 7, (2, 2), sd=(at[3], sounds[3])),
         })
@@ -518,6 +520,111 @@ def test_patch_encodes_replacements_from_wavs():
         wp.patch_project("SD", project, source, None, cancelled, cancel={"cancelled": True})
         assert not os.path.exists(cancelled)
         print("PATCH FROM WAVS TESTS PASSED")
+
+
+def test_sounds_shared_between_files():
+    """A sound WZSound and the cutscene files both have is one sound: its WAV is
+    kept once, it is listed with WZSound's, and a patch replaces it in every file."""
+    import io
+    import wave
+
+    import brsar_edit as be
+    import instruction_editor as ie
+    import rwav_converter as rc
+    import wav_project as wp
+    from test_brsar_edit import _fake_brsar
+
+    def wav(seed, frames=300):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(22050)
+            out.writeframes(b"".join(struct.pack("<h", (seed * 37 * i) % 2000 - 1000) for i in range(frames)))
+        return buf.getvalue()
+
+    def sounds_of(path):
+        with open(path, "rb") as f:
+            data = f.read()
+        return [(ref.abs_offset, data[ref.abs_offset:ref.abs_offset + ref.size]) for ref in be.BrsarReader(path).all_rwavs()]
+
+    shared, only_wzsound, only_cutscenes = (rc.wav_bytes_to_rwav(wav(seed)) for seed in (1, 2, 3))
+    with tempfile.TemporaryDirectory() as root:
+        wz_path, demo_dir = wp.wzsound_source_path(root, "SD"), wp.demo_source_dir(root, "SD")
+        os.makedirs(os.path.dirname(wz_path))
+        os.makedirs(demo_dir)
+        files = {wz_path: [shared, only_wzsound],
+                 os.path.join(demo_dir, "Demo01_01.brsar"): [only_cutscenes, shared],
+                 os.path.join(demo_dir, "Demo02_01.brsar"): [only_cutscenes]}
+        for path, sounds in files.items():
+            with open(path, "wb") as f:
+                f.write(_fake_brsar([[sounds]]))
+        wz, first, second = (sounds_of(path) for path in files)
+        _use_tables(root, {
+            0: _entry("A", "rwsd", (1, 1), 7, (0, 0), sd=wz[0], hd=wz[0]),
+            1: _entry("B", "rwsd", (1, 1), 7, (1, 1), sd=wz[1], hd=wz[1]),
+        }, {
+            "Demo01_01": {0: _entry(None, "rwsd", (0, 0), 0, (0, 0), sd=first[0], hd=first[0]),
+                          1: _entry(None, "rwsd", (0, 0), 0, (1, 1), sd=first[1], hd=first[1])},
+            "Demo02_01": {0: _entry(None, "rwsd", (0, 0), 0, (0, 0), sd=second[0], hd=second[0])},
+        })
+        wz_key = {"kind": "wz", "wzprogram_index": 7, "rwav_audio_number": 0}
+        demo_key = lambda name, audio: {"kind": "demo", "demo_name": name, "rank": 0, "rwav_audio_number": audio}
+
+        # The tables name the copies by file, and the loader reads that back.
+        assert wd.load_sound_table()[0]["duplicates"] == {"Demo01_01": [1]}
+        assert wd.load_sound_table("Demo01_01")[1]["duplicates"] == {"WZSound": [0]}
+        assert wd.load_sound_table("Demo01_01")[0]["duplicates"] == {"Demo02_01": [0]}
+        assert [copy[:2] for copy in wd.resolve_key_copies("SD", wz_key)] == [(None, 0), ("Demo01_01", 1)]
+        assert [copy[:2] for copy in wd.resolve_key_copies("SD", demo_key("Demo01_01", 1))] == [("Demo01_01", 1), (None, 0)]
+
+        # Uploading: WZSound's sounds go to Indexes; of the cutscene sounds only the
+        # one WZSound does not have is kept, once.
+        indexes, demo = os.path.join(root, wp.INDEX_DIR), os.path.join(root, wp.DEMO_DIR)
+        assert wp.build_index_wavs("SD", wz_path, common_folder=indexes) == 2
+        assert wp.build_demo_wavs("SD", demo_dir, demo, index_root=indexes) == 1
+        assert os.listdir(demo) == ["Demo01_01"] and os.listdir(os.path.join(demo, "Demo01_01")) == ["Audio_0000.wav"]
+
+        # The instruction editor lists each sound once, with every position it has.
+        groups = ie.sound_groups(root)
+        assert [sound.keys for sound in groups["index"][0].sounds] == [
+            (("wz", 7, None, 0), ("demo", "Demo01_01", 0, 1)), (("wz", 7, None, 1),)]
+        (cutscenes,) = groups["demo"]
+        assert [sound.keys for sound in cutscenes.sounds] == [(("demo", "Demo01_01", 0, 0), ("demo", "Demo02_01", 0, 0))]
+
+        # A project: one sound however it is selected, named after WZSound's position.
+        selected = wp.select_sounds("SD", {"Demo01_01_0000": ["All"], "Demo02_01_0000": [0], "Index_0007": [0]}, root)
+        assert selected == {
+            "Audio_0007_0000.wav": [wz_key, demo_key("Demo01_01", 1)],
+            "Demo01_01_00_0000.wav": [demo_key("Demo01_01", 0), demo_key("Demo02_01", 0)]}, selected
+        in_indexes = os.path.join(indexes, "Index_0007", "Audio_0000.wav")
+        assert wp.original_wav_path(root, "SD", [demo_key("Demo01_01", 1)]) == (in_indexes, True)
+        assert wp.original_wav_path(root, "SD", [demo_key("Demo02_01", 0)]) == (
+            os.path.join(demo, "Demo01_01", "Audio_0000.wav"), True)
+
+        # Patching a sound selected through its cutscene position replaces WZSound's copy too.
+        project = os.path.join(root, "Project")
+        os.makedirs(os.path.join(project, wp.MODIFIED_DIR))
+        wd.save_manifest(project, {"x.wav": [demo_key("Demo01_01", 1)]})
+        replacement = wav(9, 500)
+        with open(os.path.join(project, wp.MODIFIED_DIR, "x.wav"), "wb") as f:
+            f.write(replacement)
+        encoded = rc.wav_bytes_to_rwav(replacement)
+        out = os.path.join(root, "out")
+        summary = wp.patch_project("SD", project, wz_path, demo_dir, os.path.join(out, "WZSound.brsar"),
+                                   out_demo_dir=os.path.join(out, "demo"))
+        assert summary["patched"] == 1 and summary["locations"] == 2, summary
+        assert os.listdir(os.path.join(out, "demo")) == ["Demo01_01.brsar"]
+        patched_wz = sounds_of(os.path.join(out, "WZSound.brsar"))
+        patched_demo = sounds_of(os.path.join(out, "demo", "Demo01_01.brsar"))
+        assert patched_wz[0][1][:len(encoded)] == encoded and patched_wz[1][1] == wz[1][1]
+        assert patched_demo[1][1][:len(encoded)] == encoded and patched_demo[0][1] == first[0][1]
+
+        # A project that leaves cutscenes alone only patches WZSound.
+        alone = os.path.join(root, "alone")
+        summary = wp.patch_project("SD", project, wz_path, demo_dir, os.path.join(alone, "WZSound.brsar"))
+        assert summary["locations"] == 1 and os.listdir(alone) == ["WZSound.brsar"], summary
+        print("SHARED SOUNDS TESTS PASSED")
 
 
 def test_convert_scan_on_rebuilt_files():
@@ -608,4 +715,5 @@ if __name__ == "__main__":
     test_manifest_is_reread_when_it_changes()
     test_setup_again_keeps_replacements_of_renamed_sounds()
     test_patch_encodes_replacements_from_wavs()
+    test_sounds_shared_between_files()
     test_convert_scan_on_rebuilt_files()

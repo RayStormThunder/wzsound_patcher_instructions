@@ -17,7 +17,7 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'fb283c7db644fa34',
 		"rwav_hash_hd"         : 'c3d3f99d41d0346d',
 		"rwav_hash_hd_small"   : '8534ce1baa7ecc4a',
-		"duplicates"           : [],
+		"duplicates"           : {'Demo69_01': [0]},
 	},
 	1: {
 		"sound_name"           : 'SE_Demo76_01_C7_70',
@@ -36,6 +36,6 @@ SOUNDS = {
 		"rwav_hash_sd"         : 'f6331e1fb5cb5ccd',
 		"rwav_hash_hd"         : 'a300b4432e7b826f',
 		"rwav_hash_hd_small"   : '4f30a5107fd9722c',
-		"duplicates"           : [],
+		"duplicates"           : {'Demo64_01': [2]},
 	},
 }

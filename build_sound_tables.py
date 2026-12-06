@@ -21,7 +21,7 @@ forms the program works with::
         "rwav_hash_sd"         : '4dbabf3ee221b9fd',
         "rwav_hash_hd"         : '9174adf5e23b5efd',
         "rwav_hash_hd_small"   : '61644526469613b8',
-        "duplicates"           : [4444, 4445, 4572, 29838, 29956, 37195, 37279],
+        "duplicates"           : {'WZSound': [4444, 4445, 4572], 'Demo05_01': [12]},
     },
 
 * A version's fields are ``None`` when the entry does not exist in it.  An HD
@@ -31,7 +31,11 @@ forms the program works with::
 * ``hd_small`` is the HD file after this program's PCM -> ADPCM reduction, so
   those values depend on the encoder in ``rwav_converter.py`` and must be
   rebuilt whenever its output changes.  The HD audio numbers apply to it too.
-* ``duplicates`` lists the other ids holding byte-identical audio.
+* ``duplicates`` lists the other entries holding byte-identical audio, by the
+  file they are in: ``'WZSound'`` or the name of a cutscene (demo) file.  The
+  game keeps many sounds in several places, and about half of the cutscene
+  sounds are copies of WZSound sounds.  It is worked out from the hashes
+  every time this script runs.
 * WZSound HD adds one RWSD file (327) and four sounds SD does not have
   (``wzprogram_index`` 13 audio 158-159 and 25 audio 159-160), which is why the
   RWSD indexes and some audio numbers differ between the versions.
@@ -107,29 +111,72 @@ def fill_hd_small(table, original_path, work_dir, cache, label):
         entry["rwav_hash_hd_small"] = small_hash
 
 
-def validate(table, label):
+def _label(name):
+    return wd.WZSOUND_TABLE if name is None else name
+
+
+def link_duplicates(tables):
+    """Set every entry's ``duplicates``: the other entries, in any of
+    ``tables`` (``{None or demo name: table}``), with the same SD or HD hash."""
+    group = {}
+
+    def find(ref):
+        while group[ref] != ref:
+            group[ref] = group[group[ref]]
+            ref = group[ref]
+        return ref
+
+    order = sorted(tables, key=lambda name: (name is not None, name or ""))     # WZSound first
+    for name in order:
+        for sid in sorted(tables[name]):
+            group[(name, sid)] = (name, sid)
+    for field in ("rwav_hash_sd", "rwav_hash_hd"):
+        first = {}
+        for ref in group:
+            value = tables[ref[0]][ref[1]].get(field)
+            if value is not None:
+                group[find(ref)] = find(first.setdefault(value, ref))
+
+    members = {}
+    for ref in group:
+        members.setdefault(find(ref), []).append(ref)
+    for refs in members.values():
+        for ref in refs:
+            duplicates = {}
+            for name, sid in refs:
+                if (name, sid) != ref:
+                    duplicates.setdefault(_label(name), []).append(sid)
+            tables[ref[0]][ref[1]]["duplicates"] = duplicates
+
+
+def validate(tables):
     """Check the invariants the program relies on."""
     for version in ("sd", "hd", "hd_small"):
         fields = [f"rwav_offset_{version}", f"rwav_size_{version}", f"rwav_hash_{version}"]
         by_hash = {}
-        for sid, entry in table.items():
-            values = [entry[name] for name in fields]
-            if any(v is None for v in values) != all(v is None for v in values):
-                raise ValueError(f"{label}: entry {sid} is half-filled for {version}")
-            if values[2] is not None:
-                by_hash.setdefault(values[2], set()).add(sid)
+        for name, table in tables.items():
+            for sid, entry in table.items():
+                values = [entry[field] for field in fields]
+                if any(v is None for v in values) != all(v is None for v in values):
+                    raise ValueError(f"{_label(name)}: entry {sid} is half-filled for {version}")
+                if values[2] is not None:
+                    by_hash.setdefault(values[2], set()).add((_label(name), sid))
+        by_label = {_label(name): table for name, table in tables.items()}
         exact = version != "hd_small"   # different audio may encode to the same bytes
         for same in by_hash.values():
-            for sid in same:
-                listed = {other for other in table[sid]["duplicates"]
-                          if table[other][fields[2]] is not None}
-                if not listed <= same - {sid} or (exact and listed != same - {sid}):
+            for label, sid in same:
+                listed = {(other_label, other)
+                          for other_label, ids in by_label[label][sid]["duplicates"].items() for other in ids
+                          if by_label[other_label][other][fields[2]] is not None}
+                others = same - {(label, sid)}
+                if not listed <= others or (exact and listed != others):
                     raise ValueError(f"{label}: duplicates of entry {sid} disagree with its {version} hash")
-    for sid, entry in table.items():
-        if entry["rwav_offset_sd"] is not None and entry["rwav_audio_number_sd"] is None:
-            raise ValueError(f"{label}: entry {sid} is in SD but has no SD audio number")
-        if entry["rwav_offset_hd"] is None or entry["rwav_audio_number_hd"] is None:
-            raise ValueError(f"{label}: entry {sid} is missing from HD")
+    for name, table in tables.items():
+        for sid, entry in table.items():
+            if entry["rwav_offset_sd"] is not None and entry["rwav_audio_number_sd"] is None:
+                raise ValueError(f"{_label(name)}: entry {sid} is in SD but has no SD audio number")
+            if entry["rwav_offset_hd"] is None or entry["rwav_audio_number_hd"] is None:
+                raise ValueError(f"{_label(name)}: entry {sid} is missing from HD")
 
 
 def write_table(path, table):
@@ -194,8 +241,9 @@ def main(argv=None):
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
+    link_duplicates(tables)
+    validate(tables)
     for name, table in tables.items():
-        validate(table, name or "WZSound")
         write_table(_table_path(args.data, name), table)
 
     wz = tables[None]
