@@ -297,6 +297,45 @@ def test_convert_keeps_one_file_per_game_sound():
         print("CONVERT GROUPING TESTS PASSED")
 
 
+def test_instruction_editor():
+    """Ticking sounds in an instruction: copies count, untouched entries keep their wording."""
+    import instruction_editor as ie
+
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0 with a copy at Index 200 audio 3; B at Index 5 audio 1
+        for folder, names in (("Indexes/Index_0005", ("Audio_0000.wav", "Audio_0001.wav")),
+                              ("Demo/Demo01_01", ("Audio_0000.wav", "Audio_0001.wav"))):
+            os.makedirs(os.path.join(root, folder))
+            for name in names:
+                open(os.path.join(root, folder, name), "wb").close()
+
+        (group,) = ie.index_groups(root)
+        a, b = group.sounds
+        assert group.title == "Index 5" and a.label == "Index 5: 0 - A"
+        assert set(a.keys) == {("wz", 5, None, 0), ("wz", 200, None, 3)}
+
+        # The copy is named, not the extracted sound itself; the file is written back as read.
+        text = "Index_200:\n  - All\nNotes:\n- 7\n"
+        instruction = ie.Instruction(text)
+        assert instruction.includes(a) and not instruction.includes(b)
+        assert instruction.to_text() == text
+
+        instruction.set_included(b, True)
+        assert instruction.to_text() == text + "Index_005:\n  - 1\n"
+        instruction.set_included(a, False)      # removes every copy's entry
+        assert instruction.to_text() == "Notes:\n- 7\nIndex_005:\n  - 1\n"
+
+        ranged = ie.Instruction("Index_005:\n  - 0 - 1\n")
+        ranged.set_included(a, False)
+        assert ranged.to_text() == "Index_005:\n  - 1\n"
+
+        (demo,) = ie.demo_groups(root)
+        assert [sound.label for sound in demo.sounds] == ["Demo01_01_000: 0", "Demo01_01_001: 0"]
+        ranged.set_included(demo.sounds[1], True)
+        assert ranged.to_text() == "Index_005:\n  - 1\nDemo01_01_001:\n  - 0\n"
+        print("INSTRUCTION EDITOR TESTS PASSED")
+
+
 def test_convert_scan_on_rebuilt_files():
     """The change scan must follow sounds that moved in a rebuilt file and must
     not report sounds that were only re-encoded (a size-reduced file)."""
@@ -362,4 +401,5 @@ if __name__ == "__main__":
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
     test_convert_keeps_one_file_per_game_sound()
+    test_instruction_editor()
     test_convert_scan_on_rebuilt_files()

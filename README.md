@@ -17,9 +17,9 @@ It also creates a patch instruction folder for SD which creates a folder of all 
 2. Select instruction files to get the sounds you want to edit.
     a. An instruction file is a YAML containing information on which RWAVs from which indexes need to be extracted.
     b. The user can edit or create new instruction files if they wish, or can use the default ones.
-        1. The program itself has the ability to create and edit YAMLs.
-        2. When you give the WZSound, it will create an "Index" folder which will contain all indexes from WZSound.
-        3. You can use the information in that folder to create new instructions.
+        1. The program can create and edit instruction files: it lists the sounds of every index and of every cutscene file, lets you listen to them, and you tick the ones the instructions should include.
+        2. When you give the WZSound, it will create an "Indexes" folder which contains every unique sound of the WZSound as a WAV (and a "Demo" folder for the cutscene files). "Explore Sounds" lists them for listening.
+        3. A sound that exists in several places is listed once; ticking it is enough, because patching replaces every copy.
     c. Instruction files can be created and shared with others.
 
 3. Create a project BRWSD.

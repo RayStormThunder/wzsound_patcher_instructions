@@ -7,6 +7,7 @@ import wave
 import array
 import wzsound_data as wd
 import wav_project as wp
+import instruction_editor as ie
 import rwav_converter
 import winsound
 import re
@@ -18,8 +19,8 @@ import shutil
 import subprocess
 import ctypes
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QTextEdit, QComboBox, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox
-from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QCursor, QIcon, QPixmap, QPainter, QPalette, QPolygonF
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QComboBox, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF
 from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
@@ -863,44 +864,366 @@ class CropDialog(QDialog):
                 super().done(result)
 
 
-class YamlHighlighter(QSyntaxHighlighter):
-        def __init__(self, parent):
+class InstructionPickerDialog(QDialog):
+        """Pick one of the instruction files; ``selected_path`` is set on accept."""
+
+        def __init__(self, files, parent=None):
                 super().__init__(parent)
+                self.setWindowTitle("Edit Instructions")
+                self.resize(340, 420)
+                self.selected_path = None
+                self.selected_name = None
 
-                # Key format (e.g., RWSD_4)
-                self.key_format = QTextCharFormat()
-                self.key_format.setForeground(QColor(100, 200, 255))
+                layout = QVBoxLayout(self)
+                layout.addWidget(QLabel("Pick the instructions to edit:"))
+                self.list_widget = QListWidget()
+                for display, path in files:
+                        item = QListWidgetItem(display)
+                        item.setData(Qt.UserRole, path)
+                        self.list_widget.addItem(item)
+                self.list_widget.setCurrentRow(0)
+                self.list_widget.itemDoubleClicked.connect(lambda _item: self._choose())
+                layout.addWidget(self.list_widget, 1)
 
-                # Symbol format (e.g., ":" and "-")
-                self.symbol_format = QTextCharFormat()
-                self.symbol_format.setForeground(QColor("white"))
+                edit_button = QPushButton("Edit")
+                edit_button.setDefault(True)
+                edit_button.clicked.connect(self._choose)
+                cancel_button = QPushButton("Cancel")
+                cancel_button.clicked.connect(self.reject)
+                row = QHBoxLayout()
+                row.addStretch(1)
+                row.addWidget(cancel_button)
+                row.addWidget(edit_button)
+                layout.addLayout(row)
 
-                # Value format (e.g., numbers, ranges, or the word "All")
-                self.value_format = QTextCharFormat()
-                self.value_format.setForeground(QColor("orange"))
+                hook_hover = getattr(parent, "hook_hover", None)
+                if hook_hover:
+                        hook_hover(self.list_widget, "picker_instruction_list")
+                        hook_hover(edit_button, "picker_edit_button")
+                        hook_hover(cancel_button, "picker_cancel_button")
 
-                # Comment format (e.g., # Comment)
-                self.comment_format = QTextCharFormat()
-                self.comment_format.setForeground(QColor(144, 238, 144))  # Light green
-
-        def highlightBlock(self, text):
-                # Highlight comments
-                comment_match = re.search(r'#.*', text)
-                if comment_match:
-                        self.setFormat(comment_match.start(), len(text) - comment_match.start(), self.comment_format)
+        def _choose(self):
+                item = self.list_widget.currentItem()
+                if item is None:
                         return
+                self.selected_path = item.data(Qt.UserRole)
+                self.selected_name = item.text()
+                self.accept()
 
-                # Highlight keys at the beginning of the line (before colon)
-                for match in re.finditer(r'^\s*[\w\-]+(?=\s*:)', text):
-                        self.setFormat(match.start(), match.end() - match.start(), self.key_format)
 
-                # Highlight symbols (":" and "-")
-                for match in re.finditer(r'[:\-]', text):
-                        self.setFormat(match.start(), match.end() - match.start(), self.symbol_format)
+class SoundBrowser(QWidget):
+        """The extracted sounds, grouped by index or by cutscene file, with a player.
 
-                # Highlight numeric values, ranges, and the word "All"
-                for match in re.finditer(r'\b(?:\d+(?:\s*-\s*\d+)?|All)\b', text):
-                        self.setFormat(match.start(), match.end() - match.start(), self.value_format)
+        Opened with an instruction, every sound has a checkbox saying whether
+        the instruction includes it; opened without one it is only for listening.
+        """
+
+        NO_SOUNDS = {
+                "index": "No extracted index sounds were found. Upload a WZSound to create them.",
+                "demo": "No extracted cutscene sounds were found. Upload a cutscene folder to create them.",
+        }
+
+        AUTO_OPEN_ROWS = 400
+
+        def __init__(self, window):
+                super().__init__()
+                self.window_ = window
+                self.instruction = None
+                self._sources = {}      # "index" / "demo" -> [ie.SoundGroup]
+                self._records = []
+                self._rows_opened = 0
+                self._row_group = None
+                self._not_extracted = 0
+
+                self.audio_output = QAudioOutput()
+                self.player = QMediaPlayer()
+                self.player.setAudioOutput(self.audio_output)
+                self.player.positionChanged.connect(self._on_position_changed)
+                self.player.durationChanged.connect(self._on_duration_changed)
+                self.player.playbackStateChanged.connect(self._on_playback_state_changed)
+
+                layout = QVBoxLayout(self)
+                layout.setContentsMargins(0, 0, 0, 0)
+
+                self.title_label = QLabel()
+                self.title_label.setStyleSheet("padding: 2px 4px; font-weight: bold;")
+                layout.addWidget(self.title_label)
+
+                source_row = QHBoxLayout()
+                self.radio_indexes = QRadioButton("Indexes")
+                self.radio_cutscenes = QRadioButton("Cutscenes")
+                self.radio_indexes.setChecked(True)
+                self.radio_indexes.toggled.connect(lambda _on: self._show_groups())
+                self.summary_label = QLabel()
+                source_row.addWidget(self.radio_indexes)
+                source_row.addWidget(self.radio_cutscenes)
+                source_row.addStretch(1)
+                source_row.addWidget(self.summary_label)
+                layout.addLayout(source_row)
+
+                self.scroll = QScrollArea()
+                self.scroll.setWidgetResizable(True)
+                self._list = QWidget()
+                self._list_layout = QVBoxLayout(self._list)
+                self._list_layout.setContentsMargins(4, 4, 4, 4)
+                self._list_layout.setSpacing(1)
+                self.scroll.setWidget(self._list)
+                layout.addWidget(self.scroll, 1)
+
+                player_row = QHBoxLayout()
+                self.play_button = QPushButton()
+                self.play_button.setFixedWidth(32)
+                self.play_button.setToolTip("Play")
+                self._play_icon = playback_icon(self.play_button, playing=False)
+                self._pause_icon = playback_icon(self.play_button, playing=True)
+                self.play_button.setIcon(self._play_icon)
+                self.play_button.clicked.connect(self._toggle_playback)
+                self.seek_slider = QSlider(Qt.Horizontal)
+                self.seek_slider.setRange(0, 0)
+                self.seek_slider.sliderMoved.connect(self.player.setPosition)
+                self.time_label = QLabel()
+                player_row.addWidget(self.play_button)
+                player_row.addWidget(self.seek_slider, 1)
+                player_row.addWidget(self.time_label)
+                layout.addLayout(player_row)
+
+                window.hook_hover(self.radio_indexes, "browser_radio_indexes")
+                window.hook_hover(self.radio_cutscenes, "browser_radio_cutscenes")
+                window.hook_hover(self.play_button, "browser_play_pause")
+                window.hook_hover(self.seek_slider, "browser_seek_slider")
+                self._reset_player()
+
+        # ---- Opening and leaving ---------------------------------------------- #
+
+        def open(self, title, instruction=None):
+                self.instruction = instruction
+                self.title_label.setText(title)
+
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                        directory = self.window_.working_directory
+                        self._sources = {"index": ie.index_groups(directory), "demo": ie.demo_groups(directory)}
+                finally:
+                        QApplication.restoreOverrideCursor()
+
+                # Entries naming sounds that were not extracted cannot be shown;
+                # they stay in the file as they are.
+                self._not_extracted = 0
+                if instruction is not None:
+                        extracted = {key for groups in self._sources.values() for group in groups
+                                     for sound in group.sounds for key in sound.keys}
+                        self._not_extracted = len(instruction.positions() - extracted)
+
+                self.radio_indexes.blockSignals(True)
+                self.radio_indexes.setChecked(True)
+                self.radio_indexes.blockSignals(False)
+                self._show_groups()
+
+        def leave(self):
+                self._reset_player()
+
+        # ---- The list ---------------------------------------------------------- #
+
+        def _show_groups(self):
+                self._reset_player()
+                while self._list_layout.count():
+                        item = self._list_layout.takeAt(0)
+                        if item.widget() is not None:
+                                item.widget().deleteLater()
+                if self._row_group is not None:
+                        self._row_group.deleteLater()
+                self._row_group = QButtonGroup(self)
+                self._row_group.setExclusive(True)
+                self._records = []
+                self._rows_opened = 0
+
+                source = "index" if self.radio_indexes.isChecked() else "demo"
+                groups = self._sources.get(source, [])
+                if not groups:
+                        message = QLabel(self.NO_SOUNDS[source])
+                        message.setWordWrap(True)
+                        self._list_layout.addWidget(message)
+                for group in groups:
+                        self._add_group(group)
+                self._list_layout.addStretch(1)
+                self._update_summary()
+                self.scroll.verticalScrollBar().setValue(0)
+
+        def _add_group(self, group):
+                editing = self.instruction is not None
+                record = {
+                        "group": group,
+                        "selectable": [sound for sound in group.sounds if sound.key is not None],
+                        "checks": {},
+                        "built": False,
+                        "box": None,
+                }
+
+                head = QWidget()
+                head_row = QHBoxLayout(head)
+                head_row.setContentsMargins(0, 0, 0, 0)
+                head_row.setSpacing(4)
+                if editing and record["selectable"]:
+                        box = QCheckBox()
+                        box.setTristate(True)
+                        box.clicked.connect(lambda _=False, rec=record: self._toggle_group(rec))
+                        self.window_.hook_hover(box, "browser_group_checkbox")
+                        head_row.addWidget(box)
+                        record["box"] = box
+                header = QPushButton()
+                header.setCheckable(True)
+                header.setStyleSheet(
+                        "QPushButton { text-align: left; padding: 4px 6px; font-weight: bold; "
+                        "background-color: #2a2a2a; border: none; }"
+                )
+                self.window_.hook_hover(header, "browser_group_header")
+                head_row.addWidget(header, 1)
+
+                container = QWidget()
+                container.setStyleSheet("QPushButton { text-align: left; padding: 3px 6px; }")
+                rows = QVBoxLayout(container)
+                rows.setContentsMargins(14, 0, 0, 4)
+                rows.setSpacing(1)
+                container.setVisible(False)
+
+                record["header"] = header
+                record["container"] = container
+                self._records.append(record)
+                self._list_layout.addWidget(head)
+                self._list_layout.addWidget(container)
+                header.toggled.connect(lambda on, rec=record: self._set_expanded(rec, on))
+
+                # A group holding included sounds starts open so they can be found,
+                # until enough rows are open (building thousands of rows is slow).
+                if editing and self._included(record) and self._rows_opened < self.AUTO_OPEN_ROWS:
+                        self._rows_opened += len(group.sounds)
+                        header.setChecked(True)
+                else:
+                        self._refresh_group(record)
+
+        def _set_expanded(self, record, expanded):
+                # Rows are only built the first time a group is opened.
+                if expanded and not record["built"]:
+                        self._build_rows(record)
+                record["container"].setVisible(expanded)
+                self._refresh_group(record)
+
+        def _build_rows(self, record):
+                layout = record["container"].layout()
+                editing = self.instruction is not None
+                for sound in record["group"].sounds:
+                        row = QWidget()
+                        row_layout = QHBoxLayout(row)
+                        row_layout.setContentsMargins(0, 0, 0, 0)
+                        row_layout.setSpacing(4)
+                        if editing and sound.key is not None:
+                                box = QCheckBox()
+                                box.setChecked(self.instruction.includes(sound))
+                                box.toggled.connect(
+                                        lambda on, rec=record, snd=sound: self._on_sound_toggled(rec, snd, on))
+                                self.window_.hook_hover(box, "browser_sound_checkbox")
+                                row_layout.addWidget(box)
+                                record["checks"][sound] = box
+                        button = QPushButton(sound.label)
+                        button.setCheckable(True)
+                        button.clicked.connect(lambda _=False, snd=sound: self._select(snd))
+                        self.window_.hook_hover(button, "browser_sound_row")
+                        self._row_group.addButton(button)
+                        row_layout.addWidget(button, 1)
+                        layout.addWidget(row)
+                record["built"] = True
+
+        def _included(self, record):
+                return sum(1 for sound in record["selectable"] if self.instruction.includes(sound))
+
+        def _refresh_group(self, record):
+                header = record["header"]
+                arrow = "\u25BC" if header.isChecked() else "\u25B6"
+                title = record["group"].title
+                total = len(record["group"].sounds)
+                if self.instruction is None:
+                        header.setText(f"{arrow} {title} - {total}")
+                        return
+                included = self._included(record)
+                header.setText(f"{arrow} {title} - {included}/{total}")
+                if record["box"] is not None:
+                        record["box"].setCheckState(
+                                Qt.Unchecked if not included
+                                else Qt.Checked if included == len(record["selectable"])
+                                else Qt.PartiallyChecked)
+
+        def _toggle_group(self, record):
+                """Include the whole group, or take all of it out if it is fully included."""
+                include = self._included(record) < len(record["selectable"])
+                for sound in record["selectable"]:
+                        self.instruction.set_included(sound, include)
+                        box = record["checks"].get(sound)
+                        if box is not None:
+                                box.blockSignals(True)
+                                box.setChecked(include)
+                                box.blockSignals(False)
+                self._refresh_group(record)
+                self._update_summary()
+
+        def _on_sound_toggled(self, record, sound, included):
+                self.instruction.set_included(sound, included)
+                self._refresh_group(record)
+                self._update_summary()
+
+        def _update_summary(self):
+                if self.instruction is None:
+                        self.summary_label.setText("")
+                        return
+                count = {source: sum(1 for group in groups for sound in group.sounds
+                                     if self.instruction.includes(sound))
+                         for source, groups in self._sources.items()}
+                text = f"Included: {count['index']} index sounds, {count['demo']} cutscene sounds"
+                if self._not_extracted:
+                        text += f", {self._not_extracted} entries without an extracted sound"
+                self.summary_label.setText(text)
+
+        # ---- Player ------------------------------------------------------------ #
+
+        def _select(self, sound):
+                self.player.stop()
+                self.player.setSource(QUrl.fromLocalFile(os.path.abspath(sound.path)))
+                self.play_button.setEnabled(True)
+                self.seek_slider.setEnabled(True)
+                if self.window_.settings["auto_play_on_click"]:
+                        self.player.play()
+
+        def _reset_player(self):
+                self.player.stop()
+                self.player.setSource(QUrl())
+                self.seek_slider.setRange(0, 0)
+                self.time_label.setText("0.00s / 0.00s")
+                self.play_button.setEnabled(False)
+                self.seek_slider.setEnabled(False)
+
+        def _toggle_playback(self):
+                if self.player.playbackState() == QMediaPlayer.PlayingState:
+                        self.player.pause()
+                else:
+                        self.player.play()
+
+        def _on_playback_state_changed(self, state):
+                playing = state == QMediaPlayer.PlayingState
+                self.play_button.setIcon(self._pause_icon if playing else self._play_icon)
+                self.play_button.setToolTip("Pause" if playing else "Play")
+
+        def _show_time(self):
+                self.time_label.setText(
+                        f"{max(0, self.player.position()) / 1000:.2f}s / {max(0, self.player.duration()) / 1000:.2f}s")
+
+        def _on_position_changed(self, position):
+                if not self.seek_slider.isSliderDown():
+                        self.seek_slider.setValue(position)
+                self._show_time()
+
+        def _on_duration_changed(self, duration):
+                self.seek_slider.setRange(0, duration)
+                self._show_time()
+
 
 class WZSPI_MainWindow(QMainWindow):
         def __init__(self, working_directory, parent=None):
@@ -911,26 +1234,15 @@ class WZSPI_MainWindow(QMainWindow):
                 self.hover_descriptions = get_hover_descriptions()
                 self.settings = self._load_settings()
 
-                # Setup font and appearance
-                font = self.ui.text_yaml_edit.font()
-                font.setFamily("Segoue monospace")
-                self.ui.text_yaml_edit.setFont(font)
-                self.ui.text_yaml_edit.setTabChangesFocus(False)
-
-                self.ui.text_yaml_edit.setStyleSheet("""
-                        QTextEdit {
-                                background-color: #121212;
-                                color: white;
-                        }
-                """)
-
                 # Connect all buttons to functions
                 self.ui.button_load_project.clicked.connect(self.load_project)
                 self.ui.button_create_project.clicked.connect(self.create_project)
                 self.ui.button_create_instructions.clicked.connect(self.create_instructions)
                 self.ui.button_edit_instructions.clicked.connect(self.edit_instructions)
+                self.ui.button_explore_sounds.clicked.connect(self.explore_sounds)
                 self.ui.button_move.clicked.connect(self.move)
                 self.ui.button_cancel_changes.clicked.connect(self.cancel_changes)
+                self.ui.button_back.clicked.connect(self.cancel_changes)
                 self.ui.button_save_changes.clicked.connect(self.save_changes)
                 self.ui.button_create_brwsd.clicked.connect(
                         lambda: self.create_brwsd(keep_dialog=True)
@@ -971,6 +1283,17 @@ class WZSPI_MainWindow(QMainWindow):
                 # Set up the project name and disable buttons by default
                 self.project_name = None
                 self._build_player_panel()
+
+                # The sound list used to create and edit instructions and to explore sounds.
+                self._instruction_path = None
+                self.sound_browser = SoundBrowser(self)
+                self.ui.verticalLayout_12.addWidget(self.sound_browser, 1)
+                # Only one of the two players is heard at a time.
+                self.sound_browser.player.playbackStateChanged.connect(
+                        lambda state: self.media_player.pause() if state == QMediaPlayer.PlayingState else None)
+                self.media_player.playbackStateChanged.connect(
+                        lambda state: self.sound_browser.player.pause() if state == QMediaPlayer.PlayingState else None)
+
                 self.update_project_buttons_state()
 
                 # Timer to update button state every second
@@ -1003,22 +1326,10 @@ class WZSPI_MainWindow(QMainWindow):
                     }
                 """)
 
-                self.is_editing_yaml = False
-                self.ui.text_yaml_edit.focusInEvent = self.on_yaml_focus_in
-                self.ui.text_yaml_edit.focusOutEvent = self.on_yaml_focus_out
                 self.ui.description_text.setFocusPolicy(Qt.NoFocus)
                 self.ui.description_text.setReadOnly(True)
                 self.ui.description_text.setOpenExternalLinks(True)
                 self.ui.description_text.setTextInteractionFlags(Qt.TextBrowserInteraction)
-
-
-
-
-                # Syntax highlighter
-                self.highlighter = YamlHighlighter(self.ui.text_yaml_edit.document())
-
-                if hasattr(self.ui, "validateButton"):
-                        self.ui.validateButton.clicked.connect(self.validate_yaml)
 
                 self.update_cutscene_ui_state()
                 self._apply_settings()
@@ -1229,32 +1540,11 @@ class WZSPI_MainWindow(QMainWindow):
                         self._run_hd_reduction()
                         self.update_project_buttons_state()
 
-        def on_yaml_focus_in(self, event):
-                self.is_editing_yaml = True
-                self.ui.description_text.setHtml(self.hover_descriptions["text_yaml_edit"])
-                QTextEdit.focusInEvent(self.ui.text_yaml_edit, event)
-
-        def on_yaml_focus_out(self, event):
-                self.is_editing_yaml = False
-
-                # Only clear if not hovering another relevant widget
-                cursor_widget = QApplication.widgetAt(QCursor.pos())
-                hovered_name = cursor_widget.property(HOVER_KEY) if cursor_widget else None
-
-                if not hovered_name or hovered_name not in self.hover_descriptions:
-                        self.ui.description_text.clear()
-
-                QTextEdit.focusOutEvent(self.ui.text_yaml_edit, event)
-
-
         def eventFilter(self, source, event):
                 if event.type() == QEvent.Enter:
                         description = self.hover_descriptions.get(source.property(HOVER_KEY))
                         if description:
                                 self.ui.description_text.setHtml(description)
-                elif event.type() == QEvent.Leave:
-                        if self.is_editing_yaml:
-                                self.ui.description_text.setHtml(self.hover_descriptions["text_yaml_edit"])
                 return super().eventFilter(source, event)
 
 
@@ -1915,92 +2205,55 @@ class WZSPI_MainWindow(QMainWindow):
                         self.setup_project()
 
         def create_instructions(self):
-
-                # Prompt the user to enter a name
                 name, ok = QInputDialog.getText(
                         self,
                         "Create Instructions",
                         "Enter a name for this set of instructions. \nIt should explain what types of sound effects it is trying to export."
                 )
-
-                if ok and name.strip():
-                        if not is_valid_filename(name):
-                                QMessageBox.critical(
-                                        self,
-                                        "Invalid Name",
-                                        "Instruction name may only contain letters, numbers, spaces, underscores (_), and dashes (-)."
-                                )
-                                return
-
-                        self.instruction_name = name.strip()  # Save it for later use if needed
-                        print(f"Instruction name set to: {self.instruction_name}")
-
-                        # Set the instructional template text
-                        template_text = (
-                                "#Start by writing the BRWSD file name followed by a colon\n"
-                                "#Indent the Audio line followed by a dash, number, range of numbers, or all\n\n"
-                                "#Index_id:\n"
-                                "#  - number\n\n"
-                                "#This will extract Audio 1 from Index_001.brwsd\n"
-                                "Index_001:\n"
-                                "  - 1\n\n"
-                                "#This will extract Audio 1 and 7 from Index_002.brwsd\n"
-                                "Index_002:\n"
-                                "  - 1\n"
-                                "  - 7\n\n"
-                                "#This will extract Audio 1 through 7 from Index_003.brwsd\n"
-                                "Index_003:\n"
-                                "  - 1 - 7\n\n"
-                                "#This will extract Audio 1 AND 3 through 7 from Index_004.brwsd\n"
-                                "Index_004:\n"
-                                "  - 1\n"
-                                "  - 3 - 7\n\n"
-                                "#This will extract ALL Audio RWAVs from Index_005.brwsd\n"
-                                "Index_005:\n"
-                                "  - All\n\n"
-                                "#These are just example instructions. You can delete anything you want"
+                if not ok or not name.strip():
+                        return
+                if not is_valid_filename(name):
+                        QMessageBox.critical(
+                                self,
+                                "Invalid Name",
+                                "Instruction name may only contain letters, numbers, spaces, underscores (_), and dashes (-)."
                         )
+                        return
 
-                        # Set the YAML editor text
-                        self.ui.text_yaml_edit.setPlainText(template_text)
-
-                        # Change the page
-                        self.ui.stacked_pages.setCurrentIndex(1)
-                else:
-                        print("Instruction creation canceled or empty input.")
-
+                path = ie.new_instruction_path(self.working_directory, name)
+                if os.path.exists(path):
+                        QMessageBox.warning(self, "Name In Use",
+                                "Instructions with that name already exist. Use Edit Instructions to change them.")
+                        return
+                self._open_sound_browser(f"Creating: {name.strip().title()}", ie.Instruction(), path)
 
         def edit_instructions(self):
-                # Open file dialog starting in {working_directory}/Instructions
-                instructions_path = os.path.join(self.working_directory, "Instructions")
-                file_path, _ = QFileDialog.getOpenFileName(
-                        self,
-                        "Open Instruction File",
-                        instructions_path,
-                        "YAML Files (*.yaml *.yml)"
-                )
+                files = ie.instruction_files(self.working_directory)
+                if not files:
+                        QMessageBox.information(self, "No Instructions", "There are no instruction files to edit yet.")
+                        return
+                dialog = InstructionPickerDialog(files, self)
+                if dialog.exec() != QDialog.Accepted or not dialog.selected_path:
+                        return
+                try:
+                        instruction = ie.read_instruction(dialog.selected_path)
+                except Exception as e:
+                        QMessageBox.critical(self, "Error", f"Failed to load file:\n{e}")
+                        return
+                self._open_sound_browser(f"Editing: {dialog.selected_name}", instruction, dialog.selected_path)
 
-                if file_path:
-                        try:
-                                # Read file content
-                                with open(file_path, "r", encoding="utf-8") as file:
-                                        content = file.read()
+        def explore_sounds(self):
+                self._open_sound_browser("Exploring Sounds")
 
-                                # Set the editor text
-                                self.ui.text_yaml_edit.setPlainText(content)
-
-                                # Extract filename without extension and store it as the instruction name
-                                base_name = os.path.basename(file_path)
-                                name_without_ext = os.path.splitext(base_name)[0]
-                                self.instruction_name = name_without_ext
-
-                                print(f"Loaded instruction: {self.instruction_name}")
-                                self.ui.stacked_pages.setCurrentIndex(1)
-
-                        except Exception as e:
-                                QMessageBox.critical(self, "Error", f"Failed to load file:\n{e}")
-                else:
-                        print("User canceled file selection.")
+        def _open_sound_browser(self, title, instruction=None, path=None):
+                """Show the sound list page: with an instruction to edit, or just to listen."""
+                self._instruction_path = path
+                editing = instruction is not None
+                self.ui.button_save_changes.setVisible(editing)
+                self.ui.button_cancel_changes.setVisible(editing)
+                self.ui.button_back.setVisible(not editing)
+                self.sound_browser.open(title, instruction)
+                self.ui.stacked_pages.setCurrentIndex(1)
 
         def move(self):
                 options_list = self.ui.list_options
@@ -2061,41 +2314,20 @@ class WZSPI_MainWindow(QMainWindow):
                         self.populate_sound_rows()
 
         def cancel_changes(self):
+                self.sound_browser.leave()
                 self.ui.stacked_pages.setCurrentIndex(0)
-                self.ui.text_yaml_edit.setPlainText("")
 
         def save_changes(self):
-                self.ui.stacked_pages.setCurrentIndex(0)
-
-                # Make sure we have a name to use
-                if not hasattr(self, 'instruction_name') or not self.instruction_name:
-                        QMessageBox.warning(self, "No Name", "No instruction name was set.")
-                        return
-
-                # Format the name: capitalize first letter of each word and replace spaces with underscores
-                filename = self.instruction_name.title().replace(" ", "_") + ".yaml"
-
-                # Get the YAML content
-                content = self.ui.text_yaml_edit.toPlainText()
-
-                # Convert tabs to 2 spaces
-                content = content.replace("\t", "  ")
-
-                # Construct full path
-                save_path = os.path.join(self.working_directory, "Instructions", filename)
-
                 try:
-                        # Ensure the Instructions folder exists
-                        os.makedirs(os.path.dirname(save_path), exist_ok=True)
-
-                        # Write the file
-                        with open(save_path, "w", encoding="utf-8") as file:
-                                file.write(content)
-
-                        print(f"Saved to: {save_path}")
+                        ie.write_instruction(self._instruction_path, self.sound_browser.instruction)
                 except Exception as e:
                         QMessageBox.critical(self, "Save Failed", f"Could not save file:\n{e}")
-                self.ui.text_yaml_edit.setPlainText("")
+                        return
+                self.cancel_changes()
+                # Show the new or changed instructions in the lists and the sound groups.
+                if self.project_name:
+                        self.setup_project()
+                        self.populate_sound_rows()
 
         def create_brwsd(self, keep_dialog=False):
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)

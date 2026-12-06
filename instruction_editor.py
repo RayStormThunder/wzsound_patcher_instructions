@@ -1,0 +1,304 @@
+"""Instruction files seen as a set of ticked sounds.
+
+An instruction file names sounds by position::
+
+    Index_036:
+      - 1 - 21
+    Demo04_01_000:
+      - All
+
+The editor lists the *unique* sounds that were decoded to WAV (the ``Indexes``
+and ``Demo`` folders).  A game sound usually sits in many positions and an
+instruction may name any of them, so a sound counts as included when the
+instruction names it or any byte-identical copy of it; patching replaces every
+copy either way.  Ticking a sound adds its own position, unticking it removes
+the positions of all its copies, and everything else in the file is written
+back the way it was read.
+"""
+
+import os
+import re
+
+import yaml
+
+import wav_project as wp
+import wzsound_data as wd
+
+# The HD view of the tables holds every sound of both versions under the
+# numbers instruction files use.
+TABLE_VERSION = "HD"
+
+INSTRUCTIONS_DIR = "Instructions"
+
+_INDEX_DIR = re.compile(r"Index_(\d+)$")
+_AUDIO_FILE = re.compile(r"Audio_(\d+)\.wav$", re.IGNORECASE)
+
+
+class Sound:
+    """One extracted WAV.
+
+    ``key`` is the sound's own position, ``(kind, a, b, audio_number)`` with
+    ``(kind, a, b)`` as returned by ``wd.parse_instruction_key``; ``keys`` are
+    the positions of it and of every identical copy.  A sound that instruction
+    files cannot name has neither.
+    """
+
+    __slots__ = ("label", "path", "key", "keys")
+
+    def __init__(self, label, path, key=None, keys=()):
+        self.label = label
+        self.path = path
+        self.key = key
+        self.keys = keys
+
+
+class SoundGroup:
+    __slots__ = ("title", "sounds")
+
+    def __init__(self, title, sounds):
+        self.title = title
+        self.sounds = sounds
+
+
+def _numbered(folder, pattern):
+    """``[(name, number)]`` of the entries of ``folder`` matching ``pattern``."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    found = [(name, int(match.group(1))) for name in names for match in [pattern.match(name)] if match]
+    return sorted(found, key=lambda item: item[1])
+
+
+def _label(prefix, audio, name):
+    return f"{prefix}: {audio} - {name}" if name else f"{prefix}: {audio}"
+
+
+def index_groups(working_directory):
+    """The sounds in the ``Indexes`` folder, one group per index."""
+    root = os.path.join(working_directory, wp.INDEX_DIR)
+    if not os.path.isdir(root):
+        return []
+
+    key_content, key_name, content_keys, content_name, hd_only_name = {}, {}, {}, {}, {}
+    for entry in wd.load_wzsound_table(TABLE_VERSION).values():
+        index, audio, name = entry.get("wzprogram_index"), entry.get("rwav_audio_number"), entry.get("sound_name")
+        if audio is None:
+            if name:
+                hd_only_name.setdefault((index, entry.get("version_audio_number")), name)
+            continue
+        key = ("wz", index, None, audio)
+        content = entry.get("rwav_data_hash")
+        if key not in key_content:
+            key_content[key] = content
+            content_keys.setdefault(content, []).append(key)
+        if name:
+            key_name.setdefault(key, name)
+            content_name.setdefault(content, name)
+
+    groups = []
+    for folder, index in _numbered(root, _INDEX_DIR):
+        sounds = []
+        for filename, audio in _numbered(os.path.join(root, folder), _AUDIO_FILE):
+            path = os.path.join(root, folder, filename)
+            key = ("wz", index, None, audio)
+            content = key_content.get(key)
+            if content is None:
+                sounds.append(Sound(_label(f"Index {index}", audio, None), path))
+                continue
+            name = key_name.get(key) or content_name.get(content)
+            sounds.append(Sound(_label(f"Index {index}", audio, name), path, key, tuple(content_keys[content])))
+        if sounds:
+            groups.append(SoundGroup(f"Index {index}", sounds))
+
+    # Sounds only the HD game has: they have no number instruction files can use.
+    hd_root = os.path.join(root, wp.INDEX_HD_SUBDIR)
+    hd_only = [
+        Sound(_label(f"Index {index}", audio, hd_only_name.get((index, audio))), os.path.join(hd_root, folder, filename))
+        for folder, index in _numbered(hd_root, _INDEX_DIR)
+        for filename, audio in _numbered(os.path.join(hd_root, folder), _AUDIO_FILE)
+    ]
+    if hd_only:
+        groups.append(SoundGroup("HD only", hd_only))
+    return groups
+
+
+def demo_groups(working_directory):
+    """The sounds in the ``Demo`` folder, one group per cutscene file.
+
+    The WAVs there are named after the table id of each entry; identical
+    entries of one cutscene file are listed once.
+    """
+    root = os.path.join(working_directory, wp.DEMO_DIR)
+    if not os.path.isdir(root):
+        return []
+
+    groups = []
+    for demo_name in sorted(os.listdir(root)):
+        folder = os.path.join(root, demo_name)
+        table = wd.load_demo_table(TABLE_VERSION, demo_name) if os.path.isdir(folder) else {}
+        if not table:
+            continue
+        ranks = sorted({entry["rwsd_index"] for entry in table.values()})    # as wd.demo_rank_to_rwsd
+
+        def key_of(entry):
+            audio = entry.get("rwav_audio_number")
+            if audio is None:
+                return None
+            return ("demo", demo_name, ranks.index(entry["rwsd_index"]), audio)
+
+        content_keys, content_name = {}, {}
+        for entry in table.values():
+            content = entry.get("rwav_data_hash")
+            key = key_of(entry)
+            if key is not None and key not in content_keys.setdefault(content, []):
+                content_keys[content].append(key)
+            if entry.get("sound_name"):
+                content_name.setdefault(content, entry["sound_name"])
+
+        sounds, listed = [], set()
+        for filename, sound_id in _numbered(folder, _AUDIO_FILE):
+            entry = table.get(sound_id)
+            if entry is None or entry.get("rwav_data_hash") in listed:
+                continue
+            content = entry.get("rwav_data_hash")
+            listed.add(content)
+            key = key_of(entry)
+            name = entry.get("sound_name") or content_name.get(content)
+            path = os.path.join(folder, filename)
+            if key is None:
+                sounds.append(Sound(f"{demo_name}: {name or filename}", path))
+            else:
+                sounds.append(Sound(_label(f"{demo_name}_{key[2]:03d}", key[3], name), path,
+                                    key, tuple(content_keys[content])))
+        if sounds:
+            groups.append(SoundGroup(demo_name, sounds))
+    return groups
+
+
+def _ranges(numbers):
+    """``{1, 2, 3, 7}`` -> ``['1 - 3', 7]``."""
+    values, run = [], []
+    for number in sorted(numbers) + [None]:
+        if run and number == run[-1] + 1:
+            run.append(number)
+            continue
+        if run:
+            values.append(run[0] if len(run) == 1 else f"{run[0]} - {run[-1]}")
+        run = [number]
+    return values
+
+
+def _group_text(group):
+    kind, a, b = group
+    return f"Index_{a:03d}" if kind == "wz" else f"{a}_{b:03d}"
+
+
+def _all_numbers(group):
+    kind, a, b = group
+    if kind == "wz":
+        found = wd.resolve_wz_selection(TABLE_VERSION, a, "All")
+    else:
+        found = wd.resolve_demo_selection(TABLE_VERSION, a, b, "All")
+    return {entry["rwav_audio_number"] for _sid, entry in found}
+
+
+class Instruction:
+    """The contents of an instruction file.
+
+    ``numbers`` maps ``(kind, a, b)`` to the set of audio numbers selected under
+    that key.
+    """
+
+    def __init__(self, text=""):
+        data = yaml.safe_load(text.replace("\t", "  ")) or {}
+        if not isinstance(data, dict):
+            raise ValueError("an instruction file must be a list of Index_ and Demo keys")
+
+        self.numbers = {}
+        self._entries = []      # file order: [key text, values, group, numbers as read]
+        for key, values in data.items():
+            values = [] if values is None else values if isinstance(values, list) else [values]
+            kind, a, b = wd.parse_instruction_key(key)
+            group = None if kind is None else (kind, a, b)
+            numbers = None
+            if group is not None:
+                try:
+                    wanted = wd.parse_audio_filter(values)
+                    numbers = _all_numbers(group) if wanted == "All" else set(wanted)
+                except (ValueError, TypeError, AttributeError):
+                    group = None        # unreadable values: keep the entry as it is
+            if group is None:
+                self._entries.append([str(key), values, None, None])
+            elif group in self.numbers:      # the same key written twice
+                self.numbers[group] |= numbers
+                for entry in self._entries:
+                    if entry[2] == group:
+                        entry[3] = None
+            else:
+                self.numbers[group] = set(numbers)
+                self._entries.append([str(key), values, group, frozenset(numbers)])
+
+    def includes(self, sound):
+        return any(key[3] in self.numbers.get(key[:3], ()) for key in sound.keys)
+
+    def set_included(self, sound, included):
+        if not included:
+            for key in sound.keys:
+                self.numbers.get(key[:3], set()).discard(key[3])
+        elif sound.key is not None and not self.includes(sound):
+            self.numbers.setdefault(sound.key[:3], set()).add(sound.key[3])
+
+    def positions(self):
+        """Every selected position as ``(kind, a, b, audio_number)``."""
+        return {group + (number,) for group, numbers in self.numbers.items() for number in numbers}
+
+    def to_text(self):
+        lines = []
+
+        def emit(key, values):
+            lines.append(f"{key}:")
+            lines.extend(f"  - {value}" for value in values)
+
+        written = set()
+        for key, values, group, as_read in self._entries:
+            if group is None:
+                lines.append(yaml.safe_dump({key: values}, default_flow_style=False).rstrip("\n"))
+                continue
+            written.add(group)
+            current = self.numbers.get(group) or set()
+            if current == as_read:
+                emit(key, values)       # untouched: keep its own wording ("All", ranges as typed)
+            elif current:
+                emit(key, _ranges(current))
+
+        added = [group for group, numbers in self.numbers.items() if numbers and group not in written]
+        for group in sorted(added, key=lambda g: (g[0] == "demo", g[1] if g[0] == "wz" else 0, str(g[1]), g[2] or 0)):
+            emit(_group_text(group), _ranges(self.numbers[group]))
+        return "\n".join(lines) + ("\n" if lines else "")
+
+
+def instruction_files(working_directory):
+    """``[(display name, path)]`` of the instruction files, by name."""
+    folder = os.path.join(working_directory, INSTRUCTIONS_DIR)
+    try:
+        names = sorted(os.listdir(folder), key=str.lower)
+    except OSError:
+        return []
+    return [(os.path.splitext(name)[0].replace("_", " "), os.path.join(folder, name))
+            for name in names if name.lower().endswith((".yaml", ".yml"))]
+
+
+def new_instruction_path(working_directory, name):
+    return os.path.join(working_directory, INSTRUCTIONS_DIR, name.strip().title().replace(" ", "_") + ".yaml")
+
+
+def read_instruction(path):
+    with open(path, "r", encoding="utf-8") as handle:
+        return Instruction(handle.read())
+
+
+def write_instruction(path, instruction):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(instruction.to_text())

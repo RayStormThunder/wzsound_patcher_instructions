@@ -69,14 +69,43 @@ def get_hover_descriptions() -> dict[str, str]:
         "button_create_instructions": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
-                        The "Create RWAV Extraction Instructions" button.
+                        The "Create Instructions" button.
                 </div>
         """,
 
         "button_edit_instructions": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
-                        The "Edit RWAV Extraction Instructions" button.
+                        The "Edit Instructions" button.
+                </div>
+        """,
+
+        "button_explore_sounds": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Explore Sounds" button.
+                </div>
+        """,
+
+        # ----- "Edit Instructions" window (pick which instructions to edit) -----
+        "picker_instruction_list": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The list of instruction files in the "Edit Instructions" window.
+                </div>
+        """,
+
+        "picker_edit_button": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Edit" button in the "Edit Instructions" window.
+                </div>
+        """,
+
+        "picker_cancel_button": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Cancel" button in the "Edit Instructions" window.
                 </div>
         """,
 
@@ -101,25 +130,86 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        # ----- Instruction editing page -----
-        "text_yaml_edit": """
-                <div style='font-size:14pt;'>[CHANGE]</div>
-                <div>
-                        The YAML text editor shown while creating or editing an instruction file.
-                </div>
-        """,
-
+        # ----- Sound list page (creating or editing instructions, exploring sounds) -----
         "button_save_changes": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
-                        The "Save Changes" button on the instruction editing page.
+                        The "Save Changes" button on the sound list page (shown while creating
+                        or editing instructions).
                 </div>
         """,
 
         "button_cancel_changes": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
-                        The "Cancel Changes" button on the instruction editing page.
+                        The "Cancel Changes" button on the sound list page (shown while creating
+                        or editing instructions).
+                </div>
+        """,
+
+        "button_back": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Back" button on the sound list page (shown while exploring sounds).
+                </div>
+        """,
+
+        "browser_radio_indexes": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Indexes" radio button at the top of the sound list page.
+                </div>
+        """,
+
+        "browser_radio_cutscenes": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Cutscenes" radio button at the top of the sound list page.
+                </div>
+        """,
+
+        "browser_group_header": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        A group header on the sound list page: one per index or cutscene file, showing
+                        its name and how many of its sounds are included. Every header shares this text.
+                </div>
+        """,
+
+        "browser_group_checkbox": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The checkbox left of a group header on the sound list page (includes or removes
+                        the whole group). Every group checkbox shares this text.
+                </div>
+        """,
+
+        "browser_sound_row": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        A sound row on the sound list page: one per sound effect. Every row shares this text.
+                </div>
+        """,
+
+        "browser_sound_checkbox": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The checkbox left of a sound row on the sound list page (whether the instructions
+                        include that sound). Every sound checkbox shares this text.
+                </div>
+        """,
+
+        "browser_play_pause": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The play/pause button at the bottom of the sound list page.
+                </div>
+        """,
+
+        "browser_seek_slider": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The seek slider next to the play/pause button at the bottom of the sound list page.
                 </div>
         """,
 

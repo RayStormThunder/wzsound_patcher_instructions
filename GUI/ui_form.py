@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFram
     QGridLayout, QHBoxLayout, QLabel, QLayout,
     QListWidget, QListWidgetItem, QMainWindow, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
-    QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
+    QTextBrowser, QVBoxLayout, QWidget)
 
 class Ui_WZSPI_MainWindow(object):
     def setupUi(self, WZSPI_MainWindow):
@@ -105,6 +105,11 @@ class Ui_WZSPI_MainWindow(object):
         self.button_edit_instructions.setObjectName(u"button_edit_instructions")
 
         self.horizontal_instructions_buttons.addWidget(self.button_edit_instructions)
+
+        self.button_explore_sounds = QPushButton(self.frame_pick)
+        self.button_explore_sounds.setObjectName(u"button_explore_sounds")
+
+        self.horizontal_instructions_buttons.addWidget(self.button_explore_sounds)
 
 
         self.verticalLayout_6.addLayout(self.horizontal_instructions_buttons)
@@ -220,14 +225,13 @@ class Ui_WZSPI_MainWindow(object):
 
         self.horizontal_changes_buttons.addWidget(self.button_cancel_changes)
 
+        self.button_back = QPushButton(self.frame_edit)
+        self.button_back.setObjectName(u"button_back")
+
+        self.horizontal_changes_buttons.addWidget(self.button_back)
+
 
         self.verticalLayout_12.addLayout(self.horizontal_changes_buttons)
-
-        self.text_yaml_edit = QTextEdit(self.frame_edit)
-        self.text_yaml_edit.setObjectName(u"text_yaml_edit")
-        self.text_yaml_edit.setTabStopDistance(10.000000000000000)
-
-        self.verticalLayout_12.addWidget(self.text_yaml_edit)
 
 
         self.vertical_edit.addWidget(self.frame_edit)
@@ -391,13 +395,15 @@ class Ui_WZSPI_MainWindow(object):
         self.button_settings.setToolTip(QCoreApplication.translate("WZSPI_MainWindow", u"Settings", None))
 #endif // QT_CONFIG(tooltip)
         self.button_settings.setText(QCoreApplication.translate("WZSPI_MainWindow", u"\u26ef", None))
-        self.button_create_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create RWAV Extraction Instructions", None))
-        self.button_edit_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Edit RWAV Extraction Instructions", None))
+        self.button_create_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create Instructions", None))
+        self.button_edit_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Edit Instructions", None))
+        self.button_explore_sounds.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Explore Sounds", None))
         self.label_options.setText(QCoreApplication.translate("WZSPI_MainWindow", u"All Options", None))
         self.button_move.setText(QCoreApplication.translate("WZSPI_MainWindow", u"<-Move->", None))
         self.label_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"NO PROJECT LOADED", None))
         self.button_save_changes.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Save Changes", None))
         self.button_cancel_changes.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Cancel Changes", None))
+        self.button_back.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Back", None))
         self.button_upload_sd_cutscene.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload SD WZSound", None))
         self.button_upload_sd_cutscene_folder.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload SD Cutscene Folder", None))
         self.button_upload_hd_cutscene.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload HD WZSound", None))

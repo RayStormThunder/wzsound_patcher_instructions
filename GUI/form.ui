@@ -116,14 +116,21 @@
                    <item>
                     <widget class="QPushButton" name="button_create_instructions">
                      <property name="text">
-                      <string>Create RWAV Extraction Instructions</string>
+                      <string>Create Instructions</string>
                      </property>
                     </widget>
                    </item>
                    <item>
                     <widget class="QPushButton" name="button_edit_instructions">
                      <property name="text">
-                      <string>Edit RWAV Extraction Instructions</string>
+                      <string>Edit Instructions</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="button_explore_sounds">
+                     <property name="text">
+                      <string>Explore Sounds</string>
                      </property>
                     </widget>
                    </item>
@@ -264,14 +271,14 @@
                      </property>
                     </widget>
                    </item>
+                   <item>
+                    <widget class="QPushButton" name="button_back">
+                     <property name="text">
+                      <string>Back</string>
+                     </property>
+                    </widget>
+                   </item>
                   </layout>
-                 </item>
-                 <item>
-                  <widget class="QTextEdit" name="text_yaml_edit">
-                   <property name="tabStopDistance">
-                    <double>10.000000000000000</double>
-                   </property>
-                  </widget>
                  </item>
                 </layout>
                </widget>
