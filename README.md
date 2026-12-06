@@ -12,6 +12,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
     a. A project folder can be created by either creating a new project or converting a previously modified WZSound.
     b. Creating a new project just creates a folder with the name you give it, to store all future changes.
     c. Converting a project will ask for a modified WZSound (SD or HD — the version is read from the file's header). It detects which sounds changed by comparing each sound's hash with the hashes stored for it in the data table (SD, HD and reduced HD), so no original copy is needed, and builds a project from them. With "Include Demo Folder" ticked it also asks for the folder of modified cutscene (demo) files and does the same for them.
+        1. A WZSound patched by this program carries its project's name and instructions (see "Project information in a patched WZSound"). The project is then named after it and gets the same standard instructions again; a new instruction file is only made for changed sounds those do not select, and its name is only asked for when one is needed.
     d. You can load any of your projects.
 
 2. Select instruction files to get the sounds you want to edit.
@@ -28,6 +29,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
 
 4. Patch to SD WZSound.
     a. Each replacement WAV is encoded to an ADPCM RWAV while patching and written at the positions recorded in the `Data` sound table (no searching of the file, no intermediate patch folder). Every identical copy of a sound (its `duplicates`) is patched too, in WZSound and in the cutscene files alike (unless the project disallows cutscenes). The file is rebuilt around the new data, so a replacement can be larger or smaller than the original.
+    b. Information about the project is written after the end of the patched WZSound (see "Project information in a patched WZSound").
 
 5. Patch to HD WZSound.
     a. The same replacements are patched into the HD WZSound using the HD positions from the same table, so HD patching only needs the HD WZSound (and HD demo files) — it does not require the SD files.
@@ -37,3 +39,31 @@ A project is a folder of WAV files: the original sounds you picked and the repla
 * An instruction key `Index_NNNN` selects every sound whose `wzprogram_index` equals `NNNN`; the range values under it filter the sound's SD audio number, `rwav_audio_number_sd` (e.g. `6 - 18`). HD shifts some of its own numbers (`rwav_audio_number_hd`); instructions always use the SD ones.
 * An instruction key `DemoXX_YY_ZZZZ` selects sounds from the demo table `DemoXX_YY`; `ZZZZ` is the 0-based rank of that demo's sub-tables and the range values filter the audio number.
 * The `Data` folder contains the pre-computed sound tables that drive extraction and patching: one entry per sound with its offset, size and hash in SD, HD and the size-reduced HD, plus its duplicates: the other entries with the same audio, listed by file (`{'WZSound': [ids], 'Demo05_01': [ids]}`), since about half of the cutscene sounds are copies of WZSound sounds. Each sound is kept as a WAV once: `Indexes` has WZSound's, and `Demo` only the cutscene sounds WZSound does not have. `build_sound_tables.py` writes them; the reduced-HD values come from this program's encoder, so they are rebuilt with that script whenever the encoder's output changes.
+
+## Project information in a patched WZSound
+
+Patching writes a small block after the end of the WZSound. The archive's header records where the archive ends and nothing in it points past that, so the block is not part of the archive; the cutscene files do not get one. It is laid out in 16-byte rows so it can be read in a hex editor (numbers are big-endian):
+
+```
+WZSPINFO  <length of the block> <layout version, 1>
+TYPE      <length>   SD, HD or HDsmall (the size-reduced HD file)
+VERSION   <length>   the version of this program that patched the file
+NAME      <length>   the project's name
+INSTRUCT  <length>   one byte for each instruction of the project
+```
+
+Each field is a row holding its name (8 bytes) and the length of its value (4 bytes), followed by the value padded to whole rows. The instruction bytes are:
+
+| Id | Instruction | Id | Instruction |
+|----|-------------|----|-------------|
+| 01 | Link Sound Effects | 08 | Pipit Voice |
+| 02 | Music And Jingles | 09 | Karane Voice |
+| 03 | Weapon Item Sfx | 0A | Orielle Voice |
+| 04 | Loftwing Sound Effects | 0B | Kina Voice |
+| 05 | Zelda Voice | 0C | Kukiel Voice |
+| 06 | Groose Voice | 0D | Wryna Voice |
+| 07 | Fledge Voice | 0E | Beedle Voice |
+
+`FF` stands for any other instruction: one of your own, or a standard one whose sounds were changed. The ids are listed in `project_info.py`; an id is never changed or used again, and a new standard instruction gets the next free one.
+
+"Convert Modified WZSound to Project" reads the block: the project takes the name, the standard instructions are included again, and the changed sounds none of them selects go into one new instruction (all of the changed sounds when the block lists only `FF`).

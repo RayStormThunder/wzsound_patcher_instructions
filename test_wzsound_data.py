@@ -704,6 +704,70 @@ def test_convert_scan_on_rebuilt_files():
         print("REBUILT-FILE CONVERT TESTS PASSED")
 
 
+def test_project_info_after_the_archive():
+    """A patched WZSound says which project it came from, after the end of the archive."""
+    import project_info
+
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0 with a copy at Index 200 audio 3; B at Index 5 audio 1
+        work = os.path.join(root, "install")
+
+        def instruction(folder, name, text):
+            os.makedirs(os.path.join(folder, "Instructions"), exist_ok=True)
+            with open(os.path.join(folder, "Instructions", name), "w") as f:
+                f.write(text)
+
+        # The shipped instructions are next to the tables.
+        instruction(root, "Link_Sound_Effects.yaml", "Index_0005:\n  - 0\n")
+        instruction(root, "Music_And_Jingles.yaml", "Index_0005:\n  - 1\n")
+        instruction(work, "Link_Sound_Effects.yaml", "Index_0200:\n  - 3\n")        # the same sound, by its copy
+        instruction(work, "Music_And_Jingles.yaml", "Index_0005:\n  - 0 - 1\n")    # edited: no longer the standard one
+        instruction(work, "My_Pack.yaml", "Index_0005:\n  - 1\n")
+        ids = project_info.instruction_ids(work, ["Link Sound Effects", "Music And Jingles", "My Pack"])
+        assert ids == [0x01, 0xFF, 0xFF], ids
+
+        archive = b"RSAR" + struct.pack(">HHI", 0xFEFF, 0x0104, 0x60) + bytes(0x54)
+        path = os.path.join(root, "WZSound.brsar")
+        with open(path, "wb") as f:
+            f.write(archive)
+        assert project_info.read(path) is None
+        assert project_info.write(path, "HDsmall", "3.0.0", "My Voice Pack", ids)
+        info = project_info.read(path)
+        assert info == ("HDsmall", "3.0.0", "My Voice Pack", [0x01, 0xFF, 0xFF]), info
+        assert info.standard_names == ["Link Sound Effects"] and info.has_custom
+        with open(path, "rb") as f:
+            data = f.read()
+        assert data[:0x60] == archive and data[0x60:0x68] == b"WZSPINFO"     # the archive itself is untouched
+        assert data[0x70:0x74] == b"TYPE" and data[0x80:0x87] == b"HDsmall"   # readable in a hex editor
+
+        # Patching again replaces the block instead of adding another.
+        assert project_info.write(path, "SD", "3.0.1", "Other", [0x02, 0x7E])
+        info = project_info.read(path)
+        assert info == ("SD", "3.0.1", "Other", [0x02, 0x7E]), info
+        assert info.standard_names == ["Music And Jingles"] and info.has_custom   # an id this version does not know
+        assert not project_info.ProjectInfo("SD", "3.0.0", "X", [0x02, 0x01]).has_custom
+        assert os.path.getsize(path) == 0x60 + len(project_info.build_block("SD", "3.0.1", "Other", [0x02, 0x7E]))
+
+        other = os.path.join(root, "notes.txt")
+        with open(other, "wb") as f:
+            f.write(b"not an archive")
+        assert not project_info.write(other, "SD", "3.0.0", "X", []) and project_info.read(other) is None
+
+        # Converting: the changed sounds the listed instructions select stay with
+        # them (through any copy); the rest is for a new instruction.
+        info = project_info.ProjectInfo("SD", "3.0.0", "Mine", [0x01, 0xFF])
+        names, rest, rest_demo = project_info.split_changed(
+            "SD", work, info, [(5, 1), (200, 3)], [("Demo01_01", 0, 0)])
+        assert names == ["Link Sound Effects"] and rest == [(5, 1)] and rest_demo == [("Demo01_01", 0, 0)], (names, rest)
+
+        # A standard instruction that is gone from the install is put back.
+        os.remove(os.path.join(work, "Instructions", "Link_Sound_Effects.yaml"))
+        names, rest, _demo = project_info.split_changed("SD", work, info, [(5, 0), (5, 1)], [])
+        assert names == ["Link Sound Effects"] and rest == [(5, 1)], (names, rest)
+        assert os.path.isfile(os.path.join(work, "Instructions", "Link_Sound_Effects.yaml"))
+        print("PROJECT INFO TESTS PASSED")
+
+
 if __name__ == "__main__":
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
@@ -717,3 +781,4 @@ if __name__ == "__main__":
     test_patch_encodes_replacements_from_wavs()
     test_sounds_shared_between_files()
     test_convert_scan_on_rebuilt_files()
+    test_project_info_after_the_archive()
