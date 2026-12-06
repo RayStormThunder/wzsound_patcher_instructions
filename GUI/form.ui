@@ -357,25 +357,7 @@
             <property name="frameShadow">
              <enum>QFrame::Shadow::Raised</enum>
             </property>
-            <layout class="QVBoxLayout" name="verticalLayout_2" stretch="0,0">
-             <item>
-              <layout class="QHBoxLayout" name="buttons_brwsd">
-               <item>
-                <widget class="QPushButton" name="button_create_brwsd">
-                 <property name="text">
-                  <string>Setup Project</string>
-                 </property>
-                </widget>
-               </item>
-               <item>
-                <widget class="QPushButton" name="button_load_brwsd_folder">
-                 <property name="text">
-                  <string>Load Project Folder</string>
-                 </property>
-                </widget>
-               </item>
-              </layout>
-             </item>
+            <layout class="QVBoxLayout" name="verticalLayout_2">
              <item>
               <widget class="QScrollArea" name="sound_effects_edit">
                <property name="widgetResizable">

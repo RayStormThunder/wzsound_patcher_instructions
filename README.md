@@ -22,8 +22,8 @@ A project is a folder of WAV files: the original sounds you picked and the repla
         3. A sound that exists in several places is listed once; ticking it is enough, because patching replaces every copy.
     c. Instruction files can be created and shared with others.
 
-3. Set up the project and replace sounds.
-    a. "Setup Project" decodes every sound the instruction files select to a WAV in the project's `OriginalWavs` folder and lists them.
+3. Replace sounds.
+    a. The sounds a project's instruction files select are decoded to WAVs in its `OriginalWavs` folder and listed. This happens by itself whenever an instruction file is moved in or out of the project.
     b. "Replace" takes any sound file, lets you keep all or part of it, and saves it as a WAV with the same name in `ModifiedWavs`. That WAV is the replacement; nothing else is stored.
 
 4. Patch to SD WZSound.

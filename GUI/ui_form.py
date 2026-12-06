@@ -292,21 +292,6 @@ class Ui_WZSPI_MainWindow(object):
         self.frame_1_create_brwsd.setFrameShadow(QFrame.Shadow.Raised)
         self.verticalLayout_2 = QVBoxLayout(self.frame_1_create_brwsd)
         self.verticalLayout_2.setObjectName(u"verticalLayout_2")
-        self.buttons_brwsd = QHBoxLayout()
-        self.buttons_brwsd.setObjectName(u"buttons_brwsd")
-        self.button_create_brwsd = QPushButton(self.frame_1_create_brwsd)
-        self.button_create_brwsd.setObjectName(u"button_create_brwsd")
-
-        self.buttons_brwsd.addWidget(self.button_create_brwsd)
-
-        self.button_load_brwsd_folder = QPushButton(self.frame_1_create_brwsd)
-        self.button_load_brwsd_folder.setObjectName(u"button_load_brwsd_folder")
-
-        self.buttons_brwsd.addWidget(self.button_load_brwsd_folder)
-
-
-        self.verticalLayout_2.addLayout(self.buttons_brwsd)
-
         self.sound_effects_edit = QScrollArea(self.frame_1_create_brwsd)
         self.sound_effects_edit.setObjectName(u"sound_effects_edit")
         self.sound_effects_edit.setWidgetResizable(True)
@@ -411,8 +396,6 @@ class Ui_WZSPI_MainWindow(object):
         self.combo_allow_cutscene.setItemText(0, QCoreApplication.translate("WZSPI_MainWindow", u"Allow Cutscene Instructions", None))
         self.combo_allow_cutscene.setItemText(1, QCoreApplication.translate("WZSPI_MainWindow", u"Disallow Cutscene Instructions", None))
 
-        self.button_create_brwsd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Setup Project", None))
-        self.button_load_brwsd_folder.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load Project Folder", None))
         self.patch_sd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Patch SD WZSound", None))
         self.load_sd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load SD WZSound Folder", None))
         self.patch_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Patch HD WZSound", None))

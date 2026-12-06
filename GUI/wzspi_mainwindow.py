@@ -1059,7 +1059,6 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.button_cancel_changes.clicked.connect(self.cancel_changes)
                 self.ui.button_back.clicked.connect(self.cancel_changes)
                 self.ui.button_save_changes.clicked.connect(self.save_changes)
-                self.ui.button_create_brwsd.clicked.connect(self.create_brwsd)
                 self.ui.button_upload_sd_cutscene.clicked.connect(lambda: self._upload_wzsound("SD"))
                 self.ui.button_upload_hd_cutscene.clicked.connect(lambda: self._upload_wzsound("HD"))
                 self.ui.button_upload_sd_cutscene_folder.clicked.connect(lambda: self.upload_cutscene_folder("SD"))
@@ -1085,7 +1084,6 @@ class WZSPI_MainWindow(QMainWindow):
 
                 self.ui.load_sd.clicked.connect(lambda: self._open_folder(self._patched_folder("SD")))
                 self.ui.load_hd.clicked.connect(lambda: self._open_folder(self._patched_folder("HD")))
-                self.ui.button_load_brwsd_folder.clicked.connect(lambda: self._open_folder(self._project_dir()))
                 self.ui.combo_allow_cutscene.currentIndexChanged.connect(
                         self.on_allow_cutscene_changed
                 )
@@ -1176,6 +1174,7 @@ class WZSPI_MainWindow(QMainWindow):
         def on_allow_cutscene_changed(self, index: int):
                 if self.project_name:
                         self.write_cutscenes_flag(self._project_dir(), index == 0)
+                        self._build_project_sounds()        # with or without the cutscene sounds
 
         def write_cutscenes_flag(self, base_folder: str, value: bool) -> None:
                 path = os.path.join(base_folder, "cutscene.txt")
@@ -1612,7 +1611,11 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.combo_allow_cutscene.blockSignals(False)
                 self.update_cutscene_ui_state()
 
-                self.populate_sound_rows()
+                if self.ui.list_project.count() and not os.path.isfile(
+                                os.path.join(self._project_dir(), wp.ORIGINAL_DIR, wd.MANIFEST_NAME)):
+                        self._build_project_sounds()        # a project whose sounds were never extracted
+                else:
+                        self.populate_sound_rows()
                 self.update_project_buttons_state()
 
         # ---- Settings ---------------------------------------------------------- #
@@ -1931,8 +1934,10 @@ class WZSPI_MainWindow(QMainWindow):
                         target.addItem(item.text())
                         source.takeItem(source.row(item))
 
-                # The project's instructions changed: save them and regroup the sound list.
-                self._on_project_list_reordered()
+                # The project's instructions changed: save them and extract its sounds again.
+                self._save_project_instruction_order()
+                if self.project_name:
+                        self._build_project_sounds()
 
         def _save_project_instruction_order(self):
                 if not self.project_name:
@@ -1964,11 +1969,20 @@ class WZSPI_MainWindow(QMainWindow):
                 # Show the new or changed instructions in the lists and the sound groups.
                 if self.project_name:
                         self.setup_project()
-                        self.populate_sound_rows()
+                        saved = os.path.splitext(os.path.basename(self._instruction_path))[0].replace("_", " ").title()
+                        in_project = [self.ui.list_project.item(i).text() for i in range(self.ui.list_project.count())]
+                        if saved in in_project:
+                                self._build_project_sounds()        # the project's sounds may have changed
+                        else:
+                                self.populate_sound_rows()
 
-        def create_brwsd(self):
-                """Setup Project: decode the sounds the project's instructions select to
-                ``OriginalWavs`` from whichever WZSound is available (SD preferred)."""
+        def _build_project_sounds(self):
+                """Decode the sounds the project's instructions select to ``OriginalWavs``
+                from whichever WZSound is available (SD preferred), and list them.
+
+                Done whenever the set of sounds may have changed: an instruction moved
+                in or out of the project or edited, or cutscenes allowed or not.
+                """
                 project_dir = self._project_dir()
                 project_name = self.project_name
                 allow_cutscenes = self.read_cutscenes_flag(project_dir)
@@ -1991,7 +2005,6 @@ class WZSPI_MainWindow(QMainWindow):
 
                 self.populate_sound_rows()
                 self.update_project_buttons_state()
-                SuccessDialog(self).exec()
 
         def _write_project_version(self, project_dir, version):
                 try:
@@ -2024,7 +2037,7 @@ class WZSPI_MainWindow(QMainWindow):
                 # Count header shown directly above the sound list.
                 self.count_label = QLabel("0/0 replaced")
                 self.count_label.setStyleSheet("padding: 2px 4px; font-weight: bold;")
-                self.ui.verticalLayout_2.insertWidget(1, self.count_label)
+                self.ui.verticalLayout_2.insertWidget(0, self.count_label)
 
                 self.audio_output = QAudioOutput()
                 self.media_player = QMediaPlayer()
@@ -2477,23 +2490,15 @@ class WZSPI_MainWindow(QMainWindow):
                 for button in (self.ui.button_create_project, self.ui.button_load_project, self.ui.button_convert_project):
                         button.setEnabled(has_sd or has_hd)
 
-                sounds_exist = has_replacements = has_instructions = sd_patched = hd_patched = False
+                has_replacements = sd_patched = hd_patched = False
                 if self.project_name:
                         project_dir = self._project_dir()
                         manifest = wd.load_manifest(os.path.join(project_dir, wp.ORIGINAL_DIR))
-                        sounds_exist = bool(manifest)
-                        has_replacements = sounds_exist and bool(wp.replaced_sounds(project_dir, manifest))
+                        has_replacements = bool(manifest) and bool(wp.replaced_sounds(project_dir, manifest))
                         sd_patched = os.path.exists(os.path.join(self._patched_folder("SD"), "WZSound.brsar"))
                         hd_patched = os.path.exists(os.path.join(self._patched_folder("HD"), "WZSound.brsar"))
-                        try:
-                                with open(os.path.join(project_dir, "instructions.yaml"), "r", encoding="utf-8") as f:
-                                        has_instructions = f.read().strip() not in ("", "[]")
-                        except OSError:
-                                pass
 
                 self.ui.button_move.setEnabled(bool(self.project_name))
-                self.ui.button_create_brwsd.setEnabled(has_instructions)
-                self.ui.button_load_brwsd_folder.setEnabled(sounds_exist)
                 self.ui.patch_sd.setEnabled(has_replacements and has_sd)
                 self.ui.patch_hd.setEnabled(has_replacements and has_hd)
                 self.ui.load_sd.setEnabled(sd_patched)
