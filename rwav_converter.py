@@ -120,6 +120,43 @@ class RwavSound:
 # --------------------------------------------------------------------------- #
 
 def decode_dsp_adpcm(data: bytes, start: int, num_samples: int, coefs, yn1=0, yn2=0):
+    """Decode ``num_samples`` samples of DSP-ADPCM starting at ``data[start]``."""
+    frames = (num_samples + SAMPLES_PER_FRAME - 1) // SAMPLES_PER_FRAME
+    if _np is None or num_samples <= 0 or start < 0 or start + frames * BYTES_PER_FRAME > len(data):
+        return _decode_dsp_adpcm_plain(data, start, num_samples, coefs, yn1, yn2)
+
+    # Everything that does not depend on the previous samples is worked out for
+    # the whole stream at once; only the feedback itself runs sample by sample.
+    stream = _np.frombuffer(data, dtype=_np.uint8, count=frames * BYTES_PER_FRAME, offset=start)
+    stream = stream.reshape(frames, BYTES_PER_FRAME).astype(_np.int64)
+    scale = _np.left_shift(1, stream[:, 0] & 0x0F)
+    coef_index = (stream[:, 0] >> 4) & 0x0F
+    table = _np.asarray(coefs, dtype=_np.int64)
+    nibbles = _np.empty((frames, SAMPLES_PER_FRAME), dtype=_np.int64)
+    nibbles[:, 0::2] = stream[:, 1:] >> 4
+    nibbles[:, 1::2] = stream[:, 1:] & 0x0F
+    nibbles[nibbles >= 8] -= 16
+    excitation = (((nibbles * scale[:, None]) << 11) + 1024).reshape(-1)[:num_samples].tolist()
+    c1_all = _np.repeat(table[coef_index * 2], SAMPLES_PER_FRAME)[:num_samples].tolist()
+    c2_all = _np.repeat(table[coef_index * 2 + 1], SAMPLES_PER_FRAME)[:num_samples].tolist()
+
+    out = []
+    append = out.append
+    hist1, hist2 = yn1, yn2
+    for value, c1, c2 in zip(excitation, c1_all, c2_all):
+        value = (value + c1 * hist1 + c2 * hist2) >> 11
+        if value > 32767:
+            value = 32767
+        elif value < -32768:
+            value = -32768
+        hist2 = hist1
+        hist1 = value
+        append(value)
+    return out
+
+
+def _decode_dsp_adpcm_plain(data, start, num_samples, coefs, yn1=0, yn2=0):
+    """The decoder without NumPy; also reads streams whose last frame is cut short."""
     out = []
     hist1, hist2 = yn1, yn2
     pos = start
@@ -147,9 +184,6 @@ def decode_dsp_adpcm(data: bytes, start: int, num_samples: int, coefs, yn1=0, yn
             hist1 = value
             out.append(value)
             produced += 1
-        # Advance past the trailing byte of a frame that ended on an even sample.
-        if produced < num_samples and (num_samples - (produced - 0)) and False:
-            pass
     return out
 
 
@@ -667,7 +701,14 @@ def read_rwav(data: bytes) -> RwavSound:
             chan.samples = decode_dsp_adpcm(data, start, num_samples, chan.coefs,
                                             chan.yn1, chan.yn2)
         elif encoding == ENC_PCM16:
-            chan.samples = [_s16(data, start + 2 * i) for i in range(num_samples)]
+            chunk = bytes(data[start:start + 2 * max(num_samples, 0)])
+            if len(chunk) != 2 * max(num_samples, 0):
+                raise ValueError("RWAV sample data is cut short.")
+            values = array.array("h")
+            values.frombytes(chunk)
+            if sys.byteorder == "little":      # the samples are stored big-endian
+                values.byteswap()
+            chan.samples = values.tolist()
         elif encoding == ENC_PCM8:
             chan.samples = []
             for i in range(num_samples):
@@ -858,17 +899,24 @@ def _write_wav(sound: RwavSound, dst) -> None:
     num_channels = len(sound.channels)
     num_samples = sound.num_samples
 
-    interleaved = bytearray()
-    for i in range(num_samples):
-        for chan in sound.channels:
-            s = chan.samples[i] if i < len(chan.samples) else 0
-            interleaved += struct.pack("<h", _clamp16(s))
+    interleaved = array.array("h", bytes(2 * num_samples * num_channels))
+    for index, chan in enumerate(sound.channels):
+        samples = chan.samples
+        if len(samples) != num_samples:
+            samples = (list(samples) + [0] * num_samples)[:num_samples]
+        try:
+            column = array.array("h", samples)
+        except OverflowError:
+            column = array.array("h", [_clamp16(s) for s in samples])
+        interleaved[index::num_channels] = column
+    if sys.byteorder == "big":
+        interleaved.byteswap()
 
     with wave.open(dst, "wb") as w:
         w.setnchannels(num_channels)
         w.setsampwidth(2)
         w.setframerate(sound.sample_rate)
-        w.writeframes(bytes(interleaved))
+        w.writeframes(interleaved.tobytes())
 
 
 def rwav_bytes_to_wav(rwav_bytes: bytes, wav_path: str) -> None:
