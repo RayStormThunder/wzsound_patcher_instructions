@@ -2,6 +2,7 @@
 import sys
 import os
 import io
+import json
 import wave
 import array
 import wzsound_data as wd
@@ -17,7 +18,7 @@ import shutil
 import subprocess
 import ctypes
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QTextEdit, QComboBox, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QTextEdit, QComboBox, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox
 from PySide6.QtGui import QSyntaxHighlighter, QTextCharFormat, QColor, QCursor, QIcon, QPixmap, QPainter, QPalette, QPolygonF
 from PySide6.QtCore import QTimer, QStringListModel, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
@@ -109,6 +110,14 @@ EXPECTED_HD_HASH = "6e4b9ad376df1d815326aa4e3d44de47872e3ebac57aee95cf28956a8a1a
 
 # Widget property naming the widget's entry in hover_text.py.
 HOVER_KEY = "hover_key"
+
+# Settings stored in ProgramData/settings.json.  ("Reduce HD Output" keeps its
+# own flag file because it is tied to the reduced files in ProgramData.)
+SETTINGS_DEFAULTS = {
+        "hide_descriptions": False,
+        "auto_play_on_click": False,
+        "start_on_modified": True,
+}
 
 ALLOW_CUTSCENES = True
 IS_PROJECT_LOADED = False
@@ -538,6 +547,51 @@ def read_sound_as_wav(path):
                 return decode_sound_file(path)
 
 
+class SettingsDialog(QDialog):
+        """Program settings; every change applies and is saved straight away."""
+
+        def __init__(self, window):
+                super().__init__(window)
+                self.window_ = window
+                self.setWindowTitle("Settings")
+                layout = QVBoxLayout(self)
+
+                def checkbox(text, checked, hover_key, on_toggle):
+                        box = QCheckBox(text)
+                        box.setChecked(checked)
+                        box.toggled.connect(on_toggle)
+                        window.hook_hover(box, hover_key)
+                        layout.addWidget(box)
+                        return box
+
+                settings = window.settings
+                checkbox("Hide Descriptions", settings["hide_descriptions"], "settings_hide_descriptions",
+                         lambda on: window._set_setting("hide_descriptions", on))
+                self.check_reduce_hd = checkbox("Reduce HD Output", window.reduce_hd_active(),
+                                                "settings_reduce_hd", self._on_reduce_hd_toggled)
+                # Only makes sense once an HD WZSound exists.
+                self.check_reduce_hd.setEnabled(window._has_wzsound("HD"))
+                checkbox("Auto Play on Click", settings["auto_play_on_click"], "settings_auto_play",
+                         lambda on: window._set_setting("auto_play_on_click", on))
+                checkbox("Start on Modified", settings["start_on_modified"], "settings_start_on_modified",
+                         lambda on: window._set_setting("start_on_modified", on))
+
+                close_button = QPushButton("Close")
+                close_button.clicked.connect(self.accept)
+                window.hook_hover(close_button, "settings_close_button")
+                row = QHBoxLayout()
+                row.addStretch(1)
+                row.addWidget(close_button)
+                layout.addLayout(row)
+
+        def _on_reduce_hd_toggled(self, checked):
+                # Turning it on can fail or be cancelled; show the state it ended up in.
+                result = self.window_.set_reduce_hd(checked)
+                self.check_reduce_hd.blockSignals(True)
+                self.check_reduce_hd.setChecked(result)
+                self.check_reduce_hd.blockSignals(False)
+
+
 class CropBar(QWidget):
         """Visual bar: the full sound with the selected (kept) region overlaid.
 
@@ -888,7 +942,9 @@ class WZSPI_MainWindow(QMainWindow):
                 # Connect patch_sd to run_patch
                 self.ui.patch_sd.clicked.connect(self.run_patch)
                 self.ui.patch_hd.clicked.connect(self.handle_patch_hd_click)
-                self.ui.checkbox_reduce_hd.toggled.connect(self.on_reduce_hd_toggled)
+                self.ui.button_settings.clicked.connect(self.open_settings)
+                # Its glyph uses a larger font; keep it level with the rest of the row.
+                self.ui.button_settings.setFixedHeight(self.ui.button_convert_project.sizeHint().height())
                 self.ui.button_convert_project.clicked.connect(self.open_modified_input_dialog)
 
                 self.ui.list_options.itemSelectionChanged.connect(lambda: self.ui.list_project.clearSelection())
@@ -964,7 +1020,8 @@ class WZSPI_MainWindow(QMainWindow):
                         self.ui.validateButton.clicked.connect(self.validate_yaml)
 
                 self.update_cutscene_ui_state()
-                self._restore_reduce_hd_state()
+                self.settings = self._load_settings()
+                self._apply_settings()
 
                 # Description Text: every input named in hover_text.py describes
                 # itself in the description box while the mouse is over it.
@@ -1454,10 +1511,36 @@ class WZSPI_MainWindow(QMainWindow):
                 else:
                         print("[INFO] BRWSD folder not found.")
 
-        def _uncheck_reduce_hd(self):
-                self.ui.checkbox_reduce_hd.blockSignals(True)
-                self.ui.checkbox_reduce_hd.setChecked(False)
-                self.ui.checkbox_reduce_hd.blockSignals(False)
+        # ---- Settings ---------------------------------------------------------- #
+
+        def _settings_path(self):
+                return os.path.join(self.working_directory, "ProgramData", "settings.json")
+
+        def _load_settings(self):
+                settings = dict(SETTINGS_DEFAULTS)
+                try:
+                        with open(self._settings_path(), "r", encoding="utf-8") as f:
+                                stored = json.load(f)
+                        settings.update({k: bool(v) for k, v in stored.items() if k in SETTINGS_DEFAULTS})
+                except (OSError, ValueError, AttributeError):
+                        pass
+                return settings
+
+        def _set_setting(self, name, value):
+                self.settings[name] = bool(value)
+                try:
+                        os.makedirs(os.path.dirname(self._settings_path()), exist_ok=True)
+                        with open(self._settings_path(), "w", encoding="utf-8") as f:
+                                json.dump(self.settings, f, indent=2)
+                except OSError as e:
+                        print(f"[WARN] Could not save settings: {e}")
+                self._apply_settings()
+
+        def _apply_settings(self):
+                self.ui.description_text.setVisible(not self.settings["hide_descriptions"])
+
+        def open_settings(self):
+                SettingsDialog(self).exec()
 
         def _run_hd_reduction(self):
                 """Reduce whatever HD files still need it (WZSound and/or demos).
@@ -1523,30 +1606,26 @@ class WZSPI_MainWindow(QMainWindow):
         def _reduced_hd_ready(self):
                 return os.path.isfile(wp.reduced_hd_wzsound_path(self.working_directory))
 
-        def _restore_reduce_hd_state(self):
-                """Set the checkbox to the persisted state without triggering a rebuild."""
-                checked = self._reduce_hd_enabled() and self._reduced_hd_ready()
-                self.ui.checkbox_reduce_hd.blockSignals(True)
-                self.ui.checkbox_reduce_hd.setChecked(checked)
-                self.ui.checkbox_reduce_hd.blockSignals(False)
+        def reduce_hd_active(self):
+                """Whether HD patches currently use the size-reduced files."""
+                return self._reduce_hd_enabled() and self._reduced_hd_ready()
 
-        def on_reduce_hd_toggled(self, checked):
+        def set_reduce_hd(self, checked):
+                """Turn "Reduce HD Output" on or off; returns the state it ends up in."""
                 if not checked:
                         try:
                                 os.remove(self._reduce_hd_flag_path())
                         except OSError:
                                 pass
-                        return
+                        return False
 
                 if not self._has_wzsound("HD"):
                         QMessageBox.warning(self, "No HD WZSound",
                                 "Upload an HD WZSound first before reducing HD output.")
-                        self._uncheck_reduce_hd()
-                        return
+                        return False
 
                 if not self._run_hd_reduction():
-                        self._uncheck_reduce_hd()
-                        return
+                        return False
 
                 try:
                         with open(self._reduce_hd_flag_path(), "w", encoding="utf-8") as f:
@@ -1555,6 +1634,7 @@ class WZSPI_MainWindow(QMainWindow):
                         pass
                 QMessageBox.information(self, "Reduce HD Output",
                         "HD output will now be patched using the size-reduced files.")
+                return True
 
         def handle_patch_hd_click(self):
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
@@ -2361,13 +2441,13 @@ class WZSPI_MainWindow(QMainWindow):
                 if buttons and not any(b.isChecked() for b in buttons):
                         buttons[0].setChecked(True)
 
-                # Default to Modified when a replacement exists, else Original.
-                # (Does not trigger playback.)
+                # Start on Modified when a replacement exists and the setting asks
+                # for it, else on Original.
                 self._set_player_enabled(True)
                 self.radio_original.blockSignals(True)
                 self.radio_modified.blockSignals(True)
                 self.radio_modified.setEnabled(has_mod)
-                if has_mod:
+                if has_mod and self.settings["start_on_modified"]:
                         self.radio_modified.setChecked(True)
                         self._source = "modified"
                 else:
@@ -2376,7 +2456,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.radio_original.blockSignals(False)
                 self.radio_modified.blockSignals(False)
 
-                self._load_media(autoplay=False)
+                self._load_media(autoplay=self.settings["auto_play_on_click"])
 
         def _set_source(self, source):
                 # Only switches which version will play; it does not auto-play.
@@ -2582,8 +2662,6 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.button_create_project.setEnabled(has_any_wzsound)
                 self.ui.button_load_project.setEnabled(has_any_wzsound)
                 self.ui.button_convert_project.setEnabled(has_any_wzsound)
-                # "Reduce HD Output" only makes sense once an HD WZSound exists.
-                self.ui.checkbox_reduce_hd.setEnabled(self._has_wzsound("HD"))
 
                 is_enabled = bool(self.project_name) and bool(self.working_directory)
 

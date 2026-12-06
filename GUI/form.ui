@@ -18,7 +18,7 @@
     <item row="2" column="0">
      <layout class="QVBoxLayout" name="vertical_main">
       <item>
-       <layout class="QHBoxLayout" name="horizontal_1_project_buttons" stretch="1,1,1">
+       <layout class="QHBoxLayout" name="horizontal_1_project_buttons" stretch="1,1,1,0">
         <item>
          <widget class="QPushButton" name="button_create_project">
           <property name="text">
@@ -37,6 +37,27 @@
          <widget class="QPushButton" name="button_convert_project">
           <property name="text">
            <string>Convert Modified WZSound to Project</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QPushButton" name="button_settings">
+          <property name="maximumSize">
+           <size>
+            <width>40</width>
+            <height>16777215</height>
+           </size>
+          </property>
+          <property name="font">
+           <font>
+            <pointsize>13</pointsize>
+           </font>
+          </property>
+          <property name="toolTip">
+           <string>Settings</string>
+          </property>
+          <property name="text">
+           <string>⛯</string>
           </property>
          </widget>
         </item>
@@ -382,7 +403,7 @@
             <property name="frameShadow">
              <enum>QFrame::Shadow::Raised</enum>
             </property>
-            <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,0">
+            <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0">
              <item>
               <layout class="QHBoxLayout" name="buttons_patcher" stretch="0,0">
                <property name="sizeConstraint">
@@ -421,13 +442,6 @@
                 </widget>
                </item>
               </layout>
-             </item>
-             <item>
-              <widget class="QCheckBox" name="checkbox_reduce_hd">
-               <property name="text">
-                <string>Reduce HD Output</string>
-               </property>
-              </widget>
              </item>
             </layout>
            </widget>

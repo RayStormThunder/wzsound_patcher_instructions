@@ -22,6 +22,49 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "button_settings": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The settings (&#9967;) button at the far right of the top row.
+                </div>
+        """,
+
+        # ----- "Settings" window -----
+        "settings_hide_descriptions": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Hide Descriptions" checkbox in the "Settings" window.
+                </div>
+        """,
+
+        "settings_reduce_hd": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Reduce HD Output" checkbox in the "Settings" window.
+                </div>
+        """,
+
+        "settings_auto_play": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Auto Play on Click" checkbox in the "Settings" window.
+                </div>
+        """,
+
+        "settings_start_on_modified": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Start on Modified" checkbox in the "Settings" window.
+                </div>
+        """,
+
+        "settings_close_button": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Close" button in the "Settings" window.
+                </div>
+        """,
+
         # ----- Instruction lists page -----
         "button_create_instructions": """
                 <div style='font-size:14pt;'>[CHANGE]</div>
@@ -256,13 +299,6 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>[CHANGE]</div>
                 <div>
                         The "Load HD WZSound Folder" button.
-                </div>
-        """,
-
-        "checkbox_reduce_hd": """
-                <div style='font-size:14pt;'>[CHANGE]</div>
-                <div>
-                        The "Reduce HD Output" checkbox.
                 </div>
         """,
 

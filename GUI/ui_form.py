@@ -15,7 +15,7 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFrame,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLayout,
     QListWidget, QListWidgetItem, QMainWindow, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
@@ -48,6 +48,15 @@ class Ui_WZSPI_MainWindow(object):
         self.button_convert_project.setObjectName(u"button_convert_project")
 
         self.horizontal_1_project_buttons.addWidget(self.button_convert_project)
+
+        self.button_settings = QPushButton(self.centralwidget)
+        self.button_settings.setObjectName(u"button_settings")
+        self.button_settings.setMaximumSize(QSize(40, 16777215))
+        font = QFont()
+        font.setPointSize(13)
+        self.button_settings.setFont(font)
+
+        self.horizontal_1_project_buttons.addWidget(self.button_settings)
 
         self.horizontal_1_project_buttons.setStretch(0, 1)
         self.horizontal_1_project_buttons.setStretch(1, 1)
@@ -345,11 +354,6 @@ class Ui_WZSPI_MainWindow(object):
 
         self.verticalLayout.addLayout(self.button_load_patcher)
 
-        self.checkbox_reduce_hd = QCheckBox(self.frame_4_create_wzsound_hd)
-        self.checkbox_reduce_hd.setObjectName(u"checkbox_reduce_hd")
-
-        self.verticalLayout.addWidget(self.checkbox_reduce_hd)
-
 
         self.vertical_create.addWidget(self.frame_4_create_wzsound_hd)
 
@@ -383,6 +387,10 @@ class Ui_WZSPI_MainWindow(object):
         self.button_create_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u" Create Project", None))
         self.button_load_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load Project", None))
         self.button_convert_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Convert Modified WZSound to Project", None))
+#if QT_CONFIG(tooltip)
+        self.button_settings.setToolTip(QCoreApplication.translate("WZSPI_MainWindow", u"Settings", None))
+#endif // QT_CONFIG(tooltip)
+        self.button_settings.setText(QCoreApplication.translate("WZSPI_MainWindow", u"\u26ef", None))
         self.button_create_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create RWAV Extraction Instructions", None))
         self.button_edit_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Edit RWAV Extraction Instructions", None))
         self.label_options.setText(QCoreApplication.translate("WZSPI_MainWindow", u"All Options", None))
@@ -403,6 +411,5 @@ class Ui_WZSPI_MainWindow(object):
         self.load_sd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load SD WZSound Folder", None))
         self.patch_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Patch HD WZSound", None))
         self.load_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load HD WZSound Folder", None))
-        self.checkbox_reduce_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Reduce HD Output", None))
     # retranslateUi
 
