@@ -186,6 +186,50 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        # ----- "Trim Replacement Sound" window (opens after picking a WAV with Replace) -----
+        "trim_bar": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The bar in the "Trim Replacement Sound" window: gray is the whole sound,
+                        purple is the selected part, which can be dragged.
+                </div>
+        """,
+
+        "trim_length_slider": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Length" slider in the "Trim Replacement Sound" window.
+                </div>
+        """,
+
+        "trim_play_pause": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The play/pause button in the "Trim Replacement Sound" window.
+                </div>
+        """,
+
+        "trim_seek_slider": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The seek slider next to the play/pause button in the "Trim Replacement Sound" window.
+                </div>
+        """,
+
+        "trim_cancel_button": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Cancel" button in the "Trim Replacement Sound" window.
+                </div>
+        """,
+
+        "trim_use_button": """
+                <div style='font-size:14pt;'>[CHANGE]</div>
+                <div>
+                        The "Use Selection" button in the "Trim Replacement Sound" window.
+                </div>
+        """,
+
         # ----- Patching -----
         "patch_sd": """
                 <div style='font-size:14pt;'>[CHANGE]</div>

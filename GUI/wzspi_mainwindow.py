@@ -486,32 +486,58 @@ class CropBar(QWidget):
                 self.setCursor(Qt.OpenHandCursor)
 
 
-class CropDialog(QDialog):
-        """Trim a too-large sound to a region that fits the original slot."""
+def playback_icon(button, playing):
+        """The play triangle, or the two pause bars, drawn alike in ``button``'s text colour."""
+        button.ensurePolished()
+        scale = button.devicePixelRatioF()
+        pix = QPixmap(int(14 * scale), int(14 * scale))
+        pix.setDevicePixelRatio(scale)
+        pix.fill(Qt.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(button.palette().color(QPalette.ButtonText))
+        if playing:
+                painter.drawRect(QRectF(2.5, 2, 3.5, 10))
+                painter.drawRect(QRectF(8, 2, 3.5, 10))
+        else:
+                painter.drawPolygon(QPolygonF([QPointF(3, 2), QPointF(12, 7), QPointF(3, 12)]))
+        painter.end()
+        return QIcon(pix)
 
-        def __init__(self, wav_bytes, max_samples, sample_rate, total_samples, parent=None):
+
+class CropDialog(QDialog):
+        """Pick which part of a replacement sound to use.
+
+        The bar shows the whole sound with the selected part over it.  The whole
+        sound is selected to begin with; ``result_wav`` holds the chosen audio
+        once the dialog is accepted.
+        """
+
+        def __init__(self, wav_bytes, sample_rate, total_samples, parent=None):
                 super().__init__(parent)
-                self.setWindowTitle("Sound Too Large - Trim To Fit")
+                self.setWindowTitle("Trim Replacement Sound")
                 self.resize(460, 220)
                 self.wav_bytes = wav_bytes
                 self.sample_rate = max(1, sample_rate)
                 self.total = max(1, total_samples)
-                self.max_samples = max(1, min(max_samples, total_samples))
                 self._start = 0
                 self.result_wav = None
                 self._temp = None
+                self._preview_stale = True
 
                 self.audio_output = QAudioOutput()
                 self.player = QMediaPlayer()
                 self.player.setAudioOutput(self.audio_output)
 
                 layout = QVBoxLayout(self)
-                layout.addWidget(QLabel(
-                        "This sound is larger than the original and cannot be used as-is.\n"
-                        f"Trim it to at most {self.max_samples / self.sample_rate:.2f}s "
-                        f"(full length is {self.total / self.sample_rate:.2f}s). "
-                        "Drag the purple region to move it, use Length to shrink it, play it, then Cut."
-                ))
+                info = QLabel(
+                        f"This sound is {self.total / self.sample_rate:.2f}s long. To use only part of it, "
+                        "shrink Length and drag the purple region along the bar. "
+                        "Play to hear the selection."
+                )
+                info.setWordWrap(True)
+                layout.addWidget(info)
 
                 self.bar = CropBar(self.total)
                 self.bar.startChanged.connect(self._on_bar_start)
@@ -520,8 +546,8 @@ class CropDialog(QDialog):
                 len_row = QHBoxLayout()
                 len_row.addWidget(QLabel("Length:"))
                 self.len_slider = QSlider(Qt.Horizontal)
-                self.len_slider.setRange(1, self.max_samples)
-                self.len_slider.setValue(self.max_samples)
+                self.len_slider.setRange(1, self.total)
+                self.len_slider.setValue(self.total)
                 self.len_label = QLabel()
                 len_row.addWidget(self.len_slider, 1)
                 len_row.addWidget(self.len_label)
@@ -529,36 +555,45 @@ class CropDialog(QDialog):
 
                 # Player row (same controls as the main player's bottom row).
                 player_row = QHBoxLayout()
-                self.play_btn = QPushButton("\u25B6")
+                self.play_btn = QPushButton()
                 self.play_btn.setFixedWidth(32)
                 self.play_btn.setToolTip("Play")
-                self.pause_btn = QPushButton("\u23F8")
-                self.pause_btn.setFixedWidth(32)
-                self.pause_btn.setToolTip("Pause")
+                self._play_icon = playback_icon(self.play_btn, playing=False)
+                self._pause_icon = playback_icon(self.play_btn, playing=True)
+                self.play_btn.setIcon(self._play_icon)
                 self.seek_slider = QSlider(Qt.Horizontal)
                 self.seek_slider.setRange(0, 0)
                 self.time_label = QLabel("0.00s / 0.00s")
                 player_row.addWidget(self.play_btn)
-                player_row.addWidget(self.pause_btn)
                 player_row.addWidget(self.seek_slider, 1)
                 player_row.addWidget(self.time_label)
                 layout.addLayout(player_row)
 
                 action_row = QHBoxLayout()
-                cut_btn = QPushButton("Cut To Selection")
+                use_btn = QPushButton("Use Selection")
+                use_btn.setDefault(True)
                 cancel_btn = QPushButton("Cancel")
                 action_row.addStretch(1)
                 action_row.addWidget(cancel_btn)
-                action_row.addWidget(cut_btn)
+                action_row.addWidget(use_btn)
                 layout.addLayout(action_row)
 
+                hook_hover = getattr(parent, "hook_hover", None)
+                if hook_hover:
+                        hook_hover(self.bar, "trim_bar")
+                        hook_hover(self.len_slider, "trim_length_slider")
+                        hook_hover(self.play_btn, "trim_play_pause")
+                        hook_hover(self.seek_slider, "trim_seek_slider")
+                        hook_hover(cancel_btn, "trim_cancel_button")
+                        hook_hover(use_btn, "trim_use_button")
+
                 self.len_slider.valueChanged.connect(self._update)
-                self.play_btn.clicked.connect(self._play_selection)
-                self.pause_btn.clicked.connect(self.player.pause)
+                self.play_btn.clicked.connect(self._toggle_playback)
                 self.seek_slider.sliderMoved.connect(self.player.setPosition)
                 self.player.positionChanged.connect(self._on_crop_position)
                 self.player.durationChanged.connect(self._on_crop_duration)
-                cut_btn.clicked.connect(self._cut)
+                self.player.playbackStateChanged.connect(self._on_playback_state_changed)
+                use_btn.clicked.connect(self._use_selection)
                 cancel_btn.clicked.connect(self.reject)
                 self._update()
 
@@ -575,6 +610,12 @@ class CropDialog(QDialog):
                         start = self.total - length
                 return max(0, start), length
 
+        def _selected_wav(self):
+                start, length = self._selection()
+                if start == 0 and length >= self.total:
+                        return self.wav_bytes
+                return rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
+
         def _on_bar_start(self, start):
                 self._start = max(0, min(start, self.total - self.len_slider.value()))
                 self._selection_changed()
@@ -590,23 +631,32 @@ class CropDialog(QDialog):
                 self.len_label.setText(f"{length / self.sample_rate:.2f}s")
                 # The selection changed: stop playback and show the new length.
                 self.player.stop()
+                self._preview_stale = True
                 self.seek_slider.setValue(0)
                 self.time_label.setText(f"0.00s / {length / self.sample_rate:.2f}s")
 
-        def _play_selection(self):
-                start, length = self._selection()
-                try:
-                        cropped = rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
-                except Exception:
+        def _toggle_playback(self):
+                if self.player.playbackState() == QMediaPlayer.PlayingState:
+                        self.player.pause()
                         return
-                self.player.stop()
-                self._cleanup_temp()
-                fd, self._temp = tempfile.mkstemp(suffix=".wav")
-                os.close(fd)
-                with open(self._temp, "wb") as f:
-                        f.write(cropped)
-                self.player.setSource(QUrl.fromLocalFile(self._temp))
+                if self._preview_stale:
+                        try:
+                                selected = self._selected_wav()
+                        except Exception:
+                                return
+                        self._cleanup_temp()
+                        fd, self._temp = tempfile.mkstemp(suffix=".wav")
+                        os.close(fd)
+                        with open(self._temp, "wb") as f:
+                                f.write(selected)
+                        self.player.setSource(QUrl.fromLocalFile(self._temp))
+                        self._preview_stale = False
                 self.player.play()
+
+        def _on_playback_state_changed(self, state):
+                playing = state == QMediaPlayer.PlayingState
+                self.play_btn.setIcon(self._pause_icon if playing else self._play_icon)
+                self.play_btn.setToolTip("Pause" if playing else "Play")
 
         def _on_crop_position(self, position):
                 if not self.seek_slider.isSliderDown():
@@ -617,16 +667,18 @@ class CropDialog(QDialog):
                 self.seek_slider.setRange(0, duration)
                 self.time_label.setText(f"{self._fmt(self.player.position())} / {self._fmt(duration)}")
 
-        def _cut(self):
-                start, length = self._selection()
+        def _use_selection(self):
                 try:
-                        self.result_wav = rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
+                        self.result_wav = self._selected_wav()
                 except Exception as e:
                         QMessageBox.critical(self, "Error", f"Could not trim the sound:\n{e}")
                         return
                 self.accept()
 
         def _cleanup_temp(self):
+                # Release the preview file before deleting it.
+                self.player.stop()
+                self.player.setSource(QUrl())
                 if self._temp and os.path.isfile(self._temp):
                         try:
                                 os.remove(self._temp)
@@ -634,10 +686,9 @@ class CropDialog(QDialog):
                                 pass
                 self._temp = None
 
-        def closeEvent(self, event):
-                self.player.stop()
+        def done(self, result):
                 self._cleanup_temp()
-                super().closeEvent(event)
+                super().done(result)
 
 
 class YamlHighlighter(QSyntaxHighlighter):
@@ -1965,8 +2016,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.btn_play_pause.setFixedWidth(32)
                 self.btn_play_pause.setToolTip("Play")
                 self.btn_play_pause.clicked.connect(self._toggle_playback)
-                self._play_icon = self._playback_icon(playing=False)
-                self._pause_icon = self._playback_icon(playing=True)
+                self._play_icon = playback_icon(self.btn_play_pause, playing=False)
+                self._pause_icon = playback_icon(self.btn_play_pause, playing=True)
                 self.btn_play_pause.setIcon(self._play_icon)
                 self.seek_slider = QSlider(Qt.Horizontal)
                 self.seek_slider.setRange(0, 0)
@@ -1998,25 +2049,6 @@ class WZSPI_MainWindow(QMainWindow):
                         self.media_player.pause()
                 else:
                         self.media_player.play()
-
-        def _playback_icon(self, playing):
-                """The play triangle, or the two pause bars, drawn alike in the button's text colour."""
-                self.btn_play_pause.ensurePolished()
-                scale = self.devicePixelRatioF()
-                pix = QPixmap(int(14 * scale), int(14 * scale))
-                pix.setDevicePixelRatio(scale)
-                pix.fill(Qt.transparent)
-                painter = QPainter(pix)
-                painter.setRenderHint(QPainter.Antialiasing)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(self.btn_play_pause.palette().color(QPalette.ButtonText))
-                if playing:
-                        painter.drawRect(QRectF(2.5, 2, 3.5, 10))
-                        painter.drawRect(QRectF(8, 2, 3.5, 10))
-                else:
-                        painter.drawPolygon(QPolygonF([QPointF(3, 2), QPointF(12, 7), QPointF(3, 12)]))
-                painter.end()
-                return QIcon(pix)
 
         def _on_playback_state_changed(self, state):
                 playing = state == QMediaPlayer.PlayingState
@@ -2290,6 +2322,20 @@ class WZSPI_MainWindow(QMainWindow):
                 try:
                         with open(file_path, "rb") as f:
                                 wav_bytes = f.read()
+                        sample_rate, _channels, total_samples = rwav_converter.wav_info(wav_bytes)
+                except Exception as e:
+                        QMessageBox.critical(self, "Invalid WAV",
+                                f"Could not read that WAV (must be 16-bit PCM):\n{e}")
+                        return
+
+                # Let the user keep the whole sound or pick a slice of it.
+                self.media_player.pause()
+                dialog = CropDialog(wav_bytes, sample_rate, total_samples, self)
+                if dialog.exec() != QDialog.Accepted or dialog.result_wav is None:
+                        return
+                wav_bytes = dialog.result_wav
+
+                try:
                         rwav_bytes = rwav_converter.wav_bytes_to_rwav(wav_bytes)
                 except Exception as e:
                         QMessageBox.critical(self, "Invalid WAV",
@@ -2301,6 +2347,9 @@ class WZSPI_MainWindow(QMainWindow):
                 project_dir = os.path.join(self.working_directory, "Projects", self.project_name)
                 modified_dir = os.path.join(project_dir, wp.MODIFIED_DIR)
                 os.makedirs(modified_dir, exist_ok=True)
+                # The player may have the old replacement open; release it before overwriting.
+                self.media_player.stop()
+                self.media_player.setSource(QUrl())
                 try:
                         # The WAV (for playback) and the pre-encoded ADPCM rwav (for patching).
                         with open(meta["mod_path"], "wb") as f:
@@ -2308,6 +2357,7 @@ class WZSPI_MainWindow(QMainWindow):
                         wp.save_modified_rwav(project_dir, stem, keys, rwav_bytes)
                 except Exception as e:
                         QMessageBox.critical(self, "Error", f"Failed to save replacement:\n{e}")
+                        self._load_media(autoplay=False)
                         return
 
                 self._refresh_row_icon(filename)
