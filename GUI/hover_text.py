@@ -4,86 +4,84 @@ def get_hover_descriptions() -> dict[str, str]:
         "button_create_project": """
                 <div style='font-size:14pt;'>Create Project<br></div>
                 <div>
-                        A Project is the sound effects you want to edit along with edits you have made. Hitting this button
-                        will create a new project. You can have multiple projects at the same time that you can come back
-                        to. When creating a project you will be asked for a name. The name should describe what it is for or
-                        does.
+                        A Project is the sound effects you want to edit along with the edits you have made. Hitting this
+                        button will create a new project. You can have multiple projects at the same time that you can come
+                        back to. When creating a project you will be asked for a name. The name should describe what it is
+                        for or does.
                 </div>
         """,
 
         "button_load_project": """
                 <div style='font-size:14pt;'>Load Project<br></div>
                 <div>
-                        After once you have a project, you can load the project here. You can pick any project you have
-                        worked on in the past.
+                        Once you have a project, you can load it here. You can pick any project you have worked on in the
+                        past.
                 </div>
         """,
 
         "button_convert_project": """
                 <div style='font-size:14pt;'>Convert Modified WZSound to Project<br></div>
                 <div>
-                        This button is for the purpose of converting a WZSound that was edited already and converting into
-                        the project format used here. For example, if you made a custom WZSound in the past or made a custom
-                        WZSound but deleted your project. You can load those WZSound into here and it will find all the
-                        sound effects you changed and build a new project with them. Just like when creating a project, make
-                        sure you name it something that tells you what it is for. In addition, you will be asked to name the
-                        instruction file.<br>
+                        This button converts a WZSound that was already edited into the project format used here. For
+                        example, if you made a custom WZSound in the past, or made a custom WZSound but deleted your
+                        project, you can load that WZSound here and it will find all the sound effects you changed and build
+                        a new project with them. Just like when creating a project, make sure you name it something that
+                        tells you what it is for. In addition, you will be asked to name the instruction file.<br>
                 </div>
                 <div>
                         Instruction files are used to track what sound effects your project should be editing. So when you
-                        convert your WZSound to a project it will make a instruction file of the changes it had.
+                        convert your WZSound to a project, it will make an instruction file of the changes it had.
                 </div>
         """,
 
         "button_settings": """
                 <div style='font-size:14pt;'>Settings &#9967;<br></div>
                 <div>
-                        The settings allows you to change various ways this program interacts. Including hiding these
-                        tooltips if you don't need them.
+                        The settings allow you to change various ways this program behaves, including hiding these tooltips
+                        if you don't need them.
                 </div>
         """,
 
         # ----- "Settings" window -----
         "settings_hide_descriptions": """
-                <div style='font-size:14pt;'>Hide Descriptions</div>
+                <div style='font-size:14pt;'>Hide Descriptions<br></div>
                 <div>
-                        The "Hide Descriptions" checkbox in the "Settings" window.
+                        If enabled, these tooltips will not be shown anymore.
                 </div>
         """,
 
         "settings_reduce_hd": """
                 <div style='font-size:14pt;'>Reduce HD Output</div>
                 <div>
-                        The "Reduce HD Output" checkbox in the "Settings" window.
+                        If enabled, the program will create a version of the HD WZSound that uses ADPCM compression instead
+                        of PCM. This will reduce the file size by about 75%. When you enable this option it will have to
+                        spend a long time making the file. However, it will only have to do this once.
                 </div>
         """,
 
         "settings_auto_play": """
-                <div style='font-size:14pt;'>Auto Play on Click</div>
+                <div style='font-size:14pt;'>Auto Play on Click<br></div>
                 <div>
-                        The "Auto Play on Click" checkbox in the "Settings" window.
+                        If enabled, when you click on a sound effect it will immediately play it. Paired with using the up
+                        and down arrow keys, it can be an easy way to play a long list of sounds.
                 </div>
         """,
 
         "settings_start_on_modified": """
-                <div style='font-size:14pt;'>Start on Modified</div>
+                <div style='font-size:14pt;'>Start on Modified<br></div>
                 <div>
-                        The "Start on Modified" checkbox in the "Settings" window.
+                        If enabled, when you click on a sound effect it will start on the modified version if available.
                 </div>
         """,
 
         "settings_start_expanded": """
-                <div style='font-size:14pt;'>Start Expanded</div>
+                <div style='font-size:14pt;'>Start Expanded<br></div>
                 <div>
-                        The "Start Expanded" checkbox in the "Settings" window.
+                        If enabled, all dropdowns will start fully expanded where relevant.
                 </div>
         """,
 
         "settings_close_button": """
-                <div style='font-size:14pt;'>Close</div>
-                <div>
-                        The "Close" button in the "Settings" window.
-                </div>
         """,
 
         # ----- Instruction lists page -----
@@ -103,7 +101,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         Allows you to edit existing Instruction files. You can edit Instructions you made or Instructions
                         bundled with this program. Keep in mind that if you edit an Instruction file bundled with this
-                        program, it will overwrite the changes if this program is updated. However your changes will be
+                        program, your changes will be overwritten if this program is updated. However, your changes will be
                         backed up to a Backup folder inside the Instructions folder.
                 </div>
         """,
@@ -111,40 +109,36 @@ def get_hover_descriptions() -> dict[str, str]:
         "button_explore_sounds": """
                 <div style='font-size:14pt;'>Explore Sounds<br></div>
                 <div>
-                        Allows you to play every UNIQUE sound effect in the WZSound file. This program only will show unique
+                        Allows you to play every UNIQUE sound effect in the WZSound file. This program will only show unique
                         sound effects and will only let unique sound effects be added as instructions. When you patch the
                         WZSound with your changes, any change you made to a sound effect with copies will also be applied to
-                        those copies. This prevents you from having to change multiple of the same sound effect.
+                        those copies. This saves you from having to change the same sound effect multiple times.
                 </div>
         """,
 
         # ----- "Edit Instructions" window (pick which instructions to edit) -----
         "picker_instruction_list": """
-                <div style='font-size:14pt;'>Instruction List</div>
+                <div style='font-size:14pt;'>List of Instructions<br></div>
                 <div>
-                        The list of instruction files in the "Edit Instructions" window.
+                        Pick an Instruction file you wish to edit.
                 </div>
         """,
 
         "picker_edit_button": """
-                <div style='font-size:14pt;'>Edit</div>
+                <div style='font-size:14pt;'>Edit<br></div>
                 <div>
-                        The "Edit" button in the "Edit Instructions" window.
+                        Chooses the selected file to edit.
                 </div>
         """,
 
         "picker_cancel_button": """
-                <div style='font-size:14pt;'>Cancel</div>
-                <div>
-                        The "Cancel" button in the "Edit Instructions" window.
-                </div>
         """,
 
         "list_options": """
                 <div style='font-size:14pt;'>All Options<br></div>
                 <div>
-                        Once you load a project this will show all Instruction files currently available. Any Instructions
-                        in this section will not be added to your project. However you can choose to add any of these
+                        Once you load a project, this will show all Instruction files currently available. Any Instructions
+                        in this section will not be added to your project. However, you can choose to add any of these
                         Instructions to your project. Every Instruction you add to your project will allow you to edit the
                         sound effects defined by those Instructions.
                 </div>
@@ -153,8 +147,8 @@ def get_hover_descriptions() -> dict[str, str]:
         "button_move": """
                 <div style='font-size:14pt;'>Move<br></div>
                 <div>
-                        Will move any Instructions currently selected to the other side. So either All Options to your
-                        Project or your project back to All Options.
+                        Will move any Instructions currently selected to the other side. So either from All Options to Your
+                        Project, or from Your Project back to All Options.
                 </div>
         """,
 
@@ -170,306 +164,313 @@ def get_hover_descriptions() -> dict[str, str]:
         "button_save_changes": """
                 <div style='font-size:14pt;'>Save Changes</div>
                 <div>
-                        The "Save Changes" button on the sound list page (shown while creating
-                        or editing instructions).
+                        Will save all changes you made to the Instruction file.
                 </div>
         """,
 
         "button_cancel_changes": """
                 <div style='font-size:14pt;'>Cancel Changes</div>
                 <div>
-                        The "Cancel Changes" button on the sound list page (shown while creating
-                        or editing instructions).
+                        Will discard all changes you made to the Instruction file.
                 </div>
         """,
 
         "button_back": """
-                <div style='font-size:14pt;'>Back</div>
+                <div style='font-size:14pt;'>Back<br></div>
                 <div>
-                        The "Back" button on the sound list page (shown while exploring sounds).
+                        Takes you back to the previous page.
                 </div>
         """,
 
         "browser_radio_indexes": """
-                <div style='font-size:14pt;'>Indexes</div>
+                <div style='font-size:14pt;'>Indexes<br></div>
                 <div>
-                        The "Indexes" radio button at the top of the sound list page.
+                        Displays all sound effects from the WZSound file.
                 </div>
         """,
 
         "browser_radio_cutscenes": """
                 <div style='font-size:14pt;'>Cutscenes</div>
                 <div>
-                        The "Cutscenes" radio button at the top of the sound list page.
+                        Displays all sound effects from the Cutscene files.
                 </div>
         """,
 
         "browser_group_header": """
-                <div style='font-size:14pt;'>Group Header</div>
+                <div style='font-size:14pt;'>Index<br></div>
                 <div>
-                        A group header on the sound list page: one per index or cutscene file, showing
-                        its name and how many of its sounds are included. Every header shares this text.
+                        An index is a collection of sound effects found in .brsar files. You can see how many sound effects
+                        each Index has and even how many you have in your Instructions if you are Creating or Editing
+                        Instructions. You can click on it to see each sound effect and play them. Some indexes could be
+                        missing if every sound effect they have is a duplicate of one in a different index.
                 </div>
         """,
 
         "browser_group_checkbox": """
-                <div style='font-size:14pt;'>Group Checkbox</div>
+                <div style='font-size:14pt;'>Instruction Checkbox<br></div>
                 <div>
-                        The checkbox left of a group header on the sound list page (includes or removes
-                        the whole group). Every group checkbox shares this text.
+                        If you check this, then all of its sound effects will be added as instructions. If you only want
+                        some of them, then open the dropdown and click on only the ones you want.
                 </div>
         """,
 
         "browser_sound_row": """
-                <div style='font-size:14pt;'>Sound Row</div>
+                <div style='font-size:14pt;'>Sound Effect<br></div>
                 <div>
-                        A sound row on the sound list page: one per sound effect. Every row shares this text.
+                        One of the sound effects from this index. There are sound effects across many indexes. Only unique
+                        sound effects are listed. This means that the real index might have more sound effects, but they are
+                        duplicates which already show up in a different index.
                 </div>
         """,
 
         "browser_sound_checkbox": """
-                <div style='font-size:14pt;'>Sound Checkbox</div>
+                <div style='font-size:14pt;'>Sound Effect Checkbox<br></div>
                 <div>
-                        The checkbox left of a sound row on the sound list page (whether the instructions
-                        include that sound). Every sound checkbox shares this text.
+                        When checked, this sound effect will be added to your instructions.
                 </div>
         """,
 
         "browser_play_pause": """
-                <div style='font-size:14pt;'>Play/Pause</div>
+                <div style='font-size:14pt;'>Play/Pause<br></div>
                 <div>
-                        The play/pause button at the bottom of the sound list page.
+                        Will play or pause the selected sound effect.
                 </div>
         """,
 
         "browser_seek_slider": """
-                <div style='font-size:14pt;'>Seek Slider</div>
+                <div style='font-size:14pt;'>Seek Slider<br></div>
                 <div>
-                        The seek slider next to the play/pause button at the bottom of the sound list page.
+                        Allows you to move to where in the sound effect you want to listen, along with telling you how long
+                        the sound effect is.
                 </div>
         """,
 
         # ----- Uploads and cutscene setting -----
         "button_upload_sd_cutscene": """
-                <div style='font-size:14pt;'>Upload SD WZSound</div>
+                <div style='font-size:14pt;'>Upload SD WZSound<br></div>
                 <div>
-                        The "Upload SD WZSound" button.
+                        A requirement if you want to patch to the Wii version of the game. ALL projects can be patched to
+                        both SD and HD regardless of whether you had that WZSound when you made them. You just cannot patch
+                        without the unmodified WZSound.<br>
+                </div>
+                <div>
+                        Make sure the WZSound you give is an unmodified Wii version WZSound.
                 </div>
         """,
 
         "button_upload_sd_cutscene_folder": """
-                <div style='font-size:14pt;'>Upload SD Cutscene Folder</div>
+                <div style='font-size:14pt;'>Upload SD Cutscene Folder<br></div>
                 <div>
-                        The "Upload SD Cutscene Folder" button (takes the place of "Upload SD WZSound"
-                        once the SD WZSound is uploaded).
+                        A requirement if you want to edit cutscene sound effects for the Wii version of the game.
                 </div>
         """,
 
         "button_upload_hd_cutscene": """
                 <div style='font-size:14pt;'>Upload HD WZSound</div>
                 <div>
-                        The "Upload HD WZSound" button.
+                        A requirement if you want to patch to the Switch version of the game. ALL projects can be patched to
+                        both SD and HD regardless of whether you had that WZSound when you made them. You just cannot patch
+                        without the unmodified WZSound.<br>
+                </div>
+                <div>
+                        Make sure the WZSound you give is an unmodified Switch version WZSound.
                 </div>
         """,
 
         "button_upload_hd_cutscene_folder": """
-                <div style='font-size:14pt;'>Upload HD Cutscene Folder</div>
+                <div style='font-size:14pt;'>Upload HD Cutscene Folder<br></div>
                 <div>
-                        The "Upload HD Cutscene Folder" button (takes the place of "Upload HD WZSound"
-                        once the HD WZSound is uploaded).
+                        A requirement if you want to edit cutscene sound effects for the Switch version of the game.
                 </div>
         """,
 
         "combo_allow_cutscene": """
-                <div style='font-size:14pt;'>Allow Cutscene</div>
+                <div style='font-size:14pt;'>Allow Cutscene<br></div>
                 <div>
-                        The dropdown with "Allow Cutscene Instructions" and "Disallow Cutscene Instructions".
+                        This determines whether sound effects from the cutscenes are added to your project. If you allow
+                        cutscenes, then the sound effects from cutscenes defined by your instructions will be included in
+                        the list below.
                 </div>
         """,
 
         # ----- Project sounds -----
         "sound_group_header": """
-                <div style='font-size:14pt;'>Group Header</div>
+                <div style='font-size:14pt;'>Instruction Header<br></div>
                 <div>
-                        A group header in the sound list: one per instruction file, showing its name
-                        and replaced/total count. Every header shares this text.
+                        This is a dropdown list of every sound effect defined by that Instruction file. Clicking on it will
+                        show the sound effects. It also tells you how many sound effects you have modified out of how many
+                        total sound effects it has. In the event that different sets of Instructions request the same sound
+                        effect, that sound effect will appear in the Instruction dropdown highest in the list.
                 </div>
         """,
 
         "sound_row_button": """
-                <div style='font-size:14pt;'>Sound Row</div>
+                <div style='font-size:14pt;'>Sound Effect<br></div>
                 <div>
-                        A sound row in the sound list: one per sound effect, with the red/green dot.
-                        Every row shares this text.
+                        This is one of the sound effects you can modify. These are requested by the Instructions you
+                        included in this project. The Red/Green dot on the left tells you whether it has been modified yet.
+                        Red means not modified and Green means modified. Each one is named with its Index number and
+                        position in the index, along with its name if it has one.
                 </div>
         """,
 
         # ----- Player panel (under the sound list while a project is loaded) -----
         "radio_original": """
-                <div style='font-size:14pt;'>Original</div>
+                <div style='font-size:14pt;'>Original<br></div>
                 <div>
-                        The "Original" radio button in the player panel.
+                        Allows for sound controls of the original sound effect this entry had.
                 </div>
         """,
 
         "radio_modified": """
-                <div style='font-size:14pt;'>Modified</div>
+                <div style='font-size:14pt;'>Modified<br></div>
                 <div>
-                        The "Modified" radio button in the player panel.
+                        Allows for sound controls of the modified sound effect you gave this.
                 </div>
         """,
 
         "panel_replace": """
-                <div style='font-size:14pt;'>Replace</div>
+                <div style='font-size:14pt;'>Replace<br></div>
                 <div>
-                        The "Replace" button in the player panel.
+                        Tells the program what sound effect you want to replace the original with. The sound effect can be
+                        any size, and many types of audio files are accepted. You can still replace a sound effect you have
+                        already replaced, and this will give you the option to crop the sound effect to your liking.
                 </div>
         """,
 
         "btn_play_pause": """
-                <div style='font-size:14pt;'>Play/Pause</div>
+                <div style='font-size:14pt;'>Play/Pause<br></div>
                 <div>
-                        The play/pause button in the player panel (a triangle while stopped,
-                        two bars while playing).
+                        Will play or pause the selected sound effect.
                 </div>
         """,
 
         "seek_slider": """
-                <div style='font-size:14pt;'>Seek Slider</div>
+                <div style='font-size:14pt;'>Seek Slider<br></div>
                 <div>
-                        The seek slider next to the play/pause button in the player panel.
+                        Allows you to move to where in the sound effect you want to listen, along with telling you how long
+                        the sound effect is.
                 </div>
         """,
 
         # ----- "Trim Replacement Sound" window (opens after picking a WAV with Replace) -----
         "trim_bar": """
-                <div style='font-size:14pt;'>Trim Bar</div>
+                <div style='font-size:14pt;'>Trim Bar<br></div>
                 <div>
-                        The bar in the "Trim Replacement Sound" window: gray is the whole sound,
-                        purple is the selected part, which can be dragged.
+                        This UI element shows two things. There is a gray bar which is the base uploaded audio file. There
+                        is then a bar on top which you can shorten and then move across the gray bar to select the portion
+                        of the audio you want to use.
                 </div>
         """,
 
         "trim_length_slider": """
-                <div style='font-size:14pt;'>Length Slider</div>
+                <div style='font-size:14pt;'>Length Slider<br></div>
                 <div>
-                        The "Length" slider in the "Trim Replacement Sound" window.
+                        Allows you to adjust how long a sound effect you want. Useful if you want to reduce the length of
+                        this sound effect or don't want part of it.
                 </div>
         """,
 
         "trim_play_pause": """
-                <div style='font-size:14pt;'>Play/Pause</div>
+                <div style='font-size:14pt;'>Play/Pause<br></div>
                 <div>
-                        The play/pause button in the "Trim Replacement Sound" window.
+                        Will play or pause the selected sound effect.
                 </div>
         """,
 
         "trim_seek_slider": """
-                <div style='font-size:14pt;'>Seek Slider</div>
+                <div style='font-size:14pt;'>Seek Slider<br></div>
                 <div>
-                        The seek slider next to the play/pause button in the "Trim Replacement Sound" window.
+                        Allows you to move to where in the sound effect you want to listen, along with telling you how long
+                        the sound effect is.
                 </div>
         """,
 
         "trim_cancel_button": """
-                <div style='font-size:14pt;'>Cancel</div>
+                <div style='font-size:14pt;'>Cancel<br></div>
                 <div>
-                        The "Cancel" button in the "Trim Replacement Sound" window.
+                        Will cancel replacing the sound effect.
                 </div>
         """,
 
         "trim_use_button": """
-                <div style='font-size:14pt;'>Use Selection</div>
+                <div style='font-size:14pt;'>Use Selection<br></div>
                 <div>
-                        The "Use Selection" button in the "Trim Replacement Sound" window.
+                        Will use the selected portion of the sound effect.
                 </div>
         """,
 
         # ----- Patching -----
         "patch_sd": """
-                <div style='font-size:14pt;'>Patch SD WZSound</div>
+                <div style='font-size:14pt;'>Patch SD WZSound<br></div>
                 <div>
-                        The "Patch SD WZSound" button.
+                        This patches a new WZSound file with all the changes you made in your project. This can only be done
+                        if you have uploaded an unmodified WZSound from the Wii. This will also patch the Cutscene files if
+                        enabled.
                 </div>
         """,
 
         "load_sd": """
-                <div style='font-size:14pt;'>Load SD WZSound Folder</div>
+                <div style='font-size:14pt;'>Load SD WZSound Folder<br></div>
                 <div>
-                        The "Load SD WZSound Folder" button.
+                        Opens the folder containing your modified SD WZSound file patched according to your project.
                 </div>
         """,
 
         "patch_hd": """
-                <div style='font-size:14pt;'>Patch HD WZSound</div>
+                <div style='font-size:14pt;'>Patch HD WZSound<br></div>
                 <div>
-                        The "Patch HD WZSound" button.
+                        This patches a new WZSound file with all the changes you made in your project. This can only be done
+                        if you have uploaded an unmodified WZSound from the Switch. This will also patch the Cutscene files
+                        if enabled.
                 </div>
         """,
 
         "load_hd": """
-                <div style='font-size:14pt;'>Load HD WZSound Folder</div>
+                <div style='font-size:14pt;'>Load HD WZSound Folder<br></div>
                 <div>
-                        The "Load HD WZSound Folder" button.
+                        Opens the folder containing your modified HD WZSound file patched according to your project.
                 </div>
         """,
 
         # ----- "Convert Modified" window -----
         "convert_project_name_input": """
-                <div style='font-size:14pt;'>Project Name</div>
+                <div style='font-size:14pt;'>Project Name<br></div>
                 <div>
-                        The "Project Name" text box in the "Convert Modified" window.
+                        The name you want your project to be. It should describe what this project is about.
                 </div>
         """,
 
         "convert_instruction_name_input": """
-                <div style='font-size:14pt;'>Instruction File Name</div>
+                <div style='font-size:14pt;'>Instruction File Name<br></div>
                 <div>
-                        The "Instruction File Name" text box in the "Convert Modified" window.
+                        The name of the auto-generated instruction file for your project.
                 </div>
         """,
 
         "convert_submit_button": """
-                <div style='font-size:14pt;'>Submit</div>
+                <div style='font-size:14pt;'>Submit<br></div>
                 <div>
-                        The "Submit" button in the "Convert Modified" window.
+                        Will create a project using a WZSound file that was already edited in the past.
                 </div>
         """,
 
         # ----- Window shown after a project's sounds are set up -----
         "success_close_button": """
-                <div style='font-size:14pt;'>Close Window</div>
-                <div>
-                        The "Close Window" button in the window shown after a project is set up.
-                </div>
         """,
 
         # ----- Windows shown after patching -----
         "patch_sd_done_open_button": """
-                <div style='font-size:14pt;'>Open WZSound Location</div>
-                <div>
-                        The "Open WZSound Location" button in the "WZSound SD Patch Applied" window.
-                </div>
+                <div style='font-size:14pt;'>Should not be able to see this</div>
         """,
 
         "patch_sd_done_close_button": """
-                <div style='font-size:14pt;'>Close</div>
-                <div>
-                        The "Close" button in the "WZSound SD Patch Applied" window.
-                </div>
         """,
 
         "patch_hd_done_open_button": """
-                <div style='font-size:14pt;'>Open WZSoundHD Location</div>
-                <div>
-                        The "Open WZSoundHD Location" button in the "WZSound HD Patch Applied" window.
-                </div>
+                <div style='font-size:14pt;'>Should not be able to see this</div>
         """,
 
         "patch_hd_done_close_button": """
-                <div style='font-size:14pt;'>Close</div>
-                <div>
-                        The "Close" button in the "WZSound HD Patch Applied" window.
-                </div>
         """,
     }
