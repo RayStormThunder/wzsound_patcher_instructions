@@ -401,7 +401,7 @@ def _wav_filename(key: dict) -> str:
 
 
 def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_folder,
-                        progress_cb=None, cancel=None, wz_locations=None):
+                        progress_cb=None, cancel=None, wz_locations=None, keep_existing=False):
     """Decode every selected sound to a WAV in ``output_folder`` and write the
     manifest.  Returns the manifest dict (filename -> [stable keys]).
 
@@ -410,10 +410,18 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
 
     ``wz_locations`` (from ``wd.locate_sounds``) gives the real position of each
     WZSound sound when ``wzsound_path`` is a rebuilt file whose data has shifted.
+
+    ``keep_existing`` leaves the WAVs already in ``output_folder`` where they are
+    and decodes only the missing ones.  For the unmodified game files a file
+    name always stands for the same sound, so a project whose instructions
+    change only extracts what it does not have yet.
     """
     os.makedirs(output_folder, exist_ok=True)
+    existing = set()
     for name in os.listdir(output_folder):
-        if name.lower().endswith(".wav") or name == wd.MANIFEST_NAME:
+        if keep_existing and name.lower().endswith(".wav"):
+            existing.add(name)
+        elif name.lower().endswith(".wav") or name == wd.MANIFEST_NAME:
             try:
                 os.remove(os.path.join(output_folder, name))
             except OSError:
@@ -463,14 +471,15 @@ def build_original_wavs(version, instructions, wzsound_path, demo_dir, output_fo
                 suffix += 1
             content_to_file[dedup_key] = filename
             manifest[filename] = []
-            try:
-                wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
-            except Exception as exc:  # pragma: no cover - defensive
-                print(f"[WARN] Could not decode {filename}: {exc}")
-                del manifest[filename]
-                continue
-            with open(os.path.join(output_folder, filename), "wb") as handle:
-                handle.write(wav_bytes)
+            if filename not in existing:
+                try:
+                    wav_bytes = rwav_converter.rwav_to_wav_bytes(payload)
+                except Exception as exc:  # pragma: no cover - defensive
+                    print(f"[WARN] Could not decode {filename}: {exc}")
+                    del manifest[filename]
+                    continue
+                with open(os.path.join(output_folder, filename), "wb") as handle:
+                    handle.write(wav_bytes)
 
         signature = (filename, wd._key_signature(key))
         if signature not in seen_keys:

@@ -196,6 +196,27 @@ def test_convert_keeps_one_file_per_game_sound():
         built_from_copy = {"a.wav": [{"kind": "wz", "wzprogram_index": 200, "rwav_audio_number": 3}]}
         assert wp.filenames_for_instructions("SD", {"Index_005": [0]}, built_from_copy) == ["a.wav"]
         assert wp.filenames_for_instructions("SD", {"Index_005": [1]}, built_from_copy) == []
+
+        # A project whose instructions change keeps the WAVs it has and extracts only new ones.
+        _use_tables(root, {0: wzsound[0], 2: wzsound[2]})
+        original = bytearray(0x20 + 3 * size)
+        original[at[0]:at[0] + size], original[at[2]:at[2] + size] = a, b
+        with open(path, "wb") as f:
+            f.write(original)
+        out = os.path.join(root, "project")
+        first, second = os.path.join(out, "Audio_0005_0000.wav"), os.path.join(out, "Audio_0005_0001.wav")
+        wp.build_original_wavs("SD", {"Index_005": [0]}, path, None, out, keep_existing=True)
+        assert os.path.isfile(first) and not os.path.exists(second)
+        with open(first, "wb") as f:
+            f.write(b"left alone")
+        manifest = wp.build_original_wavs("SD", {"Index_005": ["All"]}, path, None, out, keep_existing=True)
+        with open(first, "rb") as f:
+            assert f.read() == b"left alone" and os.path.getsize(second) > 44
+        assert sorted(manifest) == ["Audio_0005_0000.wav", "Audio_0005_0001.wav"]
+        manifest = wp.build_original_wavs("SD", {"Index_005": [1]}, path, None, out, keep_existing=True)
+        assert list(manifest) == ["Audio_0005_0001.wav"] and os.path.isfile(first)     # unlisted, not deleted
+        wp.build_original_wavs("SD", {"Index_005": [1]}, path, None, out)
+        assert not os.path.exists(first)                                              # a full rebuild clears
         print("CONVERT GROUPING TESTS PASSED")
 
 

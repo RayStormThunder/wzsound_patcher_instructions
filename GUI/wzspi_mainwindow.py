@@ -1995,8 +1995,9 @@ class WZSPI_MainWindow(QMainWindow):
                                 self.working_directory, ie.project_instruction_names(self.working_directory, project_name),
                                 allow_cutscenes)
                         previous = wd.load_manifest(original_dir)
+                        # Sounds extracted before are still there and are not extracted again.
                         manifest = wp.build_original_wavs(version, instructions, wzsound_path, demo_dir, original_dir,
-                                                          progress_cb=run.update, cancel=run.cancel)
+                                                          progress_cb=run.update, cancel=run.cancel, keep_existing=True)
                         # Sounds already replaced stay replaced, whatever name they come back under.
                         wp.carry_replacements(version, previous, manifest, project_dir)
 
