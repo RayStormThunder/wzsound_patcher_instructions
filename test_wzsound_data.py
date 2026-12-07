@@ -940,6 +940,96 @@ def test_instruction_sounds_are_extracted_to_folders():
         print("EXTRACT INSTRUCTIONS TESTS PASSED")
 
 
+def test_replacing_with_a_sound_from_the_sound_bank():
+    """Test: the list shows the project's sound bank, Modified plays the sound
+    picked there, and Replace uses it and shows the project's sounds again."""
+    import io
+    import sys
+    import wave
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    from PySide6.QtWidgets import QApplication
+    import wav_project as wp
+    import wzspi_mainwindow as gui
+
+    def wav(value):
+        out = io.BytesIO()
+        with wave.open(out, "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(8000)
+            handle.writeframes(struct.pack("<h", value) * 800)
+        return out.getvalue()
+
+    app = QApplication.instance() or QApplication([])
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0; B at Index 5 audio 1
+        project = os.path.join(root, "Projects", "Pack")
+        files = {
+            os.path.join(root, "Instructions", "Mine.yaml"): b"Index_0005:\n  - 0 - 1\n",
+            os.path.join(project, "instructions.yaml"): b"- Mine\n",
+            os.path.join(root, "ProgramData", "WZSoundSD", "WZSound.brsar"): b"",
+            os.path.join(root, "Indexes", "Index_0005", "Audio_0000.wav"): wav(1),
+            os.path.join(root, "pool", "Scream.wav"): wav(2),
+            os.path.join(root, "pool", "other", "Scream.wav"): wav(3),
+        }
+        for path, data in files.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        scream, other_scream = list(files)[4:]
+
+        # The sound bank: a file is kept once, a different sound of the same name beside it.
+        added, errors = wp.add_to_sound_bank(project, [scream, scream, other_scream, os.path.join(root, "gone.wav")])
+        assert [os.path.basename(path) for path in added] == ["Scream.wav", "Scream.wav", "Scream (2).wav"]
+        assert len(errors) == 1 and errors[0].startswith("gone.wav")
+        assert wp.sound_bank_files(project) == sorted(set(added), key=lambda path: os.path.basename(path).lower())
+
+        window = gui.WZSPI_MainWindow(root)
+        accept_crop = gui.CropDialog.exec
+        gui.CropDialog.exec = lambda dialog: dialog._use_selection() or dialog.result()
+        try:
+            window.audio_output.setVolume(0)
+            window.settings["start_on_modified"] = False
+            window._open_project("Pack")
+            target = "Audio_0005_0000.wav"
+            window.select_sound(target)
+            source = lambda: os.path.normpath(window.media_player.source().toLocalFile())
+            original = source()
+            assert window.panel_test.text() == "Test" and window.radio_original.isChecked()
+
+            window.panel_test.click()
+            assert window.panel_test.text() == "Back" and not window.count_label.isVisibleTo(window)
+            assert window.sound_bank_add.isVisibleTo(window) and not window.panel_replace.isEnabled()
+            assert window.radio_modified.isChecked()        # whatever "Start on Modified" says
+            window._select_bank_sound(added[2])
+            assert source() == os.path.normpath(added[2]) and window.panel_replace.isEnabled()
+            window.radio_original.click()                    # still the sound being replaced
+            assert source() == original
+
+            window.panel_replace.click()
+            with open(os.path.join(project, wp.MODIFIED_DIR, target), "rb") as f:
+                assert f.read() == wav(3)
+            assert window.panel_test.text() == "Test" and window.count_label.text() == "1/2 replaced"
+            assert window.selected_filename == target and window.radio_modified.isChecked()
+
+            # Back leaves the sound bank without replacing anything.
+            window.select_sound("Audio_0005_0001.wav")
+            window.panel_test.click()
+            window._select_bank_sound(added[0])
+            window.panel_test.click()
+            assert window.selected_filename == "Audio_0005_0001.wav" and window.count_label.text() == "1/2 replaced"
+            assert window.count_label.isVisibleTo(window) and not window.sound_bank_add.isVisibleTo(window)
+        finally:
+            gui.CropDialog.exec = accept_crop
+            window.project_state_timer.stop()
+            window.media_player.setSource(gui.QUrl())
+            window.close()
+            app.processEvents()
+        print("SOUND BANK TESTS PASSED")
+
+
 if __name__ == "__main__":
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
@@ -958,3 +1048,4 @@ if __name__ == "__main__":
     test_converted_project_takes_a_free_name()
     test_project_sounds_follow_its_instructions()
     test_instruction_sounds_are_extracted_to_folders()
+    test_replacing_with_a_sound_from_the_sound_bank()

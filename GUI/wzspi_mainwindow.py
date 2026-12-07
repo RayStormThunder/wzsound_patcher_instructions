@@ -230,6 +230,15 @@ class SuccessDialog(QDialog):
                         hook_hover(self.ui.pushButton, "success_close_button")
 
 
+# While the sound bank is shown these inputs do something else, so they
+# describe themselves with another entry of hover_text.py.
+SOUND_BANK_HOVER_KEYS = {
+        "panel_test": "panel_test_back",
+        "panel_replace": "panel_replace_sound_bank",
+        "radio_original": "radio_original_sound_bank",
+        "radio_modified": "radio_modified_sound_bank",
+}
+
 SOUND_FILE_FILTER = (
         "Sound Files (*.wav *.mp3 *.ogg *.oga *.opus *.flac *.m4a *.aac *.wma *.aiff *.aif *.mp4 *.webm);;"
         "All Files (*)"
@@ -2342,6 +2351,20 @@ class WZSPI_MainWindow(QMainWindow):
                 self.count_label.setStyleSheet("padding: 2px 4px; font-weight: bold;")
                 self.ui.verticalLayout_2.insertWidget(0, self.count_label)
 
+                # The sound bank takes the place of the count and of the project's
+                # sounds while a replacement is tried out (see ``_enter_sound_bank``).
+                self._bank_target = None        # the project sound being replaced, while the sound bank is shown
+                self._bank_selected = None      # the sound-bank file picked to replace it
+                self.sound_bank_add = QPushButton("Add Sound Effects to Sound Bank")
+                self.sound_bank_add.clicked.connect(self._add_to_sound_bank)
+                self.sound_bank_add.hide()
+                self.ui.verticalLayout_2.insertWidget(1, self.sound_bank_add)
+                self.sound_bank_list = QScrollArea()
+                self.sound_bank_list.setWidgetResizable(True)
+                self.sound_bank_list.hide()
+                self.ui.verticalLayout_2.insertWidget(
+                        self.ui.verticalLayout_2.indexOf(self.ui.sound_effects_edit) + 1, self.sound_bank_list)
+
                 self.audio_output = QAudioOutput()
                 self.media_player = QMediaPlayer()
                 self.media_player.setAudioOutput(self.audio_output)
@@ -2366,11 +2389,14 @@ class WZSPI_MainWindow(QMainWindow):
                 self._source_group.addButton(self.radio_modified)
                 self.radio_original.toggled.connect(lambda on: self._set_source("original") if on else None)
                 self.radio_modified.toggled.connect(lambda on: self._set_source("modified") if on else None)
+                self.panel_test = QPushButton("Test")
+                self.panel_test.clicked.connect(self._toggle_sound_bank)
                 self.panel_replace = QPushButton("Replace")
                 self.panel_replace.clicked.connect(self._replace_selected)
                 row1.addWidget(self.radio_original)
                 row1.addWidget(self.radio_modified)
                 row1.addStretch(1)
+                row1.addWidget(self.panel_test)
                 row1.addWidget(self.panel_replace)
 
                 # Row 2: play/pause / seek bar / timestamps
@@ -2393,8 +2419,8 @@ class WZSPI_MainWindow(QMainWindow):
                 vbox.addLayout(row1)
                 vbox.addLayout(row2)
 
-                for name in ("radio_original", "radio_modified", "panel_replace",
-                             "btn_play_pause", "seek_slider"):
+                for name in ("radio_original", "radio_modified", "panel_test", "panel_replace",
+                             "btn_play_pause", "seek_slider", "sound_bank_add"):
                         self.hook_hover(getattr(self, name), name)
 
                 self.player_panel = panel
@@ -2403,7 +2429,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._set_player_enabled(False)
 
         def _set_player_enabled(self, enabled):
-                for widget in (self.radio_original, self.radio_modified, self.panel_replace,
+                for widget in (self.radio_original, self.radio_modified, self.panel_test, self.panel_replace,
                                self.btn_play_pause, self.seek_slider):
                         widget.setEnabled(enabled)
 
@@ -2449,6 +2475,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._row_group = QButtonGroup(self)
                 self._row_group.setExclusive(True)
                 self.selected_filename = None
+                self._show_sound_bank(None)
                 self.media_player.stop()
                 self.media_player.setSource(QUrl())
                 self.seek_slider.setRange(0, 0)
@@ -2582,7 +2609,9 @@ class WZSPI_MainWindow(QMainWindow):
                 modified = sum(1 for meta in self._row_meta.values() if os.path.isfile(meta["mod_path"]))
                 self.count_label.setText(f"{modified}/{total} replaced")
 
-        def select_sound(self, filename):
+        def select_sound(self, filename, autoplay=None):
+                """Make ``filename`` the sound the player works on.  It plays at once
+                when ``autoplay`` says so (by default: when the setting does)."""
                 if filename not in self._row_meta:
                         return
                 self.selected_filename = filename
@@ -2608,7 +2637,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.radio_original.blockSignals(False)
                 self.radio_modified.blockSignals(False)
 
-                self._load_media(autoplay=self.settings["auto_play_on_click"])
+                self._load_media(autoplay=self.settings["auto_play_on_click"] if autoplay is None else autoplay)
 
         def _set_source(self, source):
                 # Only switches which version will play; it does not auto-play.
@@ -2620,14 +2649,20 @@ class WZSPI_MainWindow(QMainWindow):
                 if not self.selected_filename:
                         return
                 meta = self._row_meta[self.selected_filename]
-                if self._source == "modified" and os.path.isfile(meta["mod_path"]):
+                if self._bank_target:
+                        # Modified is the sound-bank sound being tried out, Original the
+                        # sound it would replace.
+                        path = self._bank_selected if self._source == "modified" else self._original_wav(meta["keys"])
+                        for widget in (self.btn_play_pause, self.seek_slider):
+                                widget.setEnabled(bool(path))
+                elif self._source == "modified" and os.path.isfile(meta["mod_path"]):
                         path = meta["mod_path"]
                 else:
                         path = self._original_wav(meta["keys"])
                 self.media_player.stop()
                 self.media_player.setSource(QUrl.fromLocalFile(os.path.abspath(path)) if path else QUrl())
                 self._update_time_label()
-                if autoplay:
+                if autoplay and path:
                         self.media_player.play()
 
         def _original_wav(self, keys):
@@ -2663,6 +2698,96 @@ class WZSPI_MainWindow(QMainWindow):
                 self.seek_slider.setRange(0, duration)
                 self._update_time_label()
 
+        # ---- Sound bank: sounds to listen to before replacing with one ---------- #
+
+        def _show_sound_bank(self, target):
+                """Show the sound bank in place of the project's sounds, to replace the
+                project sound ``target``; or the project's sounds again (``None``)."""
+                shown = target is not None
+                self._bank_target = target
+                self._bank_selected = None
+                self.count_label.setVisible(not shown)
+                self.ui.sound_effects_edit.setVisible(not shown)
+                self.sound_bank_add.setVisible(shown)
+                self.sound_bank_list.setVisible(shown)
+                self.panel_test.setText("Back" if shown else "Test")
+                for name, bank_key in SOUND_BANK_HOVER_KEYS.items():
+                        getattr(self, name).setProperty(HOVER_KEY, bank_key if shown else name)
+
+        def _toggle_sound_bank(self):
+                if self._bank_target:
+                        self._leave_sound_bank()
+                elif self.selected_filename:
+                        self._enter_sound_bank()
+
+        def _enter_sound_bank(self):
+                """Try out replacements for the selected sound: the list shows the sounds
+                of the project's sound bank, Modified plays the one picked there and
+                Original still plays the sound to replace."""
+                self._show_sound_bank(self.selected_filename)
+                self._populate_sound_bank()
+                # Whatever "Start on Modified" says: the sounds listened to here are the new ones.
+                self._set_bank_source("modified")
+                self.panel_replace.setEnabled(False)       # until a sound is picked
+                self._load_media(autoplay=False)
+
+        def _leave_sound_bank(self):
+                """Back to the project's sounds, on the sound that was being replaced."""
+                target = self._bank_target
+                if not target:
+                        return
+                self._show_sound_bank(None)
+                self.select_sound(target, autoplay=False)
+
+        def _set_bank_source(self, source):
+                with QSignalBlocker(self.radio_original), QSignalBlocker(self.radio_modified):
+                        self.radio_modified.setEnabled(True)
+                        (self.radio_modified if source == "modified" else self.radio_original).setChecked(True)
+                self._source = source
+
+        def _populate_sound_bank(self):
+                """List the sounds of the project's sound bank, each by its file name."""
+                container = QWidget()
+                layout = QVBoxLayout(container)
+                layout.setContentsMargins(4, 4, 4, 4)
+                layout.setSpacing(1)
+                group = QButtonGroup(container)
+                group.setExclusive(True)
+                files = wp.sound_bank_files(self._project_dir())
+                for path in files:
+                        button = QPushButton(os.path.basename(path))
+                        self.hook_hover(button, "sound_bank_row_button")
+                        button.setCheckable(True)
+                        button.setChecked(path == self._bank_selected)
+                        button.setStyleSheet("QPushButton { text-align: left; padding: 3px 6px; }")
+                        button.clicked.connect(lambda _=False, chosen=path: self._select_bank_sound(chosen))
+                        group.addButton(button)
+                        layout.addWidget(button)
+                if not files:
+                        empty = QLabel("The Sound Bank is empty.\nAdd sound effects to it to listen to them here.")
+                        empty.setAlignment(Qt.AlignCenter)
+                        empty.setWordWrap(True)
+                        layout.addWidget(empty)
+                layout.addStretch(1)
+                self.sound_bank_list.setWidget(container)       # the list shown before is deleted
+
+        def _select_bank_sound(self, path):
+                self._bank_selected = path
+                self._set_bank_source("modified")
+                self.panel_replace.setEnabled(True)
+                self._load_media(autoplay=self.settings["auto_play_on_click"])
+
+        def _add_to_sound_bank(self):
+                paths, _ = QFileDialog.getOpenFileNames(
+                        self, "Select sound effects to add to the Sound Bank", "", SOUND_FILE_FILTER)
+                if not paths:
+                        return
+                _added, errors = wp.add_to_sound_bank(self._project_dir(), paths)
+                self._populate_sound_bank()
+                if errors:
+                        shown = "\n".join(errors[:10]) + (f"\n... and {len(errors) - 10} more" if len(errors) > 10 else "")
+                        QMessageBox.warning(self, "Not Added", "These could not be added to the Sound Bank:\n\n" + shown)
+
         def _refresh_row_icon(self, filename):
                 if filename not in self._row_meta:
                         return
@@ -2676,7 +2801,10 @@ class WZSPI_MainWindow(QMainWindow):
                 filename = self.selected_filename
                 meta = self._row_meta[filename]
 
-                file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement sound", "", SOUND_FILE_FILTER)
+                if self._bank_target:
+                        file_path = self._bank_selected       # the sound picked in the sound bank
+                else:
+                        file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement sound", "", SOUND_FILE_FILTER)
                 if not file_path:
                         return
 
@@ -2714,6 +2842,7 @@ class WZSPI_MainWindow(QMainWindow):
                         self._load_media(autoplay=False)
                         return
 
+                self._leave_sound_bank()        # replaced: back to the project's sounds
                 self._refresh_row_icon(filename)
                 self._update_count_label()
                 self._update_group_counts()

@@ -360,6 +360,65 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "panel_test": """
+                <div style='font-size:14pt;'>Test<br></div>
+                <div>
+                        Opens the Sound Bank for the selected sound effect. The Sound Bank is a list of sound effects you
+                        added to this project, so you can listen to them before choosing one as the replacement. This
+                        saves you from looking for a file every time, and from replacing a sound effect without having
+                        heard it first.
+                </div>
+        """,
+
+        # ----- Sound Bank (shown after clicking "Test") -----
+        "panel_test_back": """
+                <div style='font-size:14pt;'>Back<br></div>
+                <div>
+                        Leaves the Sound Bank without replacing anything and shows the sound effects of your project again.
+                </div>
+        """,
+
+        "sound_bank_add": """
+                <div style='font-size:14pt;'>Add Sound Effects to Sound Bank<br></div>
+                <div>
+                        Lets you pick any number of sound files to add to the Sound Bank of this project. They are copied
+                        into the "SoundBank" folder inside your project folder, and every sound effect in that folder is
+                        listed here by its file name. Many types of audio files are accepted.
+                </div>
+        """,
+
+        "sound_bank_row_button": """
+                <div style='font-size:14pt;'>Sound Bank Sound Effect<br></div>
+                <div>
+                        One of the sound effects in the Sound Bank of this project. Click it to listen to it. If it is the
+                        one you want, click Replace to use it as the replacement.
+                </div>
+        """,
+
+        "radio_original_sound_bank": """
+                <div style='font-size:14pt;'>Original<br></div>
+                <div>
+                        Allows for sound controls of the original sound effect you are replacing, so you can compare it
+                        with the sound effects in the Sound Bank.
+                </div>
+        """,
+
+        "radio_modified_sound_bank": """
+                <div style='font-size:14pt;'>Modified<br></div>
+                <div>
+                        Allows for sound controls of the sound effect you selected in the Sound Bank.
+                </div>
+        """,
+
+        "panel_replace_sound_bank": """
+                <div style='font-size:14pt;'>Replace<br></div>
+                <div>
+                        Replaces the original sound effect with the one you selected in the Sound Bank. This will give you
+                        the option to crop the sound effect to your liking, and then shows the sound effects of your project
+                        again.
+                </div>
+        """,
+
         "btn_play_pause": """
                 <div style='font-size:14pt;'>Play/Pause<br></div>
                 <div>

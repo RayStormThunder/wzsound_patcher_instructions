@@ -19,6 +19,7 @@
 Project sounds are named ``Audio_0005_0001.wav`` or ``Demo03_02_00_0007.wav``.
 """
 
+import filecmp
 import hashlib
 import math
 import os
@@ -32,6 +33,8 @@ INDEX_DIR = "Indexes"
 INDEX_HD_SUBDIR = "Index_HD"
 DEMO_DIR = "Demo"
 PROGRAMDATA_DIR = "ProgramData"
+# A project's own collection of sounds to try out as replacements.
+SOUND_BANK_DIR = "SoundBank"
 # Where "Extract Instructions" puts the sounds of each instruction.
 INSTRUCTION_SOUNDS_DIR = os.path.join("Instructions", "Sounds")
 
@@ -677,6 +680,45 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
             progress_cb(index + 1, total, filename)
 
     return manifest
+
+
+def sound_bank_files(project_dir):
+    """The sound files in a project's sound bank, by name."""
+    folder = os.path.join(project_dir, SOUND_BANK_DIR)
+    try:
+        names = sorted(os.listdir(folder), key=str.lower)
+    except OSError:
+        return []
+    return [path for path in (os.path.join(folder, name) for name in names) if os.path.isfile(path)]
+
+
+def add_to_sound_bank(project_dir, paths):
+    """Copy sound files into a project's sound bank, keeping their names.
+
+    A file that is already there is not copied again; one that has the name of
+    a different sound there gets a number after its name.  Returns ``([where
+    each file is in the bank], [what could not be copied])``.
+    """
+    folder = os.path.join(project_dir, SOUND_BANK_DIR)
+    os.makedirs(folder, exist_ok=True)
+    added, errors = [], []
+    for path in paths:
+        base, extension = os.path.splitext(os.path.basename(path))
+        name, number = base + extension, 1
+        try:
+            while True:
+                target = os.path.join(folder, name)
+                if not os.path.exists(target):
+                    shutil.copyfile(path, target)
+                    break
+                if filecmp.cmp(path, target, shallow=False):
+                    break
+                number += 1
+                name = f"{base} ({number}){extension}"
+            added.append(target)
+        except OSError as error:
+            errors.append(f"{os.path.basename(path)}: {error}")
+    return added, errors
 
 
 def sound_display_name(version, keys) -> str:
