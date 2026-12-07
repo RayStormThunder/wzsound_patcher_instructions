@@ -726,10 +726,40 @@ def _free_name(folder, name):
     return name
 
 
+def _move_into(source, folder):
+    """Move ``source`` into ``folder``; returns where it is now.  A sound the
+    folder has already (same name, same content) is not kept twice; one whose
+    name is taken by another sound gets a number after its name."""
+    target = os.path.join(folder, os.path.basename(source))
+    if os.path.normcase(os.path.abspath(source)) == os.path.normcase(os.path.abspath(target)):
+        return target
+    if os.path.isfile(source) and os.path.isfile(target) and filecmp.cmp(source, target, shallow=False):
+        os.remove(source)
+    else:
+        target = os.path.join(folder, _free_name(folder, os.path.basename(source)))
+        shutil.move(source, target)
+    return target
+
+
+def move_sound_bank_sounds(project_dir, paths, group=None):
+    """Move sounds of a project's sound bank into its dropdown ``group``, or out
+    of the dropdowns (``None``).
+
+    Returns ``({where a sound was: where it is now}, [what could not be moved])``.
+    """
+    folder = _sound_bank_folder(project_dir, group)
+    moved, errors = {}, []
+    for path in paths:
+        try:
+            moved[path] = _move_into(path, folder)
+        except OSError as error:
+            errors.append(f"{os.path.basename(path)}: {error}")
+    return moved, errors
+
+
 def delete_sound_bank_group(project_dir, name):
     """Remove the dropdown ``name`` from a project's sound bank.  The sounds in
-    it are kept: they move out into the sound bank's own folder (one whose
-    name is taken there gets a number after it, unless it is the same sound).
+    it are kept: they move out into the sound bank's own folder.
 
     Returns ``{where a sound was: where it is now}``.
     """
@@ -737,26 +767,19 @@ def delete_sound_bank_group(project_dir, name):
     main = _sound_bank_folder(project_dir)
     moved = {}
     for entry in sorted(os.listdir(folder), key=str.lower):
-        source, target = os.path.join(folder, entry), os.path.join(main, entry)
-        if os.path.isfile(source) and os.path.isfile(target) and filecmp.cmp(source, target, shallow=False):
-            os.remove(source)       # the sound bank has this sound already
-        else:
-            target = os.path.join(main, _free_name(main, entry))
-            shutil.move(source, target)
-        moved[source] = target
+        moved[os.path.join(folder, entry)] = _move_into(os.path.join(folder, entry), main)
     os.rmdir(folder)
     return moved
 
 
-def add_to_sound_bank(project_dir, paths, group=None):
-    """Copy sound files into a project's sound bank (into its dropdown
-    ``group``, if given), keeping their names.
+def add_to_sound_bank(project_dir, paths):
+    """Copy sound files into a project's sound bank, keeping their names.
 
     A file that is already there is not copied again; one that has the name of
     a different sound there gets a number after its name.  Returns ``([where
     each file is in the bank], [what could not be copied])``.
     """
-    folder = _sound_bank_folder(project_dir, group)
+    folder = _sound_bank_folder(project_dir)
     os.makedirs(folder, exist_ok=True)
     added, errors = [], []
     for path in paths:

@@ -986,22 +986,25 @@ def test_replacing_with_a_sound_from_the_sound_bank():
         assert len(errors) == 1 and errors[0].startswith("gone.wav")
         assert wp.sound_bank_contents(project) == ([added[2], added[0]], [])
 
-        # Dropdowns are subfolders; deleting one moves its sounds out instead of losing them.
+        # Dropdowns are subfolders.  Sounds of the bank move into and out of them; deleting
+        # one moves its sounds out instead of losing them.
         assert wp.create_sound_bank_group(project, "Zelda") and not wp.create_sound_bank_group(project, "zelda")
-        in_group, _errors = wp.add_to_sound_bank(project, [scream, other_scream], "Zelda")
-        other = os.path.join(root, "pool", "Laugh.wav")
-        with open(other, "wb") as f:
-            f.write(wav(4))
-        in_group += wp.add_to_sound_bank(project, [other], "Zelda")[0]
-        assert [os.path.relpath(path, project) for path in in_group] == [
-            os.path.join("SoundBank", "Zelda", name) for name in ("Scream.wav", "Scream (2).wav", "Laugh.wav")]
-        with open(in_group[1], "wb") as f:
-            f.write(wav(5))         # now a different sound than the "Scream (2).wav" outside the dropdown
-        assert wp.sound_bank_contents(project)[1] == [("Zelda", [in_group[2], in_group[1], in_group[0]])]
-        moved = wp.delete_sound_bank_group(project, "Zelda")
         bank = os.path.join(project, "SoundBank")
-        assert moved == {in_group[0]: added[0], in_group[1]: os.path.join(bank, "Scream (2) (2).wav"),
-                         in_group[2]: os.path.join(bank, "Laugh.wav")}, moved
+        zelda = os.path.join(bank, "Zelda")
+        moved, errors = wp.move_sound_bank_sounds(project, [added[0], os.path.join(bank, "gone.wav")], "Zelda")
+        assert moved == {added[0]: os.path.join(zelda, "Scream.wav")} and len(errors) == 1
+        assert wp.move_sound_bank_sounds(project, [moved[added[0]]], "Zelda") == ({moved[added[0]]: moved[added[0]]}, [])
+        assert wp.sound_bank_contents(project) == ([added[2]], [("Zelda", [os.path.join(zelda, "Scream.wav")])])
+        # Outside the dropdown again there are: the same sound (kept once), another one of
+        # the same name (numbered) and a new one.
+        wp.add_to_sound_bank(project, [scream])
+        for name, value in (("Scream (2).wav", 5), ("Laugh.wav", 4)):
+            with open(os.path.join(zelda, name), "wb") as f:
+                f.write(wav(value))
+        moved = wp.delete_sound_bank_group(project, "Zelda")
+        assert moved == {os.path.join(zelda, "Scream.wav"): added[0],
+                         os.path.join(zelda, "Scream (2).wav"): os.path.join(bank, "Scream (2) (2).wav"),
+                         os.path.join(zelda, "Laugh.wav"): os.path.join(bank, "Laugh.wav")}, moved
         assert sorted(os.listdir(bank)) == ["Laugh.wav", "Scream (2) (2).wav", "Scream (2).wav", "Scream.wav"]
         for name in ("Laugh.wav", "Scream (2) (2).wav"):
             os.remove(os.path.join(bank, name))
@@ -1038,6 +1041,29 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.select_sound("Audio_0005_0001.wav")
             window.panel_test.click()
             window._select_bank_sound(added[0])
+
+            # Marked sounds are dragged together; the one that is picked stays picked.
+            wp.create_sound_bank_group(project, "Zelda")
+            window._populate_sound_bank()
+            rows = {os.path.basename(row.path): row for row in window._bank_rows}
+            window._mark_bank_row(rows["Scream.wav"], False)
+            window._mark_bank_row(rows["Scream (2).wav"], False)
+            dropped = []
+            start_drag = gui.QDrag.exec
+            gui.QDrag.exec = lambda drag, *_: dropped.append(
+                bytes(drag.mimeData().data(gui.SOUND_BANK_MIME)).decode().split("\n")) or setattr(
+                    window, "_bank_drop", (dropped[-1], "Zelda"))
+            try:
+                window._drag_bank_rows(rows["Scream.wav"])
+            finally:
+                gui.QDrag.exec = start_drag
+            assert dropped == [[added[2], added[0]]]
+            window._finish_bank_drop()
+            zelda = os.path.join(project, "SoundBank", "Zelda")
+            assert sorted(os.listdir(zelda)) == ["Scream (2).wav", "Scream.wav"]
+            assert window._bank_selected == os.path.join(zelda, "Scream.wav") and source() == window._bank_selected
+            assert [row.isChecked() for row in window._bank_rows] == [False, True] and not window._bank_marked
+
             window.panel_test.click()
             assert window.selected_filename == "Audio_0005_0001.wav" and window.count_label.text() == "1/2 replaced"
             assert window.count_label.isVisibleTo(window) and not window.sound_bank_add.isVisibleTo(window)

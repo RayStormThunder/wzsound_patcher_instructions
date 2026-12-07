@@ -392,8 +392,8 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Add Dropdown<br></div>
                 <div>
                         Adds a dropdown to the Sound Bank so you can keep sound effects together, for example one dropdown
-                        for each character. You will be asked for its name. A dropdown is a folder with that name inside
-                        the "SoundBank" folder of your project.
+                        for each character. You will be asked for its name. To put sound effects in a dropdown, drag
+                        them onto it. A dropdown is a folder with that name inside the "SoundBank" folder of your project.
                 </div>
         """,
 
@@ -401,14 +401,8 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Sound Bank Dropdown<br></div>
                 <div>
                         A dropdown you added to the Sound Bank. Clicking on it will show or hide the sound effects in it.
-                        The number tells you how many sound effects it has.
-                </div>
-        """,
-
-        "sound_bank_group_add": """
-                <div style='font-size:14pt;'>Add Sound Effects<br></div>
-                <div>
-                        Lets you pick any number of sound files to add to this dropdown of the Sound Bank.
+                        The number tells you how many sound effects it has. Drag sound effects of the Sound Bank onto
+                        the dropdown to put them in it.
                 </div>
         """,
 
@@ -424,7 +418,10 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Sound Bank Sound Effect<br></div>
                 <div>
                         One of the sound effects in the Sound Bank of this project. Click it to listen to it. If it is the
-                        one you want, click Replace to use it as the replacement.
+                        one you want, click Replace to use it as the replacement.<br><br>
+                        You can drag it onto a dropdown to put it in that dropdown, or drag it below the dropdowns to
+                        take it out of one. To move several at once, hold Ctrl and click each one, or hold Shift and
+                        click to mark everything from the last one you clicked, then drag any of the marked ones.
                 </div>
         """,
 
