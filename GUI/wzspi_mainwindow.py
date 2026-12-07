@@ -3004,8 +3004,6 @@ class WZSPI_MainWindow(QMainWindow):
                 def move():
                         moved, failed = wp.move_sound_bank_sounds(self._project_dir(), paths, group)
                         errors.extend(failed)
-                        if group:
-                                self._bank_expanded[group] = True       # show where they went
                         return moved
                 self._rearrange_sound_bank(move)
                 if errors:
