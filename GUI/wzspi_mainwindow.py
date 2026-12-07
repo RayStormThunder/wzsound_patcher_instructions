@@ -1908,8 +1908,12 @@ class WZSPI_MainWindow(QMainWindow):
                 if not do_wz and not demo_files:
                         return True  # already reduced
 
-                line1 = ("Reducing HD WZSound and cutscenes (one time)..." if do_wz
-                         else "Reducing HD cutscene (demo) files only...")
+                if do_wz and demo_files:
+                        line1 = "Reducing HD WZSound and cutscenes (one time)..."
+                elif do_wz:
+                        line1 = "Reducing HD WZSound (one time)..."
+                else:
+                        line1 = "Reducing HD cutscene (demo) files only..."
 
                 def render(dialog, done, total):
                         counts = ""
