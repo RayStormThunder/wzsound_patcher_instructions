@@ -1064,13 +1064,21 @@ class SoundBankRow(QPushButton):
         one of them) into or out of a dropdown.
         """
 
-        def __init__(self, path, window):
+        def __init__(self, path, window, used=0):
                 super().__init__(os.path.basename(path))
                 self.path = path
                 self._window = window
                 self._pressed_at = None
                 self.setCheckable(True)
                 self.set_marked(False)
+                if used:
+                        # How many of the project's sounds were replaced with this one.
+                        counter = QLabel(f"Used {used}")
+                        counter.setAttribute(Qt.WA_TransparentForMouseEvents)       # clicks and drags are the row's
+                        inside = QHBoxLayout(self)
+                        inside.setContentsMargins(6, 0, 8, 0)
+                        inside.addStretch(1)
+                        inside.addWidget(counter)
 
         def set_marked(self, marked):
                 style = SOUND_BANK_ROW_STYLE % (f"background-color: {SOUND_BANK_HIGHLIGHT}; " if marked else "")
@@ -2867,9 +2875,16 @@ class WZSPI_MainWindow(QMainWindow):
                 picked = QButtonGroup(container)
                 picked.setExclusive(True)
                 self._bank_rows = []
+                users = wp.sound_bank_users(self._project_dir())
 
                 def sound_row(path):
-                        row = SoundBankRow(path, self)
+                        used_by = users.get(os.path.normcase(path), [])
+                        row = SoundBankRow(path, self, len(used_by))
+                        if used_by:
+                                # Named as in the project's list.
+                                names = [self._row_buttons[filename][0].text() if filename in self._row_buttons else filename
+                                         for filename in used_by]
+                                row.setToolTip("Replaces:\n" + "\n".join(names))
                         self.hook_hover(row, "sound_bank_row_button")
                         row.setChecked(path == self._bank_selected)
                         row.set_marked(path in self._bank_marked)
@@ -3119,6 +3134,12 @@ class WZSPI_MainWindow(QMainWindow):
                         self._load_media(autoplay=False)
                         return
 
+                # Which sound-bank sound it was replaced with, for the sound bank's counters
+                # (none when the sound came from elsewhere).
+                try:
+                        wp.set_sound_bank_use(project_dir, filename, self._bank_selected if self._bank_target else None)
+                except OSError as e:
+                        print(f"[WARN] Could not record the Sound Bank use: {e}")
                 self._leave_sound_bank()        # replaced: back to the project's sounds
                 self._refresh_row_icon(filename)
                 self._update_count_label()

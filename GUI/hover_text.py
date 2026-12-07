@@ -419,6 +419,8 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         One of the sound effects in the Sound Bank of this project. Click it to listen to it. If it is the
                         one you want, click Replace to use it as the replacement.<br><br>
+                        "Used" on the right tells you how many sound effects of your project are currently replaced with
+                        this one. It goes down again when one of them is replaced with something else.<br><br>
                         You can drag it onto a dropdown to put it in that dropdown, or drag it below the dropdowns to
                         take it out of one. To move several at once, hold Ctrl and click each one, or hold Shift and
                         click to mark everything from the last one you clicked, then drag any of the marked ones.

@@ -1037,8 +1037,36 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             assert window.panel_test.text() == "Test" and window.count_label.text() == "1/2 replaced"
             assert window.selected_filename == target and window.radio_modified.isChecked()
 
+            # What was used where is kept, and the sound bank shows how often each sound is used.
+            other = "Audio_0005_0001.wav"
+            uses = lambda: wp.load_sound_bank_uses(project)
+            counters = lambda: {os.path.basename(row.path): [label.text() for label in row.findChildren(gui.QLabel)]
+                                for row in window._bank_rows}
+            assert uses() == {target: "Scream (2).wav"}
+            window.select_sound(other)
+            window.panel_test.click()
+            assert counters() == {"Scream (2).wav": ["Used 1"], "Scream.wav": []}
+            window._select_bank_sound(added[2])
+            window.panel_replace.click()
+            window.panel_test.click()
+            assert uses() == {target: "Scream (2).wav", other: "Scream (2).wav"}
+            assert counters() == {"Scream (2).wav": ["Used 2"], "Scream.wav": []}
+            # Replaced with another sound of the bank: one use moves over.
+            window._select_bank_sound(added[0])
+            window.panel_replace.click()
+            window.panel_test.click()
+            assert counters() == {"Scream (2).wav": ["Used 1"], "Scream.wav": ["Used 1"]}
+            # Replaced with a sound that is not from the bank: that use ends.
+            window.panel_test.click()
+            pick_file = gui.QFileDialog.getOpenFileName
+            gui.QFileDialog.getOpenFileName = staticmethod(lambda *_a, **_k: (scream, ""))
+            try:
+                window.panel_replace.click()
+            finally:
+                gui.QFileDialog.getOpenFileName = pick_file
+            assert uses() == {target: "Scream (2).wav"}
+
             # Back leaves the sound bank without replacing anything.
-            window.select_sound("Audio_0005_0001.wav")
             window.panel_test.click()
             window._select_bank_sound(added[0])
 
@@ -1063,10 +1091,23 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             assert sorted(os.listdir(zelda)) == ["Scream (2).wav", "Scream.wav"]
             assert window._bank_selected == os.path.join(zelda, "Scream.wav") and source() == window._bank_selected
             assert [row.isChecked() for row in window._bank_rows] == [False, True] and not window._bank_marked
+            # The uses follow the sounds into the dropdown, and out again when it is deleted.
+            assert uses() == {target: "Zelda/Scream (2).wav"} and counters()["Scream (2).wav"] == ["Used 1"]
+            window._delete_sound_bank_group("Zelda")
+            assert uses() == {target: "Scream (2).wav"} and counters()["Scream (2).wav"] == ["Used 1"]
 
             window.panel_test.click()
-            assert window.selected_filename == "Audio_0005_0001.wav" and window.count_label.text() == "1/2 replaced"
+            assert window.selected_filename == other and window.count_label.text() == "2/2 replaced"
             assert window.count_label.isVisibleTo(window) and not window.sound_bank_add.isVisibleTo(window)
+
+            # A replacement that is gone no longer counts; one renamed with its sound keeps its use.
+            os.remove(os.path.join(project, wp.MODIFIED_DIR, target))
+            assert wp.sound_bank_users(project) == {}
+            with open(os.path.join(project, wp.MODIFIED_DIR, target), "wb") as f:
+                f.write(wav(3))
+            key = lambda index, audio: {"kind": "wz", "wzprogram_index": index, "rwav_audio_number": audio}
+            wp.carry_replacements("SD", {target: [key(5, 0)]}, {"Audio_0200_0003.wav": [key(200, 3)]}, project)
+            assert uses() == {"Audio_0200_0003.wav": "Scream (2).wav"}
         finally:
             gui.CropDialog.exec = accept_crop
             window.project_state_timer.stop()
