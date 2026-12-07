@@ -458,15 +458,11 @@ def get_hover_descriptions() -> dict[str, str]:
         "convert_submit_demo_button": """
                 <div style='font-size:14pt;'>Submit Demo Folder<br></div>
                 <div>
-                        The "Submit Demo Folder" button in the "Convert Modified" window.
+                        Will create a project adding in the Demo Folder into the project.
                 </div>
         """,
 
         "convert_continue_button": """
-                <div style='font-size:14pt;'>Continue<br></div>
-                <div>
-                        The "Continue" button in the "Convert Modified" window.
-                </div>
         """,
 
         # ----- Window shown after a project's sounds are set up -----
