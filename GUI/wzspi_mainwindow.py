@@ -18,7 +18,7 @@ import subprocess
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy
 from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag
-from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker, QMimeData
+from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPoint, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker, QMimeData
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
 # Try importing ui_form from current directory or GUI folder
@@ -229,6 +229,10 @@ class SuccessDialog(QDialog):
                 if hook_hover:
                         hook_hover(self.ui.pushButton, "success_close_button")
 
+
+# The rows of the sound lists (by their entry of hover_text.py): the arrow keys
+# step through them.
+SOUND_ROW_HOVER_KEYS = {"sound_row_button", "sound_bank_row_button", "browser_sound_row"}
 
 # While the sound bank is shown these inputs do something else, so they
 # describe themselves with another entry of hover_text.py.
@@ -1499,6 +1503,13 @@ class WZSPI_MainWindow(QMainWindow):
                         # What its pages need changes once they are styled and shown.
                         if event.type() in (QEvent.LayoutRequest, QEvent.Show):
                                 source.setMinimumWidth(source.minimumSizeHint().width())
+                elif (event.type() == QEvent.KeyPress and source.property(HOVER_KEY) in SOUND_ROW_HOVER_KEYS
+                                and event.key() in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right)):
+                        # Left to themselves the buttons pick the nearest one by position,
+                        # rows of closed groups included.
+                        if event.key() in (Qt.Key_Up, Qt.Key_Down):
+                                self._step_sound_row(source, 1 if event.key() == Qt.Key_Down else -1)
+                        return True
                 elif event.type() == QEvent.Enter:
                         key = source.property(HOVER_KEY)
                         description = self.hover_descriptions.get(key)
@@ -1511,6 +1522,28 @@ class WZSPI_MainWindow(QMainWindow):
                 return super().eventFilter(source, event)
 
         # ---- Editing the descriptions (local builds only) ----------------------- #
+
+        def _step_sound_row(self, row, step):
+                """Up or Down on a row of a sound list: select the row shown below
+                (``step`` 1) or above it (-1), as a click on it would, and keep it in view."""
+                group = row.group()
+                if group is None:
+                        return
+                shown = sorted((button for button in group.buttons() if button.isVisibleTo(self)),
+                               key=lambda button: button.mapToGlobal(QPoint(0, 0)).y())
+                if row not in shown:
+                        return
+                index = shown.index(row) + step
+                if not 0 <= index < len(shown):
+                        return
+                target = shown[index]
+                target.setFocus()
+                target.click()
+                area = target.parentWidget()
+                while area is not None and not isinstance(area, QScrollArea):
+                        area = area.parentWidget()
+                if area is not None:
+                        area.ensureWidgetVisible(target, 0, 30)
 
         def _enable_description_editing(self):
                 """Let the description box be typed in.

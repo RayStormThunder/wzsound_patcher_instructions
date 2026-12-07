@@ -912,6 +912,68 @@ def test_project_sounds_follow_its_instructions():
         print("PROJECT SOUNDS TESTS PASSED")
 
 
+def test_arrow_keys_step_through_the_rows_shown():
+    """Up and Down select the sound shown above or below, never one in a closed group."""
+    import sys
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication
+    import wzspi_mainwindow as gui
+
+    app = QApplication.instance() or QApplication([])
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0; B at Index 5 audio 1; two sounds in Demo01_01
+        project = os.path.join(root, "Projects", "Pack")
+        files = {
+            os.path.join(root, "Instructions", "First.yaml"): "Index_0005:\n  - 0\n",
+            os.path.join(root, "Instructions", "Second.yaml"): "Index_0005:\n  - 1\n",
+            os.path.join(root, "Instructions", "Third.yaml"): "Demo01_01_0000:\n  - 0\nDemo01_01_0001:\n  - 0\n",
+            os.path.join(project, "instructions.yaml"): "- First\n- Second\n- Third\n",
+            os.path.join(root, "ProgramData", "WZSoundSD", "WZSound.brsar"): "",
+            os.path.join(root, "ProgramData", "demoSD", "Demo01_01.brsar"): "",
+        }
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(text)
+
+        window = gui.WZSPI_MainWindow(root)
+        try:
+            window.audio_output.setVolume(0)
+            window.show()               # rows count as shown only once the window is
+            window._open_project("Pack")
+            app.processEvents()
+            for index, opened in enumerate((True, False, True)):       # the middle group is closed
+                window._groups[index]["header"].setChecked(opened)
+            app.processEvents()
+            first, second, third, fourth = ("Audio_0005_0000.wav", "Audio_0005_0001.wav",
+                                            "Demo01_01_00_0000.wav", "Demo01_01_01_0000.wav")
+            assert list(window._row_buttons) == [first, second, third, fourth]
+
+            def press(key):
+                row = next(button for buttons in window._row_buttons.values() for button in buttons if button.isChecked())
+                app.sendEvent(row, QKeyEvent(QEvent.KeyPress, key, Qt.NoModifier))
+                return window.selected_filename, [name for name, buttons in window._row_buttons.items()
+                                                  if buttons[0].isChecked()]
+
+            window._row_buttons[first][0].click()
+            assert press(Qt.Key_Down) == (third, [third])       # past the closed group
+            assert press(Qt.Key_Down) == (fourth, [fourth])
+            assert press(Qt.Key_Down) == (fourth, [fourth])     # the last one
+            assert press(Qt.Key_Right) == (fourth, [fourth])
+            assert press(Qt.Key_Up) == (third, [third])
+            assert press(Qt.Key_Up) == (first, [first])
+            assert press(Qt.Key_Up) == (first, [first])
+        finally:
+            window.project_state_timer.stop()
+            window.close()
+            app.processEvents()
+        print("ARROW KEYS TESTS PASSED")
+
+
 def test_instruction_sounds_are_extracted_to_folders():
     """Extract Instructions: one folder per instruction, holding exactly its sounds."""
     import wav_project as wp
@@ -1134,5 +1196,6 @@ if __name__ == "__main__":
     test_project_info_after_the_archive()
     test_converted_project_takes_a_free_name()
     test_project_sounds_follow_its_instructions()
+    test_arrow_keys_step_through_the_rows_shown()
     test_instruction_sounds_are_extracted_to_folders()
     test_replacing_with_a_sound_from_the_sound_bank()
