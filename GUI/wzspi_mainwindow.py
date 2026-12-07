@@ -16,7 +16,7 @@ import yaml
 import shutil
 import subprocess
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy
 from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
@@ -1135,6 +1135,16 @@ class WZSPI_MainWindow(QMainWindow):
                         self._enable_description_editing()
 
                 self.update_cutscene_ui_state()
+
+                # The columns share the window's width by their stretch factors (see
+                # ``_apply_settings``).  A layout never makes a column narrower than it
+                # would like to be, so the middle one is told to have no preference; the
+                # event filter keeps it from getting narrower than its contents allow.
+                pages = self.ui.stacked_pages
+                policy = pages.sizePolicy()
+                policy.setHorizontalPolicy(QSizePolicy.Ignored)
+                pages.setSizePolicy(policy)
+                pages.installEventFilter(self)
                 self._apply_settings()
 
                 # Description Text: every input named in hover_text.py describes
@@ -1370,7 +1380,11 @@ class WZSPI_MainWindow(QMainWindow):
                         self.update_project_buttons_state()
 
         def eventFilter(self, source, event):
-                if event.type() == QEvent.Enter:
+                if source is self.ui.stacked_pages:
+                        # What its pages need changes once they are styled and shown.
+                        if event.type() in (QEvent.LayoutRequest, QEvent.Show):
+                                source.setMinimumWidth(source.minimumSizeHint().width())
+                elif event.type() == QEvent.Enter:
                         key = source.property(HOVER_KEY)
                         description = self.hover_descriptions.get(key)
                         if description and not self._keeps_description(key):
@@ -1889,9 +1903,9 @@ class WZSPI_MainWindow(QMainWindow):
         def _apply_settings(self):
                 hidden = self.settings["hide_descriptions"]
                 self.ui.description_text.setVisible(not hidden)
-                # Without the description pane the middle and right columns share
-                # the window equally; beside it the middle one is three times as wide.
-                self.ui.horizontal_2_main_content.setStretch(1, 1 if hidden else 3)
+                # Description, instructions and sounds share the width 1 : 2 : 2 (the
+                # layout's stretch factors); without the description the other two
+                # stay equal.
 
         def open_settings(self):
                 SettingsDialog(self).exec()

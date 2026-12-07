@@ -64,7 +64,7 @@
        </layout>
       </item>
       <item>
-       <layout class="QHBoxLayout" name="horizontal_2_main_content" stretch="0,3,1">
+       <layout class="QHBoxLayout" name="horizontal_2_main_content" stretch="1,2,2">
         <property name="spacing">
          <number>4</number>
         </property>
@@ -72,14 +72,8 @@
          <widget class="QTextBrowser" name="description_text">
           <property name="minimumSize">
            <size>
-            <width>300</width>
+            <width>200</width>
             <height>0</height>
-           </size>
-          </property>
-          <property name="maximumSize">
-           <size>
-            <width>300</width>
-            <height>16777215</height>
            </size>
           </property>
           <property name="readOnly">
@@ -99,7 +93,7 @@
               <item>
                <widget class="QFrame" name="frame_pick">
                 <property name="sizePolicy">
-                 <sizepolicy hsizetype="Minimum" vsizetype="Minimum">
+                 <sizepolicy hsizetype="Preferred" vsizetype="Minimum">
                   <horstretch>0</horstretch>
                   <verstretch>0</verstretch>
                  </sizepolicy>

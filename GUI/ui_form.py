@@ -69,8 +69,7 @@ class Ui_WZSPI_MainWindow(object):
         self.horizontal_2_main_content.setObjectName(u"horizontal_2_main_content")
         self.description_text = QTextBrowser(self.centralwidget)
         self.description_text.setObjectName(u"description_text")
-        self.description_text.setMinimumSize(QSize(300, 0))
-        self.description_text.setMaximumSize(QSize(300, 16777215))
+        self.description_text.setMinimumSize(QSize(200, 0))
         self.description_text.setReadOnly(True)
 
         self.horizontal_2_main_content.addWidget(self.description_text)
@@ -85,7 +84,7 @@ class Ui_WZSPI_MainWindow(object):
         self.vertical_pick.setObjectName(u"vertical_pick")
         self.frame_pick = QFrame(self.page_1_pick_instructions)
         self.frame_pick.setObjectName(u"frame_pick")
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         sizePolicy.setHorizontalStretch(0)
         sizePolicy.setVerticalStretch(0)
         sizePolicy.setHeightForWidth(self.frame_pick.sizePolicy().hasHeightForWidth())
@@ -355,8 +354,9 @@ class Ui_WZSPI_MainWindow(object):
 
         self.horizontal_2_main_content.addLayout(self.vertical_create)
 
-        self.horizontal_2_main_content.setStretch(1, 3)
-        self.horizontal_2_main_content.setStretch(2, 1)
+        self.horizontal_2_main_content.setStretch(0, 1)
+        self.horizontal_2_main_content.setStretch(1, 2)
+        self.horizontal_2_main_content.setStretch(2, 2)
 
         self.vertical_main.addLayout(self.horizontal_2_main_content)
 
