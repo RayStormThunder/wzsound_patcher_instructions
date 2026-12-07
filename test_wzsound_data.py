@@ -984,7 +984,27 @@ def test_replacing_with_a_sound_from_the_sound_bank():
         added, errors = wp.add_to_sound_bank(project, [scream, scream, other_scream, os.path.join(root, "gone.wav")])
         assert [os.path.basename(path) for path in added] == ["Scream.wav", "Scream.wav", "Scream (2).wav"]
         assert len(errors) == 1 and errors[0].startswith("gone.wav")
-        assert wp.sound_bank_files(project) == sorted(set(added), key=lambda path: os.path.basename(path).lower())
+        assert wp.sound_bank_contents(project) == ([added[2], added[0]], [])
+
+        # Dropdowns are subfolders; deleting one moves its sounds out instead of losing them.
+        assert wp.create_sound_bank_group(project, "Zelda") and not wp.create_sound_bank_group(project, "zelda")
+        in_group, _errors = wp.add_to_sound_bank(project, [scream, other_scream], "Zelda")
+        other = os.path.join(root, "pool", "Laugh.wav")
+        with open(other, "wb") as f:
+            f.write(wav(4))
+        in_group += wp.add_to_sound_bank(project, [other], "Zelda")[0]
+        assert [os.path.relpath(path, project) for path in in_group] == [
+            os.path.join("SoundBank", "Zelda", name) for name in ("Scream.wav", "Scream (2).wav", "Laugh.wav")]
+        with open(in_group[1], "wb") as f:
+            f.write(wav(5))         # now a different sound than the "Scream (2).wav" outside the dropdown
+        assert wp.sound_bank_contents(project)[1] == [("Zelda", [in_group[2], in_group[1], in_group[0]])]
+        moved = wp.delete_sound_bank_group(project, "Zelda")
+        bank = os.path.join(project, "SoundBank")
+        assert moved == {in_group[0]: added[0], in_group[1]: os.path.join(bank, "Scream (2) (2).wav"),
+                         in_group[2]: os.path.join(bank, "Laugh.wav")}, moved
+        assert sorted(os.listdir(bank)) == ["Laugh.wav", "Scream (2) (2).wav", "Scream (2).wav", "Scream.wav"]
+        for name in ("Laugh.wav", "Scream (2) (2).wav"):
+            os.remove(os.path.join(bank, name))
 
         window = gui.WZSPI_MainWindow(root)
         accept_crop = gui.CropDialog.exec

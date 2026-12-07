@@ -682,39 +682,89 @@ def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_fol
     return manifest
 
 
-def sound_bank_files(project_dir):
-    """The sound files in a project's sound bank, by name."""
+def _sound_bank_folder(project_dir, group=None):
     folder = os.path.join(project_dir, SOUND_BANK_DIR)
-    try:
-        names = sorted(os.listdir(folder), key=str.lower)
-    except OSError:
-        return []
-    return [path for path in (os.path.join(folder, name) for name in names) if os.path.isfile(path)]
+    return os.path.join(folder, group) if group else folder
 
 
-def add_to_sound_bank(project_dir, paths):
-    """Copy sound files into a project's sound bank, keeping their names.
+def sound_bank_contents(project_dir):
+    """A project's sound bank as ``(sounds, groups)``, everything by name.
+
+    ``sounds`` are the files directly in its folder; ``groups`` is ``[(name,
+    [files])]`` for its subfolders, which the list shows as dropdowns.
+    """
+    def listed(folder):
+        try:
+            names = sorted(os.listdir(folder), key=str.lower)
+        except OSError:
+            return []
+        return [os.path.join(folder, name) for name in names]
+
+    entries = listed(_sound_bank_folder(project_dir))
+    groups = [(os.path.basename(path), [file for file in listed(path) if os.path.isfile(file)])
+              for path in entries if os.path.isdir(path)]
+    return [path for path in entries if os.path.isfile(path)], groups
+
+
+def create_sound_bank_group(project_dir, name):
+    """Make the dropdown ``name`` in a project's sound bank; returns whether
+    it is new."""
+    folder = _sound_bank_folder(project_dir, name)
+    if os.path.exists(folder):
+        return False
+    os.makedirs(folder)
+    return True
+
+
+def _free_name(folder, name):
+    """``name``, or ``name`` with a number after it, that nothing in ``folder`` has."""
+    base, extension = os.path.splitext(name)
+    number = 1
+    while os.path.exists(os.path.join(folder, name)):
+        number += 1
+        name = f"{base} ({number}){extension}"
+    return name
+
+
+def delete_sound_bank_group(project_dir, name):
+    """Remove the dropdown ``name`` from a project's sound bank.  The sounds in
+    it are kept: they move out into the sound bank's own folder (one whose
+    name is taken there gets a number after it, unless it is the same sound).
+
+    Returns ``{where a sound was: where it is now}``.
+    """
+    folder = _sound_bank_folder(project_dir, name)
+    main = _sound_bank_folder(project_dir)
+    moved = {}
+    for entry in sorted(os.listdir(folder), key=str.lower):
+        source, target = os.path.join(folder, entry), os.path.join(main, entry)
+        if os.path.isfile(source) and os.path.isfile(target) and filecmp.cmp(source, target, shallow=False):
+            os.remove(source)       # the sound bank has this sound already
+        else:
+            target = os.path.join(main, _free_name(main, entry))
+            shutil.move(source, target)
+        moved[source] = target
+    os.rmdir(folder)
+    return moved
+
+
+def add_to_sound_bank(project_dir, paths, group=None):
+    """Copy sound files into a project's sound bank (into its dropdown
+    ``group``, if given), keeping their names.
 
     A file that is already there is not copied again; one that has the name of
     a different sound there gets a number after its name.  Returns ``([where
     each file is in the bank], [what could not be copied])``.
     """
-    folder = os.path.join(project_dir, SOUND_BANK_DIR)
+    folder = _sound_bank_folder(project_dir, group)
     os.makedirs(folder, exist_ok=True)
     added, errors = [], []
     for path in paths:
-        base, extension = os.path.splitext(os.path.basename(path))
-        name, number = base + extension, 1
         try:
-            while True:
-                target = os.path.join(folder, name)
-                if not os.path.exists(target):
-                    shutil.copyfile(path, target)
-                    break
-                if filecmp.cmp(path, target, shallow=False):
-                    break
-                number += 1
-                name = f"{base} ({number}){extension}"
+            target = os.path.join(folder, os.path.basename(path))
+            if not (os.path.isfile(target) and filecmp.cmp(path, target, shallow=False)):
+                target = os.path.join(folder, _free_name(folder, os.path.basename(path)))
+                shutil.copyfile(path, target)
             added.append(target)
         except OSError as error:
             errors.append(f"{os.path.basename(path)}: {error}")

@@ -2355,10 +2355,18 @@ class WZSPI_MainWindow(QMainWindow):
                 # sounds while a replacement is tried out (see ``_enter_sound_bank``).
                 self._bank_target = None        # the project sound being replaced, while the sound bank is shown
                 self._bank_selected = None      # the sound-bank file picked to replace it
+                self._bank_expanded = {}        # dropdown name -> whether it is open
                 self.sound_bank_add = QPushButton("Add Sound Effects to Sound Bank")
-                self.sound_bank_add.clicked.connect(self._add_to_sound_bank)
-                self.sound_bank_add.hide()
-                self.ui.verticalLayout_2.insertWidget(1, self.sound_bank_add)
+                self.sound_bank_add.clicked.connect(lambda: self._add_to_sound_bank())
+                self.sound_bank_add_group = QPushButton("Add Dropdown")
+                self.sound_bank_add_group.clicked.connect(self._add_sound_bank_group)
+                self.sound_bank_bar = QWidget()
+                bar = QHBoxLayout(self.sound_bank_bar)
+                bar.setContentsMargins(0, 0, 0, 0)
+                bar.addWidget(self.sound_bank_add, 1)
+                bar.addWidget(self.sound_bank_add_group)
+                self.sound_bank_bar.hide()
+                self.ui.verticalLayout_2.insertWidget(1, self.sound_bank_bar)
                 self.sound_bank_list = QScrollArea()
                 self.sound_bank_list.setWidgetResizable(True)
                 self.sound_bank_list.hide()
@@ -2420,7 +2428,7 @@ class WZSPI_MainWindow(QMainWindow):
                 vbox.addLayout(row2)
 
                 for name in ("radio_original", "radio_modified", "panel_test", "panel_replace",
-                             "btn_play_pause", "seek_slider", "sound_bank_add"):
+                             "btn_play_pause", "seek_slider", "sound_bank_add", "sound_bank_add_group"):
                         self.hook_hover(getattr(self, name), name)
 
                 self.player_panel = panel
@@ -2708,7 +2716,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._bank_selected = None
                 self.count_label.setVisible(not shown)
                 self.ui.sound_effects_edit.setVisible(not shown)
-                self.sound_bank_add.setVisible(shown)
+                self.sound_bank_bar.setVisible(shown)
                 self.sound_bank_list.setVisible(shown)
                 self.panel_test.setText("Back" if shown else "Test")
                 for name, bank_key in SOUND_BANK_HOVER_KEYS.items():
@@ -2746,24 +2754,31 @@ class WZSPI_MainWindow(QMainWindow):
                 self._source = source
 
         def _populate_sound_bank(self):
-                """List the sounds of the project's sound bank, each by its file name."""
+                """List the project's sound bank: its dropdowns (the subfolders of its
+                folder) and then the sounds outside them, each sound by its file name."""
                 container = QWidget()
                 layout = QVBoxLayout(container)
                 layout.setContentsMargins(4, 4, 4, 4)
                 layout.setSpacing(1)
-                group = QButtonGroup(container)
-                group.setExclusive(True)
-                files = wp.sound_bank_files(self._project_dir())
-                for path in files:
+                picked = QButtonGroup(container)
+                picked.setExclusive(True)
+
+                def sound_row(path):
                         button = QPushButton(os.path.basename(path))
                         self.hook_hover(button, "sound_bank_row_button")
                         button.setCheckable(True)
                         button.setChecked(path == self._bank_selected)
                         button.setStyleSheet("QPushButton { text-align: left; padding: 3px 6px; }")
                         button.clicked.connect(lambda _=False, chosen=path: self._select_bank_sound(chosen))
-                        group.addButton(button)
-                        layout.addWidget(button)
-                if not files:
+                        picked.addButton(button)
+                        return button
+
+                sounds, groups = wp.sound_bank_contents(self._project_dir())
+                for name, files in groups:
+                        self._add_sound_bank_dropdown(layout, name, [sound_row(path) for path in files])
+                for path in sounds:
+                        layout.addWidget(sound_row(path))
+                if not sounds and not groups:
                         empty = QLabel("The Sound Bank is empty.\nAdd sound effects to it to listen to them here.")
                         empty.setAlignment(Qt.AlignCenter)
                         empty.setWordWrap(True)
@@ -2771,18 +2786,111 @@ class WZSPI_MainWindow(QMainWindow):
                 layout.addStretch(1)
                 self.sound_bank_list.setWidget(container)       # the list shown before is deleted
 
+        def _add_sound_bank_dropdown(self, layout, name, rows):
+                """One dropdown of the sound bank: its header, the buttons to add sounds
+                to it and to delete it, and the sounds in it."""
+                expanded = self._bank_expanded.setdefault(name, self.settings["start_expanded"])
+                header = QPushButton()
+                self.hook_hover(header, "sound_bank_group_header")
+                header.setCheckable(True)
+                header.setChecked(expanded)
+                header.setStyleSheet(
+                        "QPushButton { text-align: left; padding: 4px 6px; font-weight: bold; "
+                        "background-color: #2a2a2a; border: none; }"
+                )
+                add_button = QPushButton("Add Sound Effects")
+                self.hook_hover(add_button, "sound_bank_group_add")
+                add_button.clicked.connect(lambda: self._add_to_sound_bank(name))
+                delete_button = QPushButton("Delete")
+                self.hook_hover(delete_button, "sound_bank_group_delete")
+                delete_button.clicked.connect(lambda: self._delete_sound_bank_group(name))
+                top = QHBoxLayout()
+                top.setSpacing(2)
+                top.addWidget(header, 1)
+                top.addWidget(add_button)
+                top.addWidget(delete_button)
+
+                box = QWidget()
+                box.setVisible(expanded)
+                vbox = QVBoxLayout(box)
+                vbox.setContentsMargins(14, 0, 0, 4)
+                vbox.setSpacing(1)
+                for row in rows:
+                        vbox.addWidget(row)
+
+                def show(opened):
+                        self._bank_expanded[name] = opened
+                        box.setVisible(opened)
+                        arrow = "\u25BC" if opened else "\u25B6"
+                        header.setText(f"{arrow} {name} - {len(rows)}")
+                header.toggled.connect(show)
+                show(expanded)
+
+                layout.addLayout(top)
+                layout.addWidget(box)
+
+        def _add_sound_bank_group(self):
+                name, ok = QInputDialog.getText(self, "Add Dropdown", "Enter a name for the dropdown:")
+                name = name.strip()
+                if not ok or not name:
+                        return
+                if not is_valid_filename(name):
+                        QMessageBox.critical(self, "Invalid Name",
+                                "Dropdown name may only contain letters, numbers, spaces, underscores (_), and dashes (-).")
+                        return
+                try:
+                        created = wp.create_sound_bank_group(self._project_dir(), name)
+                except OSError as error:
+                        QMessageBox.critical(self, "Error", f"Failed to add the dropdown:\n{error}")
+                        return
+                if not created:
+                        QMessageBox.warning(self, "Name In Use", "The Sound Bank already has a dropdown with that name.")
+                        return
+                self._bank_expanded[name] = True
+                self._populate_sound_bank()
+
+        def _delete_sound_bank_group(self, name):
+                """Delete a dropdown of the sound bank.  Its sounds are not lost: they
+                move out of it, to the sounds outside the dropdowns."""
+                picked = self._bank_selected
+                folder = os.path.join(self._project_dir(), wp.SOUND_BANK_DIR, name)
+                inside = bool(picked) and os.path.dirname(picked) == folder
+                if inside:
+                        # The sound picked is in it: let go of its file so it can move.
+                        self.media_player.stop()
+                        self.media_player.setSource(QUrl())
+                try:
+                        moved = wp.delete_sound_bank_group(self._project_dir(), name)
+                except OSError as error:
+                        QMessageBox.critical(self, "Error", f"Failed to delete the dropdown:\n{error}")
+                        moved = {}
+                else:
+                        self._bank_expanded.pop(name, None)
+                if inside:
+                        self._bank_selected = moved.get(picked, picked)     # still picked, where it is now
+                        if not os.path.isfile(self._bank_selected):
+                                self._bank_selected = None
+                                self.panel_replace.setEnabled(False)
+                        self._load_media(autoplay=False)
+                self._populate_sound_bank()
+
         def _select_bank_sound(self, path):
                 self._bank_selected = path
                 self._set_bank_source("modified")
                 self.panel_replace.setEnabled(True)
                 self._load_media(autoplay=self.settings["auto_play_on_click"])
 
-        def _add_to_sound_bank(self):
+        def _add_to_sound_bank(self, group=None):
+                """Ask for sound files and add them to the sound bank, into its dropdown
+                ``group`` if one is given."""
+                where = f"the dropdown \"{group}\"" if group else "the Sound Bank"
                 paths, _ = QFileDialog.getOpenFileNames(
-                        self, "Select sound effects to add to the Sound Bank", "", SOUND_FILE_FILTER)
+                        self, f"Select sound effects to add to {where}", "", SOUND_FILE_FILTER)
                 if not paths:
                         return
-                _added, errors = wp.add_to_sound_bank(self._project_dir(), paths)
+                _added, errors = wp.add_to_sound_bank(self._project_dir(), paths, group)
+                if group:
+                        self._bank_expanded[group] = True       # show what was added
                 self._populate_sound_bank()
                 if errors:
                         shown = "\n".join(errors[:10]) + (f"\n... and {len(errors) - 10} more" if len(errors) > 10 else "")

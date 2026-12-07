@@ -383,7 +383,40 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         Lets you pick any number of sound files to add to the Sound Bank of this project. They are copied
                         into the "SoundBank" folder inside your project folder, and every sound effect in that folder is
-                        listed here by its file name. Many types of audio files are accepted.
+                        listed here by its file name. Sound effects added with this button are listed below the
+                        dropdowns. Many types of audio files are accepted.
+                </div>
+        """,
+
+        "sound_bank_add_group": """
+                <div style='font-size:14pt;'>Add Dropdown<br></div>
+                <div>
+                        Adds a dropdown to the Sound Bank so you can keep sound effects together, for example one dropdown
+                        for each character. You will be asked for its name. A dropdown is a folder with that name inside
+                        the "SoundBank" folder of your project.
+                </div>
+        """,
+
+        "sound_bank_group_header": """
+                <div style='font-size:14pt;'>Sound Bank Dropdown<br></div>
+                <div>
+                        A dropdown you added to the Sound Bank. Clicking on it will show or hide the sound effects in it.
+                        The number tells you how many sound effects it has.
+                </div>
+        """,
+
+        "sound_bank_group_add": """
+                <div style='font-size:14pt;'>Add Sound Effects<br></div>
+                <div>
+                        Lets you pick any number of sound files to add to this dropdown of the Sound Bank.
+                </div>
+        """,
+
+        "sound_bank_group_delete": """
+                <div style='font-size:14pt;'>Delete<br></div>
+                <div>
+                        Deletes this dropdown. The sound effects in it are not deleted: they are moved out of the dropdown
+                        and listed below the dropdowns.
                 </div>
         """,
 
