@@ -1841,12 +1841,9 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.combo_allow_cutscene.blockSignals(False)
                 self.update_cutscene_ui_state()
 
-                if self.ui.list_project.count() and not os.path.isfile(
-                                os.path.join(self._project_dir(), wd.MANIFEST_NAME)):
-                        self._update_project_sounds()       # a project whose sounds were never worked out
-                else:
-                        self.populate_sound_rows()
-                self.update_project_buttons_state()
+                # Worked out again each time: the instructions may have changed since
+                # the project was last open.
+                self._update_project_sounds()
 
         # ---- Settings ---------------------------------------------------------- #
 
@@ -2216,28 +2213,31 @@ class WZSPI_MainWindow(QMainWindow):
                 # Show the new or changed instructions in the lists and the sound groups.
                 if self.project_name:
                         self.setup_project()
-                        saved = os.path.splitext(os.path.basename(self._instruction_path))[0].replace("_", " ").title()
-                        in_project = [self.ui.list_project.item(i).text() for i in range(self.ui.list_project.count())]
-                        if saved in in_project:
-                                self._update_project_sounds()       # the project's sounds may have changed
-                        else:
-                                self.populate_sound_rows()
+                        self._update_project_sounds()       # the project's sounds may have changed
 
         def _update_project_sounds(self):
                 """Work out which sounds the project's instructions select, and list them.
 
-                Done whenever that may have changed: an instruction moved in or out of
-                the project or edited, or cutscenes allowed or not.  Nothing is extracted:
-                the sounds are played from the Indexes and Demo folders.
+                Done whenever that may have changed: the project is opened, an instruction
+                is moved in or out of it or edited, or cutscenes are allowed or not.
+                Nothing is extracted: the sounds are played from the Indexes and Demo folders.
                 """
                 project_dir = self._project_dir()
                 version = "SD" if self._has_wzsound("SD") else "HD"
-                instructions = ie.merged_instructions(
-                        self.working_directory, ie.project_instruction_names(self.working_directory, self.project_name),
-                        self.read_cutscenes_flag(project_dir))
+                try:
+                        instructions = ie.merged_instructions(
+                                self.working_directory, ie.project_instruction_names(self.working_directory, self.project_name),
+                                self.read_cutscenes_flag(project_dir))
+                except Exception as error:
+                        QMessageBox.warning(self, "Instructions Not Read",
+                                f"The project's instructions could not be read:\n{error}")
+                        self.populate_sound_rows()
+                        self.update_project_buttons_state()
+                        return
                 previous = wd.load_manifest(project_dir)
                 manifest = wp.select_sounds(version, instructions, self.working_directory)
-                wd.save_manifest(project_dir, manifest)
+                if manifest != previous:
+                        wd.save_manifest(project_dir, manifest)
                 # Sounds already replaced stay replaced, whatever name they come back under.
                 wp.carry_replacements(version, previous, manifest, project_dir)
                 self._write_project_version(project_dir, version)
@@ -2407,11 +2407,18 @@ class WZSPI_MainWindow(QMainWindow):
 
                 version = self._project_version()
                 self._modified_dir = modified_dir
+
+                groups = self._compute_instruction_groups(manifest, version)
+                # A sound no instruction of the project selects is not part of the
+                # project (an instruction file changed under it): it is dropped.
+                selected = {filename for _name, filenames in groups for filename in filenames}
+                if len(selected) != len(manifest):
+                        manifest = {filename: keys for filename, keys in manifest.items() if filename in selected}
+                        wd.save_manifest(project_dir, manifest)
                 self._manifest = manifest
 
                 meta_rows = {r["filename"]: r for r in wp.rows(manifest, version)}
 
-                groups = self._compute_instruction_groups(manifest, version)
                 # Each sound belongs to only the FIRST group (by list order) that
                 # selects it; later groups don't repeat it, and groups that end up
                 # empty get no dropdown.
@@ -2422,10 +2429,6 @@ class WZSPI_MainWindow(QMainWindow):
                                 continue
                         grouped.update(unique)
                         self._add_sound_group(layout, name, unique, meta_rows)
-
-                leftover = [f for f in sorted(manifest) if f not in grouped]
-                if leftover:
-                        self._add_sound_group(layout, "Other", leftover, meta_rows)
 
                 layout.addStretch(1)
                 self._update_count_label()

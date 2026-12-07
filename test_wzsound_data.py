@@ -857,6 +857,61 @@ def test_converted_project_takes_a_free_name():
         print("FREE PROJECT NAME TESTS PASSED")
 
 
+def test_project_sounds_follow_its_instructions():
+    """A sound no instruction of the project selects any more leaves the project:
+    the list never has a group for sounds without an instruction."""
+    import json
+    import sys
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    from PySide6.QtWidgets import QApplication
+    import wzspi_mainwindow as gui
+
+    app = QApplication.instance() or QApplication([])
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0; B at Index 5 audio 1
+        instruction = os.path.join(root, "Instructions", "Mine.yaml")
+        project = os.path.join(root, "Projects", "Pack")
+        uploaded = os.path.join(root, "ProgramData", "WZSoundSD", "WZSound.brsar")
+        for path in (instruction, uploaded, os.path.join(project, "instructions.yaml")):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(uploaded, "wb").close()
+        with open(os.path.join(project, "instructions.yaml"), "w") as f:
+            f.write("- Mine\n")
+
+        def select(numbers):
+            with open(instruction, "w") as f:
+                f.write(f"Index_0005:\n  - {numbers}\n")
+
+        # The manifest was made when the instruction still selected both sounds.
+        key = lambda audio: {"kind": "wz", "wzprogram_index": 5, "rwav_audio_number": audio}
+        wd.save_manifest(project, {"Audio_0005_0000.wav": [key(0)], "Audio_0005_0001.wav": [key(1)]})
+        select("1")
+
+        window = gui.WZSPI_MainWindow(root)
+        try:
+            window._open_project("Pack")
+            groups = lambda: [(group["name"], group["filenames"]) for group in window._groups]
+            assert groups() == [("Mine", ["Audio_0005_0001.wav"])], groups()
+            with open(os.path.join(project, wd.MANIFEST_NAME)) as f:
+                assert list(json.load(f)) == ["Audio_0005_0001.wav"]
+
+            # Changed while the project is open and the list drawn again as it is.
+            select("0")
+            window.populate_sound_rows()
+            assert groups() == [] and wd.load_manifest(project) == {}
+
+            # Opening the project works its sounds out again.
+            window._open_project("Pack")
+            assert groups() == [("Mine", ["Audio_0005_0000.wav"])], groups()
+        finally:
+            window.project_state_timer.stop()
+            window.close()
+            app.processEvents()
+        print("PROJECT SOUNDS TESTS PASSED")
+
+
 if __name__ == "__main__":
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
@@ -873,3 +928,4 @@ if __name__ == "__main__":
     test_uploads_are_checked_sound_by_sound()
     test_project_info_after_the_archive()
     test_converted_project_takes_a_free_name()
+    test_project_sounds_follow_its_instructions()
