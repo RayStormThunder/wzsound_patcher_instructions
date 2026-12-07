@@ -1056,6 +1056,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.button_create_instructions.clicked.connect(self.create_instructions)
                 self.ui.button_edit_instructions.clicked.connect(self.edit_instructions)
                 self.ui.button_explore_sounds.clicked.connect(self.explore_sounds)
+                self.ui.button_extract_instructions.clicked.connect(self.extract_instructions)
                 self.ui.button_move.clicked.connect(self.move)
                 self.ui.button_cancel_changes.clicked.connect(self.cancel_changes)
                 self.ui.button_back.clicked.connect(self.cancel_changes)
@@ -2149,6 +2150,55 @@ class WZSPI_MainWindow(QMainWindow):
         def explore_sounds(self):
                 self._open_sound_browser("Exploring Sounds")
 
+        def extract_instructions(self):
+                """Put the sounds of every instruction file into ``Instructions/Sounds/<name>``."""
+                files = ie.instruction_files(self.working_directory)
+                if not files:
+                        QMessageBox.information(self, "No Instructions", "There are no instruction files to extract yet.")
+                        return
+                version = "SD" if self._has_wzsound("SD") else "HD"
+
+                def extract(run):
+                        instructions, unreadable = {}, []
+                        for _display, path in files:
+                                name = os.path.splitext(os.path.basename(path))[0]
+                                try:
+                                        instructions[name] = ie.merged_instructions(self.working_directory, [name], True)
+                                except Exception as error:
+                                        unreadable.append(f"{name}: {error}")
+                        summary = wp.extract_instruction_sounds(
+                                self.working_directory, version, instructions, progress_cb=run.update, cancel=run.cancel)
+                        return summary, len(instructions), unreadable
+
+                try:
+                        (summary, count, unreadable), cancelled = self._run_task(
+                                "Extracting Instructions", "Extracting the sounds of every instruction...", extract)
+                except OSError as error:
+                        QMessageBox.critical(self, "Error", f"Failed to extract the instructions:\n{error}")
+                        return
+                if cancelled:
+                        return
+
+                folder = os.path.join(self.working_directory, wp.INSTRUCTION_SOUNDS_DIR)
+                text = f"Extracted {summary['sounds']} sound(s) of {count} instruction(s) to:\n{folder}"
+                for title, items in (("These sounds could not be extracted", summary["missing"]),
+                                     ("These instructions could not be read", unreadable)):
+                        if items:
+                                text += f"\n\n{title}:\n" + "\n".join(items[:10])
+                                if len(items) > 10:
+                                        text += f"\n... and {len(items) - 10} more"
+                msg_box = QMessageBox(self)
+                msg_box.setIcon(QMessageBox.Warning if summary["missing"] or unreadable else QMessageBox.Information)
+                msg_box.setWindowTitle("Instructions Extracted")
+                msg_box.setText(text)
+                open_button = msg_box.addButton("Open Sounds Location", QMessageBox.AcceptRole)
+                close_button = msg_box.addButton("Close", QMessageBox.RejectRole)
+                self.hook_hover(open_button, "extract_instructions_done_open_button")
+                self.hook_hover(close_button, "extract_instructions_done_close_button")
+                msg_box.exec()
+                if msg_box.clickedButton() == open_button:
+                        self._open_folder(folder)
+
         def _open_sound_browser(self, title, instruction=None, path=None):
                 """Show the sound list page: with an instruction to edit, or just to listen."""
                 self._instruction_path = path
@@ -2738,8 +2788,9 @@ class WZSPI_MainWindow(QMainWindow):
         def update_project_buttons_state(self):
                 has_sd, has_hd = self._has_wzsound("SD"), self._has_wzsound("HD")
 
-                # Projects need at least one uploaded WZSound.
-                for button in (self.ui.button_create_project, self.ui.button_load_project, self.ui.button_convert_project):
+                # Projects need at least one uploaded WZSound, and so do the sounds to extract.
+                for button in (self.ui.button_create_project, self.ui.button_load_project, self.ui.button_convert_project,
+                               self.ui.button_extract_instructions):
                         button.setEnabled(has_sd or has_hd)
 
                 has_replacements = sd_patched = hd_patched = False

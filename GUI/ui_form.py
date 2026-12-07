@@ -111,6 +111,11 @@ class Ui_WZSPI_MainWindow(object):
 
         self.horizontal_instructions_buttons.addWidget(self.button_explore_sounds)
 
+        self.button_extract_instructions = QPushButton(self.frame_pick)
+        self.button_extract_instructions.setObjectName(u"button_extract_instructions")
+
+        self.horizontal_instructions_buttons.addWidget(self.button_extract_instructions)
+
 
         self.verticalLayout_6.addLayout(self.horizontal_instructions_buttons)
 
@@ -383,6 +388,7 @@ class Ui_WZSPI_MainWindow(object):
         self.button_create_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create Instructions", None))
         self.button_edit_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Edit Instructions", None))
         self.button_explore_sounds.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Explore Sounds", None))
+        self.button_extract_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Extract Instructions", None))
         self.label_options.setText(QCoreApplication.translate("WZSPI_MainWindow", u"All Options", None))
         self.button_move.setText(QCoreApplication.translate("WZSPI_MainWindow", u"<-Move->", None))
         self.label_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"NO PROJECT LOADED", None))

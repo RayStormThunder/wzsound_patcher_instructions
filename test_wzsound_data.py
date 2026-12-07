@@ -912,6 +912,34 @@ def test_project_sounds_follow_its_instructions():
         print("PROJECT SOUNDS TESTS PASSED")
 
 
+def test_instruction_sounds_are_extracted_to_folders():
+    """Extract Instructions: one folder per instruction, holding exactly its sounds."""
+    import wav_project as wp
+
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0 with a copy at Index 200 audio 3; B at Index 5 audio 1
+        index = os.path.join(root, "Indexes", "Index_0005")
+        os.makedirs(index)
+        with open(os.path.join(index, "Audio_0000.wav"), "wb") as f:
+            f.write(b"sound A")                 # B's WAV is gone and no game file is uploaded to decode it from
+
+        folder = os.path.join(root, "Instructions", "Sounds")
+        os.makedirs(os.path.join(folder, "Mine"))
+        for name in ("Audio_0009_0009.wav", "notes.txt"):
+            with open(os.path.join(folder, "Mine", name), "wb") as f:
+                f.write(b"old")
+
+        summary = wp.extract_instruction_sounds(
+            root, "SD", {"Mine": {"Index_0200": ["3"], "Index_0005": ["1"]}, "Empty": {"Index_0777": ["All"]}})
+        assert summary == {"sounds": 1, "missing": ["Mine/Audio_0005_0001.wav"]}, summary
+        # Named as in a project, the sound no longer selected removed, other files left alone.
+        assert sorted(os.listdir(os.path.join(folder, "Mine"))) == ["Audio_0200_0003.wav", "notes.txt"]
+        with open(os.path.join(folder, "Mine", "Audio_0200_0003.wav"), "rb") as f:
+            assert f.read() == b"sound A"
+        assert os.listdir(folder) == ["Mine"]       # no folder for an instruction without sounds
+        print("EXTRACT INSTRUCTIONS TESTS PASSED")
+
+
 if __name__ == "__main__":
     test_hash_convert()
     test_hd_numbering_and_hd_only_sounds()
@@ -929,3 +957,4 @@ if __name__ == "__main__":
     test_project_info_after_the_archive()
     test_converted_project_takes_a_free_name()
     test_project_sounds_follow_its_instructions()
+    test_instruction_sounds_are_extracted_to_folders()

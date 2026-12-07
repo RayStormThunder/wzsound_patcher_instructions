@@ -116,6 +116,28 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "button_extract_instructions": """
+                <div style='font-size:14pt;'>Extract Instructions<br></div>
+                <div>
+                        Extracts the original sound effects of every Instruction file as WAV files. Each Instruction gets
+                        its own folder inside "Instructions/Sounds", named after the Instruction. This lets you listen to
+                        or edit the sound effects of an Instruction outside of this program. The WAV files have the same
+                        names they have in a project. Extracting again updates the folders: sound effects an Instruction
+                        no longer includes are removed from its folder. You need to upload a WZSound first.
+                </div>
+        """,
+
+        # ----- Window shown after "Extract Instructions" finishes -----
+        "extract_instructions_done_open_button": """
+                <div style='font-size:14pt;'>Open Sounds Location<br></div>
+                <div>
+                        Opens the "Instructions/Sounds" folder, which has one folder of WAV files for each Instruction.
+                </div>
+        """,
+
+        "extract_instructions_done_close_button": """
+        """,
+
         # ----- "Edit Instructions" window (pick which instructions to edit) -----
         "picker_instruction_list": """
                 <div style='font-size:14pt;'>List of Instructions<br></div>

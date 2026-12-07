@@ -32,6 +32,8 @@ INDEX_DIR = "Indexes"
 INDEX_HD_SUBDIR = "Index_HD"
 DEMO_DIR = "Demo"
 PROGRAMDATA_DIR = "ProgramData"
+# Where "Extract Instructions" puts the sounds of each instruction.
+INSTRUCTION_SOUNDS_DIR = os.path.join("Instructions", "Sounds")
 
 
 def wzsound_source_path(working_directory, version):
@@ -539,6 +541,47 @@ def extract_original_wav(working_directory, version, keys):
                     handle.write(wav_bytes)
                 return path
     return None
+
+
+def extract_instruction_sounds(working_directory, version, instructions, progress_cb=None, cancel=None):
+    """Put the original WAV of every sound each instruction selects into
+    ``Instructions/Sounds/<name>``.
+
+    ``instructions`` is ``{folder name: merged instruction dict}``.  The WAVs
+    are named as in a project (so one can be edited and used as a replacement)
+    and copied from the ``Indexes`` and ``Demo`` folders; a folder ends up
+    holding exactly its instruction's sounds, so WAVs of sounds it no longer
+    selects are removed.
+
+    Returns ``{"sounds": how many were written, "missing": [those that could
+    not be]}``.
+    """
+    out_root = os.path.join(working_directory, INSTRUCTION_SOUNDS_DIR)
+    selected = {name: select_sounds(version, merged, working_directory) for name, merged in instructions.items()}
+    total = sum(map(len, selected.values())) or 1
+    summary = {"sounds": 0, "missing": []}
+    done = 0
+    for name, manifest in selected.items():
+        folder = os.path.join(out_root, name)
+        if manifest:
+            os.makedirs(folder, exist_ok=True)
+        if os.path.isdir(folder):
+            for old in os.listdir(folder):
+                if old.lower().endswith(".wav") and old not in manifest:
+                    os.remove(os.path.join(folder, old))
+        for filename, keys in manifest.items():
+            if cancel and cancel.get("cancelled"):
+                return summary
+            source = extract_original_wav(working_directory, version, keys)
+            if source and os.path.isfile(source):
+                shutil.copyfile(source, os.path.join(folder, filename))
+                summary["sounds"] += 1
+            else:
+                summary["missing"].append(f"{name}/{filename}")
+            done += 1
+            if progress_cb:
+                progress_cb(done, total, filename)
+    return summary
 
 
 def extract_sound_wavs(version, instructions, wzsound_path, demo_dir, output_folder,

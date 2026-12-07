@@ -63,7 +63,8 @@ def check_or_create_version_txt() -> tuple[bool, str]:
 
 def backup_instructions(old_version_for_backup: str) -> None:
 	"""
-	COPIES existing Instructions/* (except Instructions/Backup) into:
+	COPIES existing Instructions/* (except Instructions/Backup and the extracted
+	sounds in Instructions/Sounds) into:
 	Instructions/Backup/<old_version_for_backup>/
 	Leaves the originals in place.
 	"""
@@ -76,7 +77,7 @@ def backup_instructions(old_version_for_backup: str) -> None:
 	os.makedirs(version_backup_dir, exist_ok=True)
 
 	for name in os.listdir(instructions_dir):
-		if name == "Backup":
+		if name in ("Backup", "Sounds"):
 			continue
 
 		src = os.path.join(instructions_dir, name)

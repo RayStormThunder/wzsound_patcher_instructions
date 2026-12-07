@@ -23,6 +23,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
             * An uploaded WZSound or cutscene folder is checked first: every sound in it is hashed and compared with the hash the `Data` tables hold for that version (SD files against the SD hashes, HD files against the HD ones). Files of the other version are refused as a version mismatch; if only some sounds differ you are warned and can use the files anyway or cancel. A file whose sounds have been moved or resized (already patched, or size-reduced) cannot be used.
         3. A sound that exists in several places is listed once; ticking it is enough, because patching replaces every copy.
     c. Instruction files can be created and shared with others.
+    d. "Extract Instructions" writes the original sounds of every instruction file as WAVs to `Instructions/Sounds/<instruction name>`, named as they are in a project. Extracting again updates the folders (WAVs of sounds an instruction no longer selects are removed).
 
 3. Replace sounds.
     a. The sounds a project's instruction files select are listed as soon as an instruction file is moved in or out of the project. Nothing is extracted for this: the originals are played from the `Indexes` and `Demo` folders the sounds were decoded to when the game files were uploaded (a WAV that has gone missing there is decoded again when it is needed).

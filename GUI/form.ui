@@ -134,6 +134,13 @@
                      </property>
                     </widget>
                    </item>
+                   <item>
+                    <widget class="QPushButton" name="button_extract_instructions">
+                     <property name="text">
+                      <string>Extract Instructions</string>
+                     </property>
+                    </widget>
+                   </item>
                   </layout>
                  </item>
                  <item>
