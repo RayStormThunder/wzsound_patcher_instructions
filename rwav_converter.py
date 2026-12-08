@@ -1093,23 +1093,35 @@ def join_wav_bytes(parts) -> bytes:
 # What "Muffle" lets through: a sound heard under water has little left above
 # a few hundred hertz.
 MUFFLE_CUTOFF_HZ = 600.0
+# Taking the high tones away makes a sound quieter, so it is turned up again:
+# never by more than this, and never past full scale.
+MUFFLE_MAX_GAIN = 16.0
 
 
-def _muffled(samples, rate):
+def _low_passed(samples, rate):
     """``samples`` through a steep low-pass filter (fourth-order Butterworth
-    response at ``MUFFLE_CUTOFF_HZ``)."""
+    response at ``MUFFLE_CUTOFF_HZ``).
+
+    Returns ``(filtered samples as floats, loudness before, loudness after)``.
+    The loudness is the sound's energy weighted the way the ear hears (the A
+    curve); it is ``None`` without numpy.
+    """
     count = len(samples)
-    if count < 2:
-        return samples
     if _np is not None:
+        if count < 2:
+            return _np.asarray(samples, dtype=_np.float64), 0.0, 0.0
         # In the frequency domain: quick for any length, and nothing is delayed.
         # The zeros after the sound keep its end from wrapping round to its start.
         size = 1 << (count + int(rate * 0.05)).bit_length()
         spectrum = _np.fft.rfft(_np.asarray(samples, dtype=_np.float64), size)
         frequencies = _np.fft.rfftfreq(size, 1.0 / rate)
+        squared = frequencies ** 2
+        heard = (squared ** 2 / ((squared + 20.6 ** 2) * _np.sqrt((squared + 107.7 ** 2) * (squared + 737.9 ** 2))
+                                 * (squared + 12194.0 ** 2))) ** 2
+        before = float((_np.abs(spectrum) ** 2 * heard).sum())
         spectrum /= _np.sqrt(1.0 + (frequencies / MUFFLE_CUTOFF_HZ) ** 8)
-        values = _np.fft.irfft(spectrum, size)[:count]
-        return _np.clip(_np.rint(values), -32768, 32767).astype(_np.int64).tolist()
+        after = float((_np.abs(spectrum) ** 2 * heard).sum())
+        return _np.fft.irfft(spectrum, size)[:count], before, after
 
     # Without numpy: the same response from two second-order sections.
     values = [float(sample) for sample in samples]
@@ -1126,15 +1138,35 @@ def _muffled(samples, rate):
             y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
             x2, x1, y2, y1 = x1, x, y1, y
             values[index] = y
-    return [_clamp16(int(round(value))) for value in values]
+    return values, None, None
 
 
 def muffle_wav_bytes(wav_bytes: bytes) -> bytes:
     """Return the WAV (bytes) sounding as if heard under water: only its low
-    frequencies are left.  Its length, sample rate and channels stay as they are."""
+    frequencies are left.  Its length, sample rate and channels stay as they are.
+
+    The result is turned up to be as loud as the sound was (as the ear hears
+    it), as far as that goes without clipping; all channels by the same amount.
+    Without numpy it is turned up to the peak the sound had.
+    """
     sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
-    for chan in channels:
-        chan.samples = _muffled(chan.samples, sample_rate)
+    filtered = [_low_passed(chan.samples, sample_rate) for chan in channels]
+
+    peak = max((float(abs(values).max()) if _np is not None else max(map(abs, values)))
+               for values, _before, _after in filtered if len(values)) if num_samples else 0.0
+    if _np is not None:
+        before = sum(before for _values, before, _after in filtered)
+        after = sum(after for _values, _before, after in filtered)
+        gain = math.sqrt(before / after) if after > 0 else 1.0
+    else:
+        gain = max(abs(sample) for chan in channels for sample in chan.samples) / peak if peak else 1.0
+    gain = max(1.0, min(gain, MUFFLE_MAX_GAIN, 32767.0 / peak if peak else 1.0))
+
+    for chan, (values, _before, _after) in zip(channels, filtered):
+        if _np is not None:
+            chan.samples = _np.clip(_np.rint(values * gain), -32768, 32767).astype(_np.int64).tolist()
+        else:
+            chan.samples = [_clamp16(int(round(value * gain))) for value in values]
     sound = RwavSound(
         encoding=ENC_PCM16,
         sample_rate=sample_rate,

@@ -1259,18 +1259,41 @@ def test_clips_are_joined_into_one_replacement():
         16000, 1, [10, 15, 20, 25, 30, 35, 40, 40, 1000, 2000])
     assert samples(rc.join_wav_bytes([(low, 0, 2), (stereo, 0, 2)])) == (8000, 2, [10, 10, 20, 20, 1, -1, 2, -2])
 
-    # Muffling: the low tones stay, the high ones go; with numpy and without it.
+    # Muffling: the low tones stay and the high ones go, and the sound is turned up
+    # to be as loud as it was (as far as full scale allows); with numpy and without it.
     import math
-    tone = lambda hertz: wav([int(10000 * math.sin(2 * math.pi * hertz * index / 8000)) for index in range(4000)])
-    loudness = lambda data: max(abs(value) for value in samples(data)[2][1000:3000])
+
+    def tones(*parts):
+        """A second of sine waves: ``(hertz, amplitude)`` each."""
+        return wav([int(sum(amplitude * math.sin(2 * math.pi * hertz * index / 8000) for hertz, amplitude in parts))
+                    for index in range(8000)])
+
+    def amplitude(data, hertz):
+        values = samples(data)[2]
+        turn = [2 * math.pi * hertz * index / 8000 for index in range(len(values))]
+        return 2 * math.hypot(sum(v * math.sin(t) for v, t in zip(values, turn)),
+                              sum(v * math.cos(t) for v, t in zip(values, turn))) / len(values)
+
+    peak = lambda data: max(abs(value) for value in samples(data)[2])
     numpy = rc._np
     for use_numpy in (True, False):
         rc._np = numpy if use_numpy else None
         try:
             assert samples(rc.muffle_wav_bytes(stereo))[:2] == (8000, 2)                 # same rate and channels
-            assert loudness(rc.muffle_wav_bytes(tone(100))) > 9900
-            assert 6500 < loudness(rc.muffle_wav_bytes(tone(600))) < 7500               # the cutoff: 3 dB down
-            assert loudness(rc.muffle_wav_bytes(tone(2400))) < 60
+            assert samples(rc.muffle_wav_bytes(wav([0] * 100)))[2] == [0] * 100
+            # Nothing but low tones: it is as it was.
+            assert 9900 < amplitude(rc.muffle_wav_bytes(tones((100, 10000))), 100) < 10100
+            # A low and a high tone: the high one is gone and the low one louder.
+            muffled = rc.muffle_wav_bytes(tones((300, 4000), (2400, 4000)))
+            assert amplitude(muffled, 2400) < amplitude(muffled, 300) / 100
+            if use_numpy:
+                # As loud as it was to the ear, which hears 2400 Hz far better than 300 Hz.
+                assert 11000 < amplitude(muffled, 300) < 13000 and peak(muffled) <= 32767
+                # Never past full scale: here that is all the louder it can get.
+                loud = rc.muffle_wav_bytes(tones((300, 16000), (2400, 16000)))
+                assert 32700 < peak(loud) <= 32767 and amplitude(loud, 2400) < 400
+            else:
+                assert 7000 < peak(muffled) <= 8000                                       # the peak it had
         finally:
             rc._np = numpy
 

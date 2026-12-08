@@ -533,8 +533,9 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Muffle<br></div>
                 <div>
                         Makes the sound effect sound as if it is heard under water, by removing everything but its low
-                        tones. Play to hear the result before you use it. If there are several clips, it applies to all
-                        of them. Your sound files are not changed: only the replacement is muffled.
+                        tones. The volume is then turned up so it stays about as loud as it was. Play to hear the
+                        result before you use it. If there are several clips, it applies to all of them. Your sound
+                        files are not changed: only the replacement is muffled.
                 </div>
         """,
 
