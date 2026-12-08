@@ -1259,6 +1259,21 @@ def test_clips_are_joined_into_one_replacement():
         16000, 1, [10, 15, 20, 25, 30, 35, 40, 40, 1000, 2000])
     assert samples(rc.join_wav_bytes([(low, 0, 2), (stereo, 0, 2)])) == (8000, 2, [10, 10, 20, 20, 1, -1, 2, -2])
 
+    # Muffling: the low tones stay, the high ones go; with numpy and without it.
+    import math
+    tone = lambda hertz: wav([int(10000 * math.sin(2 * math.pi * hertz * index / 8000)) for index in range(4000)])
+    loudness = lambda data: max(abs(value) for value in samples(data)[2][1000:3000])
+    numpy = rc._np
+    for use_numpy in (True, False):
+        rc._np = numpy if use_numpy else None
+        try:
+            assert samples(rc.muffle_wav_bytes(stereo))[:2] == (8000, 2)                 # same rate and channels
+            assert loudness(rc.muffle_wav_bytes(tone(100))) > 9900
+            assert 6500 < loudness(rc.muffle_wav_bytes(tone(600))) < 7500               # the cutoff: 3 dB down
+            assert loudness(rc.muffle_wav_bytes(tone(2400))) < 60
+        finally:
+            rc._np = numpy
+
     app = QApplication.instance() or QApplication([])
     with tempfile.TemporaryDirectory() as root:
         build_fixture(root)     # A at Index 5 audio 0; B at Index 5 audio 1
@@ -1315,6 +1330,8 @@ def test_clips_are_joined_into_one_replacement():
                 dialog.remove_btn.click()                                   # b, c
                 assert samples(dialog._preview_wav()) == (8000, 1, [2] * 400 + [3] * 2400)
                 assert dialog.time_label.text() == "0.00s / 0.35s"
+                assert not dialog.muffle_check.isChecked()
+                dialog.muffle_check.click()                                 # kept with the clips
                 dialog._add_more()
                 return dialog.result()
 
@@ -1326,8 +1343,11 @@ def test_clips_are_joined_into_one_replacement():
             assert clip_marks() == {"a.wav": "", "b.wav": "Clip 1", "c.wav": "Clip 2"}
 
             # Cancel drops the clips.
-            gui.ClipsDialog.exec = lambda dialog: dialog.reject() or dialog.result()
+            was_muffled = []
+            gui.ClipsDialog.exec = lambda dialog: (
+                was_muffled.append(dialog.muffle_check.isChecked()) or dialog.reject() or dialog.result())
             window.panel_replace.click()
+            assert was_muffled == [True] and not window._bank_muffle
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
 
@@ -1344,6 +1364,45 @@ def test_clips_are_joined_into_one_replacement():
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
             window.panel_test.click()
             assert window._bank_clips == []         # a new replacement starts without clips
+
+            # Muffle applies to what is used: to all the clips joined...
+            def use_muffled(dialog):
+                assert not dialog.muffle_check.isChecked()
+                dialog.play_btn.click()                                     # plays what would be used
+                with open(dialog._temp, "rb") as f:
+                    assert samples(f.read())[2] == [1] * 800 + [2] * 1600
+                dialog.muffle_check.click()
+                assert dialog.player.playbackState() == gui.QMediaPlayer.StoppedState
+                dialog._use_clips()
+                return dialog.result()
+
+            for path in (a, b):
+                window._select_bank_sound(path)
+                window.panel_add_clip.click()
+            gui.ClipsDialog.exec = use_muffled
+            window.panel_replace.click()
+            joined = rc.join_wav_bytes([(sounds["a.wav"], 0, 800), (sounds["b.wav"], 0, 1600)])
+            with open(replacement, "rb") as f:
+                muffled = f.read()
+            assert muffled == rc.muffle_wav_bytes(joined) and muffled != joined
+
+            # ...and to a single sound trimmed in the other window.
+            def crop_muffled(dialog):
+                dialog.len_slider.setValue(1200)
+                dialog.muffle_check.click()
+                dialog._use_selection()
+                return dialog.result()
+
+            show_crop = gui.CropDialog.exec
+            gui.CropDialog.exec = crop_muffled
+            try:
+                window.panel_test.click()
+                window._select_bank_sound(c)
+                window.panel_replace.click()
+            finally:
+                gui.CropDialog.exec = show_crop
+            with open(replacement, "rb") as f:
+                assert f.read() == rc.muffle_wav_bytes(rc.crop_wav_bytes(sounds["c.wav"], 0, 1200))
         finally:
             gui.ClipsDialog.exec = show_clips
             window.project_state_timer.stop()

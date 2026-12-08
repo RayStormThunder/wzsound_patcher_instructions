@@ -510,9 +510,10 @@ def playback_icon(button, playing):
 
 
 class _TrimDialog(QDialog):
-        """What the windows that trim a replacement share: the row that plays the
-        sound as it would be used (``_preview_wav``), from a temporary file.
-        ``result_wav`` holds the chosen audio once the dialog is accepted."""
+        """What the windows that trim a replacement share: the "Muffle" toggle and
+        the row that plays the sound as it would be used (``_preview_wav``), from
+        a temporary file.  ``result_wav`` holds the chosen audio once the dialog
+        is accepted."""
 
         def __init__(self, parent=None):
                 super().__init__(parent)
@@ -520,6 +521,14 @@ class _TrimDialog(QDialog):
                 self.result_wav = None
                 self._temp = None
                 self._preview_stale = True
+                self._seconds = 0.0         # how long what would be used is
+
+                # Applies to everything that would be used: all of the clips, if there are several.
+                self.muffle_check = QCheckBox("Muffle")
+                self.muffle_check.toggled.connect(lambda _on: self._preview_changed(self._seconds))
+                hook_hover = getattr(parent, "hook_hover", None)
+                if hook_hover:
+                        hook_hover(self.muffle_check, "trim_muffle_checkbox")
 
                 self.audio_output = QAudioOutput()
                 self.player = QMediaPlayer()
@@ -548,12 +557,25 @@ class _TrimDialog(QDialog):
                 self.player.playbackStateChanged.connect(self._on_playback_state_changed)
                 return row
 
-        def _preview_wav(self):
-                """The sound as it would be used now, as a WAV (bytes)."""
+        def _trimmed_wav(self):
+                """The sound as it is trimmed now, as a WAV (bytes)."""
                 raise NotImplementedError
+
+        def _preview_wav(self):
+                """The sound as it would be used now, as a WAV (bytes): trimmed, and
+                muffled when that is ticked."""
+                wav = self._trimmed_wav()
+                if not self.muffle_check.isChecked():
+                        return wav
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                        return rwav_converter.muffle_wav_bytes(wav)
+                finally:
+                        QApplication.restoreOverrideCursor()
 
         def _preview_changed(self, seconds):
                 """What would be used changed: stop playing and show its new length."""
+                self._seconds = seconds
                 self.player.stop()
                 self._preview_stale = True
                 self.seek_slider.setValue(0)
@@ -657,6 +679,7 @@ class CropDialog(_TrimDialog):
                 use_btn = QPushButton("Use Selection")
                 use_btn.setDefault(True)
                 cancel_btn = QPushButton("Cancel")
+                action_row.addWidget(self.muffle_check)
                 action_row.addStretch(1)
                 action_row.addWidget(use_btn)
                 action_row.addWidget(cancel_btn)
@@ -683,7 +706,7 @@ class CropDialog(_TrimDialog):
                         start = self.total - length
                 return max(0, start), length
 
-        def _preview_wav(self):
+        def _trimmed_wav(self):
                 start, length = self._selection()
                 if start == 0 and length >= self.total:
                         return self.wav_bytes
@@ -746,12 +769,15 @@ class ClipsDialog(_TrimDialog):
 
         When the dialog is not accepted, ``keep_clips`` tells whether the clips
         are to be kept ("Add More Clips") or not (Cancel); ``clips()`` is what
-        is left of them, in their order.
+        is left of them, in their order.  ``muffle`` is how the "Muffle" toggle
+        starts (it was left that way before "Add More Clips").
         """
 
-        def __init__(self, clips, parent=None):
+        def __init__(self, clips, parent=None, muffle=False):
                 super().__init__(parent)
                 self.resize(520, 460)
+                with QSignalBlocker(self.muffle_check):
+                        self.muffle_check.setChecked(muffle)
                 self.keep_clips = False
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
@@ -806,6 +832,7 @@ class ClipsDialog(_TrimDialog):
                 self.use_btn.setDefault(True)
                 more_btn = QPushButton("Add More Clips")
                 cancel_btn = QPushButton("Cancel")
+                action_row.addWidget(self.muffle_check)
                 action_row.addStretch(1)
                 action_row.addWidget(self.use_btn)
                 action_row.addWidget(more_btn)
@@ -924,7 +951,7 @@ class ClipsDialog(_TrimDialog):
                         self.clip_list.takeItem(row)
                         self._list_changed()
 
-        def _preview_wav(self):
+        def _trimmed_wav(self):
                 clips = self.clips()
                 if len(clips) == 1 and clips[0].start == 0 and clips[0].length >= clips[0].total:
                         return clips[0].wav
@@ -2790,6 +2817,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._bank_anchor = None        # where a Shift-click's range starts
                 self._bank_drop = None          # (sounds, dropdown or None) dropped by the drag in progress
                 self._bank_clips = []           # the sounds added as clips of the replacement, in order
+                self._bank_muffle = False       # whether "Muffle" was ticked when more clips were asked for
                 self.sound_bank_add = QPushButton("Add Sound Effects to Sound Bank")
                 self.sound_bank_add.clicked.connect(self._add_to_sound_bank)
                 self.sound_bank_add_group = QPushButton("Add Dropdown")
@@ -3173,6 +3201,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.sound_bank_bar.setVisible(shown)
                 self.sound_bank_list.setVisible(shown)
                 self._bank_clips = []
+                self._bank_muffle = False
                 self.panel_test.setText("Back" if shown else "Sound Bank")
                 self.panel_replace.setText("Replace" if shown else "File Explorer")
                 self._arrange_panel_buttons(shown)
@@ -3515,11 +3544,12 @@ class WZSPI_MainWindow(QMainWindow):
                         return None
 
                 self.media_player.pause()
-                dialog = ClipsDialog(clips, self)
+                dialog = ClipsDialog(clips, self, self._bank_muffle)
                 if dialog.exec() == QDialog.Accepted and dialog.result_wav is not None:
                         return dialog.result_wav, [clip.path for clip in dialog.clips()]
                 # "Add More Clips" keeps them, as they were left; Cancel does not.
                 self._bank_clips = dialog.clips() if dialog.keep_clips else []
+                self._bank_muffle = dialog.keep_clips and dialog.muffle_check.isChecked()
                 self._refresh_bank_clips()
                 return None
 

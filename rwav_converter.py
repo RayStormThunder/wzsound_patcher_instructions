@@ -1090,6 +1090,62 @@ def join_wav_bytes(parts) -> bytes:
     return buf.getvalue()
 
 
+# What "Muffle" lets through: a sound heard under water has little left above
+# a few hundred hertz.
+MUFFLE_CUTOFF_HZ = 600.0
+
+
+def _muffled(samples, rate):
+    """``samples`` through a steep low-pass filter (fourth-order Butterworth
+    response at ``MUFFLE_CUTOFF_HZ``)."""
+    count = len(samples)
+    if count < 2:
+        return samples
+    if _np is not None:
+        # In the frequency domain: quick for any length, and nothing is delayed.
+        # The zeros after the sound keep its end from wrapping round to its start.
+        size = 1 << (count + int(rate * 0.05)).bit_length()
+        spectrum = _np.fft.rfft(_np.asarray(samples, dtype=_np.float64), size)
+        frequencies = _np.fft.rfftfreq(size, 1.0 / rate)
+        spectrum /= _np.sqrt(1.0 + (frequencies / MUFFLE_CUTOFF_HZ) ** 8)
+        values = _np.fft.irfft(spectrum, size)[:count]
+        return _np.clip(_np.rint(values), -32768, 32767).astype(_np.int64).tolist()
+
+    # Without numpy: the same response from two second-order sections.
+    values = [float(sample) for sample in samples]
+    omega = 2.0 * math.pi * min(MUFFLE_CUTOFF_HZ, rate * 0.45) / rate
+    for q in (0.54119610, 1.30656296):
+        alpha = math.sin(omega) / (2.0 * q)
+        a0 = 1.0 + alpha
+        b1 = (1.0 - math.cos(omega)) / a0
+        b0 = b2 = b1 / 2.0
+        a1 = -2.0 * math.cos(omega) / a0
+        a2 = (1.0 - alpha) / a0
+        x1 = x2 = y1 = y2 = 0.0
+        for index, x in enumerate(values):
+            y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2
+            x2, x1, y2, y1 = x1, x, y1, y
+            values[index] = y
+    return [_clamp16(int(round(value))) for value in values]
+
+
+def muffle_wav_bytes(wav_bytes: bytes) -> bytes:
+    """Return the WAV (bytes) sounding as if heard under water: only its low
+    frequencies are left.  Its length, sample rate and channels stay as they are."""
+    sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+    for chan in channels:
+        chan.samples = _muffled(chan.samples, sample_rate)
+    sound = RwavSound(
+        encoding=ENC_PCM16,
+        sample_rate=sample_rate,
+        num_samples=num_samples,
+        channels=channels,
+    )
+    buf = io.BytesIO()
+    _write_wav(sound, buf)
+    return buf.getvalue()
+
+
 # --------------------------------------------------------------------------- #
 # CLI                                                                          #
 # --------------------------------------------------------------------------- #
