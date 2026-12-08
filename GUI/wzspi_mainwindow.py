@@ -245,7 +245,13 @@ SOUND_BANK_HOVER_KEYS = {
 
 # Sounds of the sound bank being dragged: their paths, one on each line.
 SOUND_BANK_MIME = "application/x-wzspi-sound-bank-sounds"
-SOUND_BANK_ROW_STYLE = "QPushButton { text-align: left; padding: 3px 6px; %s}"
+# Set once on the list: a stylesheet for each of hundreds of rows is slow.  A
+# row that is marked has the property "marked"; the one that is picked shows
+# that it is marked too.
+SOUND_BANK_LIST_STYLE = (
+        "SoundBankRow { text-align: left; padding: 3px 6px; } "
+        'SoundBankRow[marked="true"] { background-color: #2d1245; } '
+        'SoundBankRow[marked="true"]:checked { background-color: #2d1245; border: 1px solid #a0a0a0; }')
 SOUND_BANK_HEADER_STYLE = (
         "QPushButton { text-align: left; padding: 4px 6px; font-weight: bold; "
         "background-color: %s; border: none; }")
@@ -1327,32 +1333,49 @@ class SoundBankRow(QPushButton):
                 self._window = window
                 self._pressed_at = None
                 self.setCheckable(True)
-                self.set_marked(False)
-                # On the right: which clip of the replacement being put together it is,
-                # and how many of the project's sounds were made from it.
-                self._clip_label = QLabel()
-                self._clip_label.setStyleSheet("font-weight: bold;")
-                used_label = QLabel(f"Used {used}" if used else "")
-                inside = QHBoxLayout(self)
-                inside.setContentsMargins(6, 0, 8, 0)
-                inside.setSpacing(12)
-                inside.addStretch(1)
-                for label in (self._clip_label, used_label):
-                        label.setAttribute(Qt.WA_TransparentForMouseEvents)       # clicks and drags are the row's
-                        label.setVisible(bool(label.text()))
-                        inside.addWidget(label)
+                # On the right, only for the rows that have something to say: which clip
+                # of the replacement being put together the sound is, and how many of
+                # the project's sounds were made from it.
+                self._labels = None
+                self._clip_label = None
+                if used:
+                        self._add_label(f"Used {used}")
+
+        def _add_label(self, text, first=False):
+                """A label on the right of the row.  It is the row's child from the start:
+                a label shown before it had a parent would open as a window of its own."""
+                if self._labels is None:
+                        self._labels = QHBoxLayout(self)
+                        self._labels.setContentsMargins(6, 0, 8, 0)
+                        self._labels.setSpacing(12)
+                        self._labels.addStretch(1)
+                label = QLabel(text, self)
+                label.setAttribute(Qt.WA_TransparentForMouseEvents)       # clicks and drags are the row's
+                self._labels.insertWidget(1 if first else -1, label)
+                return label
+
+        def clip_text(self):
+                """What the row says about being a clip ("Clip 2"), or nothing."""
+                return self._clip_label.text() if self._clip_label is not None else ""
 
         def set_clip(self, number):
                 """Show that the sound is clip ``number`` (0: it is not a clip)."""
+                if self._clip_label is None:
+                        if not number:
+                                return
+                        self._clip_label = self._add_label("", first=True)
+                        font = self._clip_label.font()
+                        font.setBold(True)
+                        self._clip_label.setFont(font)
                 self._clip_label.setText(f"Clip {number}" if number else "")
                 self._clip_label.setVisible(bool(number))
 
         def set_marked(self, marked):
-                style = SOUND_BANK_ROW_STYLE % (f"background-color: {SOUND_BANK_HIGHLIGHT}; " if marked else "")
-                if marked:
-                        # The sound that is picked shows that it is marked too.
-                        style += f" QPushButton:checked {{ background-color: {SOUND_BANK_HIGHLIGHT}; border: 1px solid #a0a0a0; }}"
-                self.setStyleSheet(style)
+                if bool(self.property("marked")) != marked:
+                        self.setProperty("marked", marked)
+                        # The stylesheet is applied again for the changed property.
+                        self.style().unpolish(self)
+                        self.style().polish(self)
 
         def mousePressEvent(self, event):
                 if event.button() == Qt.LeftButton:
@@ -1382,6 +1405,7 @@ class SoundBankArea(QWidget):
                 self._window = window
                 self.dropdowns = []     # (name, the widget that holds the dropdown, its header)
                 self.setAcceptDrops(True)
+                self.setStyleSheet(SOUND_BANK_LIST_STYLE)
 
         def group_at(self, position):
                 """The dropdown at ``position``, or ``None`` outside the dropdowns."""
@@ -1762,18 +1786,21 @@ class WZSPI_MainWindow(QMainWindow):
                         self.update_project_buttons_state()
 
         def eventFilter(self, source, event):
+                # Every event of every input that describes itself comes through here
+                # (thousands while a list is built): the kind of event is asked for once.
+                kind = event.type()
                 if source is self.ui.stacked_pages:
                         # What its pages need changes once they are styled and shown.
-                        if event.type() in (QEvent.LayoutRequest, QEvent.Show):
+                        if kind in (QEvent.LayoutRequest, QEvent.Show):
                                 source.setMinimumWidth(source.minimumSizeHint().width())
-                elif (event.type() == QEvent.KeyPress and source.property(HOVER_KEY) in SOUND_ROW_HOVER_KEYS
+                elif (kind == QEvent.KeyPress and source.property(HOVER_KEY) in SOUND_ROW_HOVER_KEYS
                                 and event.key() in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right)):
                         # Left to themselves the buttons pick the nearest one by position,
                         # rows of closed groups included.
                         if event.key() in (Qt.Key_Up, Qt.Key_Down):
                                 self._step_sound_row(source, 1 if event.key() == Qt.Key_Down else -1)
                         return True
-                elif event.type() == QEvent.Enter:
+                elif kind == QEvent.Enter:
                         key = source.property(HOVER_KEY)
                         description = self.hover_descriptions.get(key)
                         if description and not self._keeps_description(key):
@@ -2980,7 +3007,9 @@ class WZSPI_MainWindow(QMainWindow):
                         "QPushButton { text-align: left; padding: 4px 6px; font-weight: bold; "
                         "background-color: #2a2a2a; border: none; }"
                 )
-                container = QWidget()
+                # Its place in the list comes first: shown without a parent, it would
+                # open as a window of its own for a moment.
+                container = QWidget(layout.parentWidget())
                 container.setVisible(expanded)
                 vbox = QVBoxLayout(container)
                 vbox.setContentsMargins(14, 0, 0, 4)
@@ -3195,6 +3224,8 @@ class WZSPI_MainWindow(QMainWindow):
                 def sound_row(path):
                         used_by = users.get(os.path.normcase(path), [])
                         row = SoundBankRow(path, self, len(used_by))
+                        if path in self._bank_marked:
+                                row.set_marked(True)
                         if used_by:
                                 # Named as in the project's list.
                                 names = [self._row_buttons[filename][0].text() if filename in self._row_buttons else filename
@@ -3202,7 +3233,6 @@ class WZSPI_MainWindow(QMainWindow):
                                 row.setToolTip("Replaces:\n" + "\n".join(names))
                         self.hook_hover(row, "sound_bank_row_button")
                         row.setChecked(path == self._bank_selected)
-                        row.set_marked(path in self._bank_marked)
                         row.clicked.connect(lambda _=False, chosen=path: self._select_bank_sound(chosen))
                         picked.addButton(row)
                         self._bank_rows.append(row)
@@ -3245,8 +3275,11 @@ class WZSPI_MainWindow(QMainWindow):
                 top.addWidget(header, 1)
                 top.addWidget(delete_button)
 
-                box = QWidget()
-                box.setVisible(expanded)
+                # One widget for the whole dropdown: sounds dropped anywhere on it go into
+                # it.  It and the sounds in it belong to the list from the start: shown
+                # without a parent, they would open as windows of their own for a moment.
+                section = QWidget(container)
+                box = QWidget(section)
                 vbox = QVBoxLayout(box)
                 vbox.setContentsMargins(14, 0, 0, 4)
                 vbox.setSpacing(1)
@@ -3265,8 +3298,6 @@ class WZSPI_MainWindow(QMainWindow):
                 header.toggled.connect(show)
                 show(expanded)
 
-                # One widget for the whole dropdown: sounds dropped anywhere on it go into it.
-                section = QWidget()
                 section_layout = QVBoxLayout(section)
                 section_layout.setContentsMargins(0, 0, 0, 0)
                 section_layout.setSpacing(1)

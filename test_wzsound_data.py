@@ -1114,7 +1114,40 @@ def test_replacing_with_a_sound_from_the_sound_bank():
                                 for row in window._bank_rows}
             assert uses() == {target: ["Scream (2).wav"]}
             window.select_sound(other)
-            window.panel_test.click()
+
+            # Listing the sound bank opens no windows: a part of the list that is shown
+            # before it has its place in it appears on screen as a window of its own.
+            from PySide6.QtCore import QEvent, QObject
+
+            class Windows(QObject):
+                shown = []
+
+                def eventFilter(self, source, event):
+                    if event.type() == QEvent.Show and source.isWidgetType() and source.isWindow():
+                        self.shown.append(source)
+                    return False
+
+            window.settings["start_expanded"] = True
+            window.media_player.setSource(gui.QUrl())       # it lets go of the sound it had open
+            app.processEvents()
+            wp.create_sound_bank_group(project, "Open")
+            assert wp.move_sound_bank_sounds(project, [added[2]], "Open")[1] == []
+            watcher = Windows()
+            app.installEventFilter(watcher)
+            try:
+                window.panel_test.click()
+                window._select_bank_sound(os.path.join(project, "SoundBank", "Open", "Scream (2).wav"))
+                window.panel_add_clip.click()
+                app.processEvents()
+            finally:
+                app.removeEventFilter(watcher)
+            assert not watcher.shown, watcher.shown
+            row = next(row for row in window._bank_rows if row.clip_text())
+            labels = row._labels            # as they are laid out: the clip before the counter
+            assert [labels.itemAt(index).widget().text() for index in range(1, labels.count())] == ["Clip 1", "Used 1"]
+            window.panel_add_clip.click()
+            window._delete_sound_bank_group("Open")
+            window.settings["start_expanded"] = False
             assert counters() == {"Scream (2).wav": ["Used 1"], "Scream.wav": []}
             window._select_bank_sound(added[2])
             window.panel_replace.click()
@@ -1254,7 +1287,7 @@ def test_clips_are_joined_into_one_replacement():
             window.select_sound(target)
             window.panel_test.click()
             replacement = os.path.join(project, wp.MODIFIED_DIR, target)
-            clip_marks = lambda: {os.path.basename(row.path): row._clip_label.text() for row in window._bank_rows}
+            clip_marks = lambda: {os.path.basename(row.path): row.clip_text() for row in window._bank_rows}
 
             # Add Clip adds the sound that is picked; on a sound that is a clip it removes it.
             for path in (a, b, c):

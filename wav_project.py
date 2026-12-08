@@ -697,16 +697,17 @@ def sound_bank_contents(project_dir):
     [files])]`` for its subfolders, which the list shows as dropdowns.
     """
     def listed(folder):
+        """``(files, folders)`` in ``folder``, by name."""
         try:
-            names = sorted(os.listdir(folder), key=str.lower)
+            with os.scandir(folder) as found:
+                entries = sorted(found, key=lambda entry: entry.name.lower())
         except OSError:
-            return []
-        return [os.path.join(folder, name) for name in names]
+            return [], []
+        return ([entry.path for entry in entries if entry.is_file()],
+                [entry.path for entry in entries if entry.is_dir()])
 
-    entries = listed(_sound_bank_folder(project_dir))
-    groups = [(os.path.basename(path), [file for file in listed(path) if os.path.isfile(file)])
-              for path in entries if os.path.isdir(path)]
-    return [path for path in entries if os.path.isfile(path)], groups
+    sounds, folders = listed(_sound_bank_folder(project_dir))
+    return sounds, [(os.path.basename(folder), listed(folder)[0]) for folder in folders]
 
 
 def _sound_bank_name(project_dir, path):
@@ -807,7 +808,9 @@ def _move_into(source, folder):
         os.remove(source)
     else:
         target = os.path.join(folder, _free_name(folder, os.path.basename(source)))
-        shutil.move(source, target)
+        # Renamed, not copied and deleted: a file something still has open then
+        # stays where it is instead of ending up in both places.
+        os.rename(source, target)
     return target
 
 
