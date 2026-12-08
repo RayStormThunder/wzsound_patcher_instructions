@@ -1082,10 +1082,15 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.select_sound(target)
             source = lambda: os.path.normpath(window.media_player.source().toLocalFile())
             original = source()
-            assert window.panel_test.text() == "Test" and window.radio_original.isChecked()
+            assert (window.panel_replace.text(), window.panel_test.text()) == ("File Explorer", "Sound Bank")
+            assert window.radio_original.isChecked() and not window.panel_add_clip.isVisibleTo(window)
 
             window.panel_test.click()
             assert window.panel_test.text() == "Back" and not window.count_label.isVisibleTo(window)
+            buttons = window._panel_buttons
+            assert [buttons.itemAt(index).widget().text() for index in range(buttons.count())] == [
+                "Back", "Add Clip", "Replace"]
+            assert window.panel_add_clip.isVisibleTo(window) and not window.panel_add_clip.isEnabled()
             assert window.sound_bank_add.isVisibleTo(window) and not window.panel_replace.isEnabled()
             assert window.radio_modified.isChecked()        # whatever "Start on Modified" says
             window._select_bank_sound(added[2])
@@ -1096,22 +1101,25 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.panel_replace.click()
             with open(os.path.join(project, wp.MODIFIED_DIR, target), "rb") as f:
                 assert f.read() == wav(3)
-            assert window.panel_test.text() == "Test" and window.count_label.text() == "1/2 replaced"
+            assert window.panel_test.text() == "Sound Bank" and window.count_label.text() == "1/2 replaced"
+            assert [buttons.itemAt(index).widget().text() for index in range(buttons.count())] == [
+                "File Explorer", "Sound Bank"]
             assert window.selected_filename == target and window.radio_modified.isChecked()
 
             # What was used where is kept, and the sound bank shows how often each sound is used.
             other = "Audio_0005_0001.wav"
             uses = lambda: wp.load_sound_bank_uses(project)
-            counters = lambda: {os.path.basename(row.path): [label.text() for label in row.findChildren(gui.QLabel)]
+            counters = lambda: {os.path.basename(row.path): [label.text() for label in row.findChildren(gui.QLabel)
+                                                             if label.text()]
                                 for row in window._bank_rows}
-            assert uses() == {target: "Scream (2).wav"}
+            assert uses() == {target: ["Scream (2).wav"]}
             window.select_sound(other)
             window.panel_test.click()
             assert counters() == {"Scream (2).wav": ["Used 1"], "Scream.wav": []}
             window._select_bank_sound(added[2])
             window.panel_replace.click()
             window.panel_test.click()
-            assert uses() == {target: "Scream (2).wav", other: "Scream (2).wav"}
+            assert uses() == {target: ["Scream (2).wav"], other: ["Scream (2).wav"]}
             assert counters() == {"Scream (2).wav": ["Used 2"], "Scream.wav": []}
             # Replaced with another sound of the bank: one use moves over.
             window._select_bank_sound(added[0])
@@ -1126,7 +1134,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
                 window.panel_replace.click()
             finally:
                 gui.QFileDialog.getOpenFileName = pick_file
-            assert uses() == {target: "Scream (2).wav"}
+            assert uses() == {target: ["Scream (2).wav"]}
 
             # Back leaves the sound bank without replacing anything.
             window.panel_test.click()
@@ -1154,9 +1162,9 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             assert window._bank_selected == os.path.join(zelda, "Scream.wav") and source() == window._bank_selected
             assert [row.isChecked() for row in window._bank_rows] == [False, True] and not window._bank_marked
             # The uses follow the sounds into the dropdown, and out again when it is deleted.
-            assert uses() == {target: "Zelda/Scream (2).wav"} and counters()["Scream (2).wav"] == ["Used 1"]
+            assert uses() == {target: ["Zelda/Scream (2).wav"]} and counters()["Scream (2).wav"] == ["Used 1"]
             window._delete_sound_bank_group("Zelda")
-            assert uses() == {target: "Scream (2).wav"} and counters()["Scream (2).wav"] == ["Used 1"]
+            assert uses() == {target: ["Scream (2).wav"]} and counters()["Scream (2).wav"] == ["Used 1"]
 
             window.panel_test.click()
             assert window.selected_filename == other and window.count_label.text() == "2/2 replaced"
@@ -1169,7 +1177,11 @@ def test_replacing_with_a_sound_from_the_sound_bank():
                 f.write(wav(3))
             key = lambda index, audio: {"kind": "wz", "wzprogram_index": index, "rwav_audio_number": audio}
             wp.carry_replacements("SD", {target: [key(5, 0)]}, {"Audio_0200_0003.wav": [key(200, 3)]}, project)
-            assert uses() == {"Audio_0200_0003.wav": "Scream (2).wav"}
+            assert uses() == {"Audio_0200_0003.wav": ["Scream (2).wav"]}
+            # A file written before clips could be joined names one sound for each project sound.
+            with open(os.path.join(project, wp.SOUND_BANK_USES_NAME), "w") as f:
+                f.write('{"Audio_0200_0003.wav": "Scream.wav"}')
+            assert uses() == {"Audio_0200_0003.wav": ["Scream.wav"]}
         finally:
             gui.CropDialog.exec = accept_crop
             window.project_state_timer.stop()
@@ -1177,6 +1189,135 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.close()
             app.processEvents()
         print("SOUND BANK TESTS PASSED")
+
+
+def test_clips_are_joined_into_one_replacement():
+    """Add Clip collects sounds of the sound bank; Replace then joins them, in
+    the order and trimmed the way the clips window leaves them."""
+    import io
+    import sys
+    import wave
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    from PySide6.QtWidgets import QApplication
+    import rwav_converter as rc
+    import wav_project as wp
+    import wzspi_mainwindow as gui
+
+    def wav(values, rate=8000, channels=1):
+        out = io.BytesIO()
+        with wave.open(out, "wb") as handle:
+            handle.setnchannels(channels)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(struct.pack(f"<{len(values)}h", *values))
+        return out.getvalue()
+
+    def samples(data):
+        with wave.open(io.BytesIO(data)) as handle:
+            count = handle.getnframes() * handle.getnchannels()
+            return handle.getframerate(), handle.getnchannels(), list(struct.unpack(f"<{count}h", handle.readframes(count)))
+
+    # Joining: the parts used, one after another, at the highest rate and with the most channels.
+    low, high, stereo = wav([10, 20, 30, 40]), wav([1000, 2000], rate=16000), wav([1, -1, 2, -2], channels=2)
+    assert samples(rc.join_wav_bytes([(low, 1, 2), (low, 0, 4)])) == (8000, 1, [20, 30, 10, 20, 30, 40])
+    assert samples(rc.join_wav_bytes([(low, 0, 4), (high, 0, 2)])) == (
+        16000, 1, [10, 15, 20, 25, 30, 35, 40, 40, 1000, 2000])
+    assert samples(rc.join_wav_bytes([(low, 0, 2), (stereo, 0, 2)])) == (8000, 2, [10, 10, 20, 20, 1, -1, 2, -2])
+
+    app = QApplication.instance() or QApplication([])
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0; B at Index 5 audio 1
+        project = os.path.join(root, "Projects", "Pack")
+        bank = os.path.join(project, "SoundBank")
+        sounds = {"a.wav": wav([1] * 800), "b.wav": wav([2] * 1600), "c.wav": wav([3] * 2400)}
+        files = {
+            os.path.join(root, "Instructions", "Mine.yaml"): b"Index_0005:\n  - 0 - 1\n",
+            os.path.join(project, "instructions.yaml"): b"- Mine\n",
+            os.path.join(root, "ProgramData", "WZSoundSD", "WZSound.brsar"): b"",
+            os.path.join(root, "Indexes", "Index_0005", "Audio_0000.wav"): wav([0] * 50),
+        }
+        files.update({os.path.join(bank, name): data for name, data in sounds.items()})
+        for path, data in files.items():
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(data)
+        a, b, c = (os.path.join(bank, name) for name in sounds)
+
+        window = gui.WZSPI_MainWindow(root)
+        show_clips = gui.ClipsDialog.exec
+        try:
+            window.audio_output.setVolume(0)
+            window._open_project("Pack")
+            target = "Audio_0005_0000.wav"
+            window.select_sound(target)
+            window.panel_test.click()
+            replacement = os.path.join(project, wp.MODIFIED_DIR, target)
+            clip_marks = lambda: {os.path.basename(row.path): row._clip_label.text() for row in window._bank_rows}
+
+            # Add Clip adds the sound that is picked; on a sound that is a clip it removes it.
+            for path in (a, b, c):
+                window._select_bank_sound(path)
+                assert window.panel_add_clip.text() == "Add Clip"
+                window.panel_add_clip.click()
+                assert window.panel_add_clip.text() == "Remove Clip"
+            assert clip_marks() == {"a.wav": "Clip 1", "b.wav": "Clip 2", "c.wav": "Clip 3"}
+            window._select_bank_sound(b)
+            window.panel_add_clip.click()
+            assert clip_marks() == {"a.wav": "Clip 1", "b.wav": "", "c.wav": "Clip 2"}
+            assert window.panel_add_clip.text() == "Add Clip" and window.panel_replace.isEnabled()
+            window.panel_add_clip.click()       # back in, now the last one: a, c, b
+
+            # The clips window: order, trimming and removing; "Add More Clips" keeps what was done.
+            def add_more(dialog):
+                assert [os.path.basename(clip.path) for clip in dialog.clips()] == ["a.wav", "c.wav", "b.wav"]
+                assert dialog.time_label.text() == "0.00s / 0.60s"         # 800 + 2400 + 1600 samples at 8000 Hz
+                dialog.clip_list.setCurrentRow(2)
+                dialog.up_btn.click()                                       # a, b, c
+                dialog.clip_list.setCurrentRow(1)
+                dialog.len_slider.setValue(400)                             # b: 400 of its 1600 samples...
+                dialog.bar.startChanged.emit(960)                           # ...from sample 960
+                dialog.clip_list.setCurrentRow(0)
+                dialog.remove_btn.click()                                   # b, c
+                assert samples(dialog._preview_wav()) == (8000, 1, [2] * 400 + [3] * 2400)
+                assert dialog.time_label.text() == "0.00s / 0.35s"
+                dialog._add_more()
+                return dialog.result()
+
+            gui.ClipsDialog.exec = add_more
+            window.panel_replace.click()
+            assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
+            assert [(os.path.basename(clip.path), clip.start, clip.length) for clip in window._bank_clips] == [
+                ("b.wav", 960, 400), ("c.wav", 0, 2400)]
+            assert clip_marks() == {"a.wav": "", "b.wav": "Clip 1", "c.wav": "Clip 2"}
+
+            # Cancel drops the clips.
+            gui.ClipsDialog.exec = lambda dialog: dialog.reject() or dialog.result()
+            window.panel_replace.click()
+            assert window._bank_clips == [] and set(clip_marks().values()) == {""}
+            assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
+
+            # Used: the clips are joined, and each of them counts as used by the sound.
+            for path in (c, a):
+                window._select_bank_sound(path)
+                window.panel_add_clip.click()
+            gui.ClipsDialog.exec = lambda dialog: dialog._use_clips() or dialog.result()
+            window.panel_replace.click()
+            with open(replacement, "rb") as f:
+                assert samples(f.read()) == (8000, 1, [3] * 2400 + [1] * 800)
+            assert window.panel_test.text() == "Sound Bank" and window.count_label.text() == "1/2 replaced"
+            assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
+            assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
+            window.panel_test.click()
+            assert window._bank_clips == []         # a new replacement starts without clips
+        finally:
+            gui.ClipsDialog.exec = show_clips
+            window.project_state_timer.stop()
+            window.media_player.setSource(gui.QUrl())
+            window.close()
+            app.processEvents()
+        print("CLIPS TESTS PASSED")
 
 
 if __name__ == "__main__":
@@ -1199,3 +1340,4 @@ if __name__ == "__main__":
     test_arrow_keys_step_through_the_rows_shown()
     test_instruction_sounds_are_extracted_to_folders()
     test_replacing_with_a_sound_from_the_sound_bank()
+    test_clips_are_joined_into_one_replacement()

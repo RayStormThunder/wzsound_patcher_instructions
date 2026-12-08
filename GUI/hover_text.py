@@ -352,29 +352,31 @@ def get_hover_descriptions() -> dict[str, str]:
         """,
 
         "panel_replace": """
-                <div style='font-size:14pt;'>Replace<br></div>
+                <div style='font-size:14pt;'>File Explorer<br></div>
                 <div>
-                        Tells the program what sound effect you want to replace the original with. The sound effect can be
-                        any size, and many types of audio files are accepted. You can still replace a sound effect you have
-                        already replaced, and this will give you the option to crop the sound effect to your liking.
+                        Opens the File Explorer so you can pick the sound file you want to replace the original with. The
+                        sound effect can be any size, and many types of audio files are accepted. You can still replace a
+                        sound effect you have already replaced, and this will give you the option to crop the sound effect
+                        to your liking.
                 </div>
         """,
 
         "panel_test": """
-                <div style='font-size:14pt;'>Test<br></div>
+                <div style='font-size:14pt;'>Sound Bank<br></div>
                 <div>
                         Opens the Sound Bank for the selected sound effect. The Sound Bank is a list of sound effects you
                         added to this project, so you can listen to them before choosing one as the replacement. This
                         saves you from looking for a file every time, and from replacing a sound effect without having
-                        heard it first.
+                        heard it first. You can also join several sound effects of the Sound Bank into one replacement.
                 </div>
         """,
 
-        # ----- Sound Bank (shown after clicking "Test") -----
+        # ----- Sound Bank (shown after clicking "Sound Bank") -----
         "panel_test_back": """
                 <div style='font-size:14pt;'>Back<br></div>
                 <div>
                         Leaves the Sound Bank without replacing anything and shows the sound effects of your project again.
+                        Clips you added are not kept.
                 </div>
         """,
 
@@ -418,7 +420,8 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Sound Bank Sound Effect<br></div>
                 <div>
                         One of the sound effects in the Sound Bank of this project. Click it to listen to it. If it is the
-                        one you want, click Replace to use it as the replacement.<br><br>
+                        one you want, click Replace to use it as the replacement, or click Add Clip to join it with
+                        other sound effects.<br><br>
                         "Used" on the right tells you how many sound effects of your project are currently replaced with
                         this one. It goes down again when one of them is replaced with something else.<br><br>
                         You can drag it onto a dropdown to put it in that dropdown, or drag it below the dropdowns to
@@ -442,12 +445,25 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "panel_add_clip": """
+                <div style='font-size:14pt;'>Add Clip / Remove Clip<br></div>
+                <div>
+                        Adds the sound effect you selected in the Sound Bank as a clip, instead of replacing with it right
+                        away. You can add as many clips as you like; each one shows its clip number on the right. When
+                        you click Replace, the clips are joined into one sound effect.<br><br>
+                        If the sound effect you selected is already a clip, this button says "Remove Clip" and takes it
+                        out again.
+                </div>
+        """,
+
         "panel_replace_sound_bank": """
                 <div style='font-size:14pt;'>Replace<br></div>
                 <div>
                         Replaces the original sound effect with the one you selected in the Sound Bank. This will give you
                         the option to crop the sound effect to your liking, and then shows the sound effects of your project
-                        again.
+                        again.<br><br>
+                        If you added clips, Replace uses the clips instead of the selected sound effect. It opens a window
+                        where you can put the clips in order and crop each one before they are joined.
                 </div>
         """,
 
@@ -510,6 +526,68 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Use Selection<br></div>
                 <div>
                         Will use the selected portion of the sound effect.
+                </div>
+        """,
+
+        # ----- "Trim Replacement Sound" window when clips were added in the Sound Bank -----
+        "clips_list": """
+                <div style='font-size:14pt;'>List of Clips<br></div>
+                <div>
+                        The clips you added in the Sound Bank, in the order they will play. Click a clip to crop it with
+                        the Trim Bar and the Length Slider below. Drag a clip up or down to change the order.
+                </div>
+        """,
+
+        "clips_move_up": """
+                <div style='font-size:14pt;'>Move Up<br></div>
+                <div>
+                        Moves the selected clip one place up, so it plays earlier.
+                </div>
+        """,
+
+        "clips_move_down": """
+                <div style='font-size:14pt;'>Move Down<br></div>
+                <div>
+                        Moves the selected clip one place down, so it plays later.
+                </div>
+        """,
+
+        "clips_remove": """
+                <div style='font-size:14pt;'>Remove Clip<br></div>
+                <div>
+                        Takes the selected clip out of the list. The sound effect itself stays in the Sound Bank.
+                </div>
+        """,
+
+        "clips_play_pause": """
+                <div style='font-size:14pt;'>Play/Pause<br></div>
+                <div>
+                        Will play or pause all of the clips, one after another in the order of the list, each one cropped
+                        the way you set it.
+                </div>
+        """,
+
+        "clips_use_button": """
+                <div style='font-size:14pt;'>Use Clips<br></div>
+                <div>
+                        Joins the clips into one sound effect, in the order of the list and cropped the way you set them,
+                        and uses it as the replacement.
+                </div>
+        """,
+
+        "clips_add_more_button": """
+                <div style='font-size:14pt;'>Add More Clips<br></div>
+                <div>
+                        Goes back to the Sound Bank so you can add more clips. The clips you have are kept, along with
+                        their order and how you cropped them.
+                </div>
+        """,
+
+        "clips_cancel_button": """
+                <div style='font-size:14pt;'>Cancel<br></div>
+                <div>
+                        Will cancel replacing the sound effect and goes back to the Sound Bank. The clips you added are
+                        not kept.
                 </div>
         """,
 

@@ -1035,6 +1035,61 @@ def crop_wav_bytes(wav_bytes: bytes, start: int, length: int) -> bytes:
     return buf.getvalue()
 
 
+def _resampled(samples, rate, target_rate):
+    """``samples`` at ``target_rate`` instead of ``rate``, by linear interpolation."""
+    if rate == target_rate or len(samples) < 2:
+        return samples
+    count = max(1, int(round(len(samples) * target_rate / rate)))
+    step = rate / target_rate
+    last = len(samples) - 1
+    if _np is not None:
+        positions = _np.minimum(_np.arange(count) * step, last)
+        values = _np.interp(positions, _np.arange(len(samples)), _np.asarray(samples, dtype=_np.float64))
+        return _np.rint(values).astype(_np.int64).tolist()
+    result = []
+    for index in range(count):
+        position = min(index * step, last)
+        low = int(position)
+        high = min(low + 1, last)
+        result.append(int(round(samples[low] + (samples[high] - samples[low]) * (position - low))))
+    return result
+
+
+def join_wav_bytes(parts) -> bytes:
+    """Return a WAV (bytes) that plays ``parts`` one after another.
+
+    ``parts`` is ``[(wav_bytes, start, length)]``: the samples ``[start,
+    start+length)`` of each WAV are used.  The result has the highest sample
+    rate and the most channels found among the parts, so none of them loses
+    anything: a part with a lower rate is resampled and one with fewer
+    channels has its last channel repeated.
+    """
+    sounds = []
+    for wav_bytes, start, length in parts:
+        sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+        start = max(0, min(start, num_samples))
+        end = max(start, min(start + length, num_samples))
+        if channels:
+            sounds.append((sample_rate, [chan.samples[start:end] for chan in channels]))
+    if not sounds:
+        raise ValueError("There is nothing to join.")
+
+    rate = max(sample_rate for sample_rate, _channels in sounds)
+    joined = [ChannelData() for _ in range(max(len(channels) for _rate, channels in sounds))]
+    for sample_rate, channels in sounds:
+        for index, chan in enumerate(joined):
+            chan.samples.extend(_resampled(channels[min(index, len(channels) - 1)], sample_rate, rate))
+    sound = RwavSound(
+        encoding=ENC_PCM16,
+        sample_rate=rate,
+        num_samples=len(joined[0].samples),
+        channels=joined,
+    )
+    buf = io.BytesIO()
+    _write_wav(sound, buf)
+    return buf.getvalue()
+
+
 # --------------------------------------------------------------------------- #
 # CLI                                                                          #
 # --------------------------------------------------------------------------- #

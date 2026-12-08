@@ -36,7 +36,7 @@ DEMO_DIR = "Demo"
 PROGRAMDATA_DIR = "ProgramData"
 # A project's own collection of sounds to try out as replacements.
 SOUND_BANK_DIR = "SoundBank"
-# Which sound-bank sound each project sound was replaced with.
+# Which sound-bank sounds each project sound was replaced with.
 SOUND_BANK_USES_NAME = "_sound_bank_uses.json"
 # Where "Extract Instructions" puts the sounds of each instruction.
 INSTRUCTION_SOUNDS_DIR = os.path.join("Instructions", "Sounds")
@@ -716,15 +716,20 @@ def _sound_bank_name(project_dir, path):
 
 
 def load_sound_bank_uses(project_dir):
-    """``{project sound: sound-bank sound}``: which sound of the sound bank each
-    replaced project sound (the name of its WAV) was replaced with.  A project
-    sound replaced with a sound from elsewhere is not in it."""
+    """``{project sound: [sound-bank sounds]}``: which sounds of the sound bank
+    each replaced project sound (the name of its WAV) was made from, in the
+    order they play.  A project sound replaced with a sound from elsewhere is
+    not in it."""
     try:
         with open(os.path.join(project_dir, SOUND_BANK_USES_NAME), "r", encoding="utf-8") as handle:
             uses = json.load(handle)
     except (OSError, ValueError):
         return {}
-    return uses if isinstance(uses, dict) else {}
+    if not isinstance(uses, dict):
+        return {}
+    # A file written before clips could be joined names one sound, not a list.
+    return {filename: [names] if isinstance(names, str) else [str(name) for name in names]
+            for filename, names in uses.items() if isinstance(names, (str, list))}
 
 
 def _save_sound_bank_uses(project_dir, uses):
@@ -732,29 +737,31 @@ def _save_sound_bank_uses(project_dir, uses):
         json.dump(uses, handle, indent=2, sort_keys=True)
 
 
-def set_sound_bank_use(project_dir, filename, bank_path=None):
+def set_sound_bank_use(project_dir, filename, bank_paths=()):
     """Record what the project sound ``filename`` was just replaced with: the
-    sound-bank sound ``bank_path``, or (``None``) a sound from elsewhere, which
-    ends the use of whichever sound-bank sound it had before."""
+    sound-bank sounds ``bank_paths``, or (none) a sound from elsewhere, which
+    ends the use of whichever sound-bank sounds it had before."""
     uses = load_sound_bank_uses(project_dir)
     before = dict(uses)
-    if bank_path is None:
-        uses.pop(filename, None)
+    names = list(dict.fromkeys(_sound_bank_name(project_dir, path) for path in bank_paths or ()))
+    if names:
+        uses[filename] = names
     else:
-        uses[filename] = _sound_bank_name(project_dir, bank_path)
+        uses.pop(filename, None)
     if uses != before:
         _save_sound_bank_uses(project_dir, uses)
 
 
 def sound_bank_users(project_dir):
-    """``{sound-bank file: [project sounds replaced with it]}``, counting only the
+    """``{sound-bank file: [project sounds made from it]}``, counting only the
     project sounds that still have their replacement (see ``replaced_sounds``)."""
     replaced = replaced_sounds(project_dir)
     folder = _sound_bank_folder(project_dir)
     users = {}
-    for filename, name in sorted(load_sound_bank_uses(project_dir).items()):
+    for filename, names in sorted(load_sound_bank_uses(project_dir).items()):
         if filename in replaced:
-            users.setdefault(os.path.normcase(os.path.join(folder, *str(name).split("/"))), []).append(filename)
+            for name in names:
+                users.setdefault(os.path.normcase(os.path.join(folder, *name.split("/"))), []).append(filename)
     return users
 
 
@@ -764,7 +771,7 @@ def _follow_sound_bank_moves(project_dir, moved):
     names = {_sound_bank_name(project_dir, old): _sound_bank_name(project_dir, new)
              for old, new in moved.items() if old != new}
     uses = load_sound_bank_uses(project_dir)
-    followed = {filename: names.get(name, name) for filename, name in uses.items()}
+    followed = {filename: [names.get(name, name) for name in used] for filename, used in uses.items()}
     if followed != uses:
         _save_sound_bank_uses(project_dir, followed)
 
@@ -1043,7 +1050,7 @@ def carry_replacements(version, old_manifest, new_manifest, project_dir):
         # What is known about a replacement goes along with it.
         uses = load_sound_bank_uses(project_dir)
         if any(filename in uses for filename in renamed):
-            _save_sound_bank_uses(project_dir, {renamed.get(filename, filename): name for filename, name in uses.items()})
+            _save_sound_bank_uses(project_dir, {renamed.get(filename, filename): names for filename, names in uses.items()})
     return len(renamed)
 
 

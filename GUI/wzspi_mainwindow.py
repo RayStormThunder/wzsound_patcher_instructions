@@ -431,6 +431,10 @@ class CropBar(QWidget):
                 self.setMinimumHeight(44)
                 self.setCursor(Qt.OpenHandCursor)
 
+        def set_total(self, total_samples):
+                """Show another sound; follow with ``set_selection``."""
+                self.total = max(1, total_samples)
+
         def set_selection(self, start, length):
                 self.start = start
                 self.length = length
@@ -499,22 +503,14 @@ def playback_icon(button, playing):
         return QIcon(pix)
 
 
-class CropDialog(QDialog):
-        """Pick which part of a replacement sound to use.
+class _TrimDialog(QDialog):
+        """What the windows that trim a replacement share: the row that plays the
+        sound as it would be used (``_preview_wav``), from a temporary file.
+        ``result_wav`` holds the chosen audio once the dialog is accepted."""
 
-        The bar shows the whole sound with the selected part over it.  The whole
-        sound is selected to begin with; ``result_wav`` holds the chosen audio
-        once the dialog is accepted.
-        """
-
-        def __init__(self, wav_bytes, sample_rate, total_samples, parent=None):
+        def __init__(self, parent=None):
                 super().__init__(parent)
                 self.setWindowTitle("Trim Replacement Sound")
-                self.resize(460, 220)
-                self.wav_bytes = wav_bytes
-                self.sample_rate = max(1, sample_rate)
-                self.total = max(1, total_samples)
-                self._start = 0
                 self.result_wav = None
                 self._temp = None
                 self._preview_stale = True
@@ -523,31 +519,9 @@ class CropDialog(QDialog):
                 self.player = QMediaPlayer()
                 self.player.setAudioOutput(self.audio_output)
 
-                layout = QVBoxLayout(self)
-                info = QLabel(
-                        f"This sound is {self.total / self.sample_rate:.2f}s long. To use only part of it, "
-                        "shrink Length and drag the purple region along the bar. "
-                        "Play to hear the selection."
-                )
-                info.setWordWrap(True)
-                layout.addWidget(info)
-
-                self.bar = CropBar(self.total)
-                self.bar.startChanged.connect(self._on_bar_start)
-                layout.addWidget(self.bar)
-
-                len_row = QHBoxLayout()
-                len_row.addWidget(QLabel("Length:"))
-                self.len_slider = QSlider(Qt.Horizontal)
-                self.len_slider.setRange(1, self.total)
-                self.len_slider.setValue(self.total)
-                self.len_label = QLabel()
-                len_row.addWidget(self.len_slider, 1)
-                len_row.addWidget(self.len_label)
-                layout.addLayout(len_row)
-
-                # Player row (same controls as the main player's bottom row).
-                player_row = QHBoxLayout()
+        def _player_row(self):
+                """The play button, seek bar and time (the main player's bottom row)."""
+                row = QHBoxLayout()
                 self.play_btn = QPushButton()
                 self.play_btn.setFixedWidth(32)
                 self.play_btn.setToolTip("Play")
@@ -557,38 +531,27 @@ class CropDialog(QDialog):
                 self.seek_slider = QSlider(Qt.Horizontal)
                 self.seek_slider.setRange(0, 0)
                 self.time_label = QLabel("0.00s / 0.00s")
-                player_row.addWidget(self.play_btn)
-                player_row.addWidget(self.seek_slider, 1)
-                player_row.addWidget(self.time_label)
-                layout.addLayout(player_row)
+                row.addWidget(self.play_btn)
+                row.addWidget(self.seek_slider, 1)
+                row.addWidget(self.time_label)
 
-                action_row = QHBoxLayout()
-                use_btn = QPushButton("Use Selection")
-                use_btn.setDefault(True)
-                cancel_btn = QPushButton("Cancel")
-                action_row.addStretch(1)
-                action_row.addWidget(use_btn)
-                action_row.addWidget(cancel_btn)
-                layout.addLayout(action_row)
-
-                hook_hover = getattr(parent, "hook_hover", None)
-                if hook_hover:
-                        hook_hover(self.bar, "trim_bar")
-                        hook_hover(self.len_slider, "trim_length_slider")
-                        hook_hover(self.play_btn, "trim_play_pause")
-                        hook_hover(self.seek_slider, "trim_seek_slider")
-                        hook_hover(cancel_btn, "trim_cancel_button")
-                        hook_hover(use_btn, "trim_use_button")
-
-                self.len_slider.valueChanged.connect(self._update)
                 self.play_btn.clicked.connect(self._toggle_playback)
                 self.seek_slider.sliderMoved.connect(self.player.setPosition)
                 self.player.positionChanged.connect(self._on_crop_position)
                 self.player.durationChanged.connect(self._on_crop_duration)
                 self.player.playbackStateChanged.connect(self._on_playback_state_changed)
-                use_btn.clicked.connect(self._use_selection)
-                cancel_btn.clicked.connect(self.reject)
-                self._update()
+                return row
+
+        def _preview_wav(self):
+                """The sound as it would be used now, as a WAV (bytes)."""
+                raise NotImplementedError
+
+        def _preview_changed(self, seconds):
+                """What would be used changed: stop playing and show its new length."""
+                self.player.stop()
+                self._preview_stale = True
+                self.seek_slider.setValue(0)
+                self.time_label.setText(f"0.00s / {seconds:.2f}s")
 
         @staticmethod
         def _fmt(ms):
@@ -596,45 +559,13 @@ class CropDialog(QDialog):
                         ms = 0
                 return f"{ms / 1000:.2f}s"
 
-        def _selection(self):
-                length = self.len_slider.value()
-                start = self._start
-                if start + length > self.total:
-                        start = self.total - length
-                return max(0, start), length
-
-        def _selected_wav(self):
-                start, length = self._selection()
-                if start == 0 and length >= self.total:
-                        return self.wav_bytes
-                return rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
-
-        def _on_bar_start(self, start):
-                self._start = max(0, min(start, self.total - self.len_slider.value()))
-                self._selection_changed()
-
-        def _update(self):
-                # Keep the start within range when the length changes.
-                self._start = max(0, min(self._start, self.total - self.len_slider.value()))
-                self._selection_changed()
-
-        def _selection_changed(self):
-                start, length = self._selection()
-                self.bar.set_selection(start, length)
-                self.len_label.setText(f"{length / self.sample_rate:.2f}s")
-                # The selection changed: stop playback and show the new length.
-                self.player.stop()
-                self._preview_stale = True
-                self.seek_slider.setValue(0)
-                self.time_label.setText(f"0.00s / {length / self.sample_rate:.2f}s")
-
         def _toggle_playback(self):
                 if self.player.playbackState() == QMediaPlayer.PlayingState:
                         self.player.pause()
                         return
                 if self._preview_stale:
                         try:
-                                selected = self._selected_wav()
+                                selected = self._preview_wav()
                         except Exception:
                                 return
                         self._cleanup_temp()
@@ -660,14 +591,6 @@ class CropDialog(QDialog):
                 self.seek_slider.setRange(0, duration)
                 self.time_label.setText(f"{self._fmt(self.player.position())} / {self._fmt(duration)}")
 
-        def _use_selection(self):
-                try:
-                        self.result_wav = self._selected_wav()
-                except Exception as e:
-                        QMessageBox.critical(self, "Error", f"Could not trim the sound:\n{e}")
-                        return
-                self.accept()
-
         def _cleanup_temp(self):
                 # Release the preview file before deleting it.
                 self.player.stop()
@@ -682,6 +605,336 @@ class CropDialog(QDialog):
         def done(self, result):
                 self._cleanup_temp()
                 super().done(result)
+
+
+class CropDialog(_TrimDialog):
+        """Pick which part of a replacement sound to use.
+
+        The bar shows the whole sound with the selected part over it.  The whole
+        sound is selected to begin with.
+        """
+
+        def __init__(self, wav_bytes, sample_rate, total_samples, parent=None):
+                super().__init__(parent)
+                self.resize(460, 220)
+                self.wav_bytes = wav_bytes
+                self.sample_rate = max(1, sample_rate)
+                self.total = max(1, total_samples)
+                self._start = 0
+
+                layout = QVBoxLayout(self)
+                info = QLabel(
+                        f"This sound is {self.total / self.sample_rate:.2f}s long. To use only part of it, "
+                        "shrink Length and drag the purple region along the bar. "
+                        "Play to hear the selection."
+                )
+                info.setWordWrap(True)
+                layout.addWidget(info)
+
+                self.bar = CropBar(self.total)
+                self.bar.startChanged.connect(self._on_bar_start)
+                layout.addWidget(self.bar)
+
+                len_row = QHBoxLayout()
+                len_row.addWidget(QLabel("Length:"))
+                self.len_slider = QSlider(Qt.Horizontal)
+                self.len_slider.setRange(1, self.total)
+                self.len_slider.setValue(self.total)
+                self.len_label = QLabel()
+                len_row.addWidget(self.len_slider, 1)
+                len_row.addWidget(self.len_label)
+                layout.addLayout(len_row)
+
+                layout.addLayout(self._player_row())
+
+                action_row = QHBoxLayout()
+                use_btn = QPushButton("Use Selection")
+                use_btn.setDefault(True)
+                cancel_btn = QPushButton("Cancel")
+                action_row.addStretch(1)
+                action_row.addWidget(use_btn)
+                action_row.addWidget(cancel_btn)
+                layout.addLayout(action_row)
+
+                hook_hover = getattr(parent, "hook_hover", None)
+                if hook_hover:
+                        hook_hover(self.bar, "trim_bar")
+                        hook_hover(self.len_slider, "trim_length_slider")
+                        hook_hover(self.play_btn, "trim_play_pause")
+                        hook_hover(self.seek_slider, "trim_seek_slider")
+                        hook_hover(cancel_btn, "trim_cancel_button")
+                        hook_hover(use_btn, "trim_use_button")
+
+                self.len_slider.valueChanged.connect(self._update)
+                use_btn.clicked.connect(self._use_selection)
+                cancel_btn.clicked.connect(self.reject)
+                self._update()
+
+        def _selection(self):
+                length = self.len_slider.value()
+                start = self._start
+                if start + length > self.total:
+                        start = self.total - length
+                return max(0, start), length
+
+        def _preview_wav(self):
+                start, length = self._selection()
+                if start == 0 and length >= self.total:
+                        return self.wav_bytes
+                return rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
+
+        def _on_bar_start(self, start):
+                self._start = max(0, min(start, self.total - self.len_slider.value()))
+                self._selection_changed()
+
+        def _update(self):
+                # Keep the start within range when the length changes.
+                self._start = max(0, min(self._start, self.total - self.len_slider.value()))
+                self._selection_changed()
+
+        def _selection_changed(self):
+                start, length = self._selection()
+                self.bar.set_selection(start, length)
+                self.len_label.setText(f"{length / self.sample_rate:.2f}s")
+                self._preview_changed(length / self.sample_rate)
+
+        def _use_selection(self):
+                try:
+                        self.result_wav = self._preview_wav()
+                except Exception as e:
+                        QMessageBox.critical(self, "Error", f"Could not trim the sound:\n{e}")
+                        return
+                self.accept()
+
+
+class Clip:
+        """A sound of the sound bank added as a clip of the replacement that is
+        being put together: the file, and the part of it to use (in samples)."""
+
+        def __init__(self, path):
+                self.path = path
+                self.wav = None         # the sound as a 16-bit WAV, once it was read
+                self.rate = 1
+                self.total = 1
+                self.start = 0
+                self.length = 1
+
+        def load(self):
+                """Read the sound, the first time; all of it is used to begin with."""
+                if self.wav is None:
+                        self.wav, rate, total = read_sound_as_wav(self.path)
+                        self.rate, self.total = max(1, rate), max(1, total)
+                        self.start, self.length = 0, self.total
+
+        @property
+        def seconds(self):
+                return self.length / self.rate
+
+
+class ClipsDialog(_TrimDialog):
+        """Put several clips together as one replacement sound.
+
+        The list holds the clips in the order they play; the one that is clicked
+        is trimmed the way ``CropDialog`` trims a single sound.  Play plays all
+        of them, in order and as trimmed.
+
+        When the dialog is not accepted, ``keep_clips`` tells whether the clips
+        are to be kept ("Add More Clips") or not (Cancel); ``clips()`` is what
+        is left of them, in their order.
+        """
+
+        def __init__(self, clips, parent=None):
+                super().__init__(parent)
+                self.resize(520, 460)
+                self.keep_clips = False
+                self._clips = dict(enumerate(clips))    # by the number their list item holds
+
+                layout = QVBoxLayout(self)
+                info = QLabel(
+                        "The clips play one after another, in the order of this list, and are joined into one "
+                        "sound. Drag a clip, or use Move Up and Move Down, to change the order. Click a clip to "
+                        "trim it: shrink Length and drag the purple region along the bar. Play to hear all of "
+                        "the clips as they are trimmed."
+                )
+                info.setWordWrap(True)
+                layout.addWidget(info)
+
+                self.clip_list = QListWidget()
+                self.clip_list.setDragDropMode(QAbstractItemView.InternalMove)
+                self.clip_list.setDefaultDropAction(Qt.MoveAction)
+                for number in self._clips:
+                        item = QListWidgetItem()
+                        item.setData(Qt.UserRole, number)
+                        self.clip_list.addItem(item)
+                self.up_btn = QPushButton("Move Up")
+                self.down_btn = QPushButton("Move Down")
+                self.remove_btn = QPushButton("Remove Clip")
+                side = QVBoxLayout()
+                side.addWidget(self.up_btn)
+                side.addWidget(self.down_btn)
+                side.addWidget(self.remove_btn)
+                side.addStretch(1)
+                list_row = QHBoxLayout()
+                list_row.addWidget(self.clip_list, 1)
+                list_row.addLayout(side)
+                layout.addLayout(list_row, 1)
+
+                self.clip_label = QLabel()
+                layout.addWidget(self.clip_label)
+                self.bar = CropBar(1)
+                self.bar.startChanged.connect(self._on_bar_start)
+                layout.addWidget(self.bar)
+
+                len_row = QHBoxLayout()
+                len_row.addWidget(QLabel("Length:"))
+                self.len_slider = QSlider(Qt.Horizontal)
+                self.len_label = QLabel()
+                len_row.addWidget(self.len_slider, 1)
+                len_row.addWidget(self.len_label)
+                layout.addLayout(len_row)
+
+                layout.addLayout(self._player_row())
+
+                action_row = QHBoxLayout()
+                self.use_btn = QPushButton("Use Clips")
+                self.use_btn.setDefault(True)
+                more_btn = QPushButton("Add More Clips")
+                cancel_btn = QPushButton("Cancel")
+                action_row.addStretch(1)
+                action_row.addWidget(self.use_btn)
+                action_row.addWidget(more_btn)
+                action_row.addWidget(cancel_btn)
+                layout.addLayout(action_row)
+
+                hook_hover = getattr(parent, "hook_hover", None)
+                if hook_hover:
+                        hook_hover(self.clip_list, "clips_list")
+                        hook_hover(self.up_btn, "clips_move_up")
+                        hook_hover(self.down_btn, "clips_move_down")
+                        hook_hover(self.remove_btn, "clips_remove")
+                        hook_hover(self.bar, "trim_bar")
+                        hook_hover(self.len_slider, "trim_length_slider")
+                        hook_hover(self.play_btn, "clips_play_pause")
+                        hook_hover(self.seek_slider, "trim_seek_slider")
+                        hook_hover(self.use_btn, "clips_use_button")
+                        hook_hover(more_btn, "clips_add_more_button")
+                        hook_hover(cancel_btn, "clips_cancel_button")
+
+                # A clip dragged to another place: the list is read again once the drop is over.
+                self._reorder_timer = QTimer(self)
+                self._reorder_timer.setSingleShot(True)
+                self._reorder_timer.setInterval(0)
+                self._reorder_timer.timeout.connect(self._list_changed)
+                model = self.clip_list.model()
+                for signal in (model.rowsMoved, model.rowsInserted, model.rowsRemoved):
+                        signal.connect(lambda *_: self._reorder_timer.start())
+
+                self.clip_list.currentItemChanged.connect(lambda *_: self._show_clip())
+                self.len_slider.valueChanged.connect(self._on_length)
+                self.up_btn.clicked.connect(lambda: self._move(-1))
+                self.down_btn.clicked.connect(lambda: self._move(1))
+                self.remove_btn.clicked.connect(self._remove)
+                self.use_btn.clicked.connect(self._use_clips)
+                more_btn.clicked.connect(self._add_more)
+                cancel_btn.clicked.connect(self.reject)
+
+                self.clip_list.setCurrentRow(0)
+                self._list_changed()
+
+        def clips(self):
+                """The clips, in the order of the list."""
+                return [self._clips[self.clip_list.item(row).data(Qt.UserRole)]
+                        for row in range(self.clip_list.count())]
+
+        def _current(self):
+                item = self.clip_list.currentItem()
+                return self._clips[item.data(Qt.UserRole)] if item is not None else None
+
+        def _list_changed(self):
+                """The clips or their order changed."""
+                for row, clip in enumerate(self.clips()):
+                        self.clip_list.item(row).setText(
+                                f"{row + 1}.  {os.path.basename(clip.path)}   ({clip.seconds:.2f}s)")
+                self._show_clip()
+                self._changed()
+
+        def _changed(self):
+                """What would be used changed."""
+                clips = self.clips()
+                self._preview_changed(sum(clip.seconds for clip in clips))
+                for widget in (self.play_btn, self.seek_slider, self.use_btn):
+                        widget.setEnabled(bool(clips))
+
+        def _show_clip(self):
+                """Show the clip that is clicked in the bar and the length slider."""
+                clip = self._current()
+                row = self.clip_list.currentRow()
+                for widget in (self.bar, self.len_slider, self.remove_btn):
+                        widget.setEnabled(clip is not None)
+                self.up_btn.setEnabled(clip is not None and row > 0)
+                self.down_btn.setEnabled(clip is not None and row < self.clip_list.count() - 1)
+                if clip is None:
+                        self.clip_label.setText("There are no clips left. Add More Clips takes you back to add some.")
+                        self.len_label.setText("")
+                        return
+                self.clip_label.setText(f"{os.path.basename(clip.path)} is {clip.total / clip.rate:.2f}s long.")
+                with QSignalBlocker(self.len_slider):
+                        self.len_slider.setRange(1, clip.total)
+                        self.len_slider.setValue(clip.length)
+                self.bar.set_total(clip.total)
+                self.bar.set_selection(clip.start, clip.length)
+                self.len_label.setText(f"{clip.seconds:.2f}s")
+
+        def _on_bar_start(self, start):
+                clip = self._current()
+                if clip is not None:
+                        clip.start = max(0, min(start, clip.total - clip.length))
+                        self._trimmed(clip)
+
+        def _on_length(self, length):
+                clip = self._current()
+                if clip is not None:
+                        clip.length = max(1, min(length, clip.total))
+                        clip.start = max(0, min(clip.start, clip.total - clip.length))
+                        self._trimmed(clip)
+
+        def _trimmed(self, clip):
+                self.bar.set_selection(clip.start, clip.length)
+                self._list_changed()
+
+        def _move(self, step):
+                row = self.clip_list.currentRow()
+                target = row + step
+                if row < 0 or not 0 <= target < self.clip_list.count():
+                        return
+                item = self.clip_list.takeItem(row)
+                self.clip_list.insertItem(target, item)
+                self.clip_list.setCurrentItem(item)
+                self._list_changed()
+
+        def _remove(self):
+                row = self.clip_list.currentRow()
+                if row >= 0:
+                        self.clip_list.takeItem(row)
+                        self._list_changed()
+
+        def _preview_wav(self):
+                clips = self.clips()
+                if len(clips) == 1 and clips[0].start == 0 and clips[0].length >= clips[0].total:
+                        return clips[0].wav
+                return rwav_converter.join_wav_bytes([(clip.wav, clip.start, clip.length) for clip in clips])
+
+        def _use_clips(self):
+                try:
+                        self.result_wav = self._preview_wav()
+                except Exception as e:
+                        QMessageBox.critical(self, "Error", f"Could not join the clips:\n{e}")
+                        return
+                self.accept()
+
+        def _add_more(self):
+                self.keep_clips = True
+                self.reject()
 
 
 class DescriptionStyle(QSyntaxHighlighter):
@@ -1075,14 +1328,24 @@ class SoundBankRow(QPushButton):
                 self._pressed_at = None
                 self.setCheckable(True)
                 self.set_marked(False)
-                if used:
-                        # How many of the project's sounds were replaced with this one.
-                        counter = QLabel(f"Used {used}")
-                        counter.setAttribute(Qt.WA_TransparentForMouseEvents)       # clicks and drags are the row's
-                        inside = QHBoxLayout(self)
-                        inside.setContentsMargins(6, 0, 8, 0)
-                        inside.addStretch(1)
-                        inside.addWidget(counter)
+                # On the right: which clip of the replacement being put together it is,
+                # and how many of the project's sounds were made from it.
+                self._clip_label = QLabel()
+                self._clip_label.setStyleSheet("font-weight: bold;")
+                used_label = QLabel(f"Used {used}" if used else "")
+                inside = QHBoxLayout(self)
+                inside.setContentsMargins(6, 0, 8, 0)
+                inside.setSpacing(12)
+                inside.addStretch(1)
+                for label in (self._clip_label, used_label):
+                        label.setAttribute(Qt.WA_TransparentForMouseEvents)       # clicks and drags are the row's
+                        label.setVisible(bool(label.text()))
+                        inside.addWidget(label)
+
+        def set_clip(self, number):
+                """Show that the sound is clip ``number`` (0: it is not a clip)."""
+                self._clip_label.setText(f"Clip {number}" if number else "")
+                self._clip_label.setVisible(bool(number))
 
         def set_marked(self, marked):
                 style = SOUND_BANK_ROW_STYLE % (f"background-color: {SOUND_BANK_HIGHLIGHT}; " if marked else "")
@@ -2499,6 +2762,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._bank_marked = set()       # the sounds marked (Ctrl or Shift) to be dragged together
                 self._bank_anchor = None        # where a Shift-click's range starts
                 self._bank_drop = None          # (sounds, dropdown or None) dropped by the drag in progress
+                self._bank_clips = []           # the sounds added as clips of the replacement, in order
                 self.sound_bank_add = QPushButton("Add Sound Effects to Sound Bank")
                 self.sound_bank_add.clicked.connect(self._add_to_sound_bank)
                 self.sound_bank_add_group = QPushButton("Add Dropdown")
@@ -2540,15 +2804,21 @@ class WZSPI_MainWindow(QMainWindow):
                 self._source_group.addButton(self.radio_modified)
                 self.radio_original.toggled.connect(lambda on: self._set_source("original") if on else None)
                 self.radio_modified.toggled.connect(lambda on: self._set_source("modified") if on else None)
-                self.panel_test = QPushButton("Test")
-                self.panel_test.clicked.connect(self._toggle_sound_bank)
-                self.panel_replace = QPushButton("Replace")
+                # On the project's sounds these are "File Explorer" (replace with a file
+                # picked there) and "Sound Bank"; on the sound bank they are "Replace" and
+                # "Back", with "Add Clip" between them (see ``_show_sound_bank``).
+                self.panel_replace = QPushButton("File Explorer")
                 self.panel_replace.clicked.connect(self._replace_selected)
+                self.panel_test = QPushButton("Sound Bank")
+                self.panel_test.clicked.connect(self._toggle_sound_bank)
+                self.panel_add_clip = QPushButton("Add Clip")
+                self.panel_add_clip.clicked.connect(self._toggle_bank_clip)
+                self._panel_buttons = QHBoxLayout()
                 row1.addWidget(self.radio_original)
                 row1.addWidget(self.radio_modified)
                 row1.addStretch(1)
-                row1.addWidget(self.panel_test)
-                row1.addWidget(self.panel_replace)
+                row1.addLayout(self._panel_buttons)
+                self._arrange_panel_buttons(False)
 
                 # Row 2: play/pause / seek bar / timestamps
                 row2 = QHBoxLayout()
@@ -2570,7 +2840,7 @@ class WZSPI_MainWindow(QMainWindow):
                 vbox.addLayout(row1)
                 vbox.addLayout(row2)
 
-                for name in ("radio_original", "radio_modified", "panel_test", "panel_replace",
+                for name in ("radio_original", "radio_modified", "panel_test", "panel_add_clip", "panel_replace",
                              "btn_play_pause", "seek_slider", "sound_bank_add", "sound_bank_add_group"):
                         self.hook_hover(getattr(self, name), name)
 
@@ -2578,6 +2848,16 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.verticalLayout_2.addWidget(panel)
                 panel.setVisible(False)
                 self._set_player_enabled(False)
+
+        def _arrange_panel_buttons(self, sound_bank):
+                """Put the panel's buttons in the order of the page that is shown."""
+                buttons = ((self.panel_test, self.panel_add_clip, self.panel_replace) if sound_bank
+                           else (self.panel_replace, self.panel_test))
+                for button in (self.panel_test, self.panel_add_clip, self.panel_replace):
+                        self._panel_buttons.removeWidget(button)
+                for button in buttons:
+                        self._panel_buttons.addWidget(button)
+                self.panel_add_clip.setVisible(sound_bank)
 
         def _set_player_enabled(self, enabled):
                 for widget in (self.radio_original, self.radio_modified, self.panel_test, self.panel_replace,
@@ -2863,7 +3143,10 @@ class WZSPI_MainWindow(QMainWindow):
                 self.ui.sound_effects_edit.setVisible(not shown)
                 self.sound_bank_bar.setVisible(shown)
                 self.sound_bank_list.setVisible(shown)
-                self.panel_test.setText("Back" if shown else "Test")
+                self._bank_clips = []
+                self.panel_test.setText("Back" if shown else "Sound Bank")
+                self.panel_replace.setText("Replace" if shown else "File Explorer")
+                self._arrange_panel_buttons(shown)
                 for name, bank_key in SOUND_BANK_HOVER_KEYS.items():
                         getattr(self, name).setProperty(HOVER_KEY, bank_key if shown else name)
 
@@ -2881,7 +3164,6 @@ class WZSPI_MainWindow(QMainWindow):
                 self._populate_sound_bank()
                 # Whatever "Start on Modified" says: the sounds listened to here are the new ones.
                 self._set_bank_source("modified")
-                self.panel_replace.setEnabled(False)       # until a sound is picked
                 self._load_media(autoplay=False)
 
         def _leave_sound_bank(self):
@@ -2938,6 +3220,7 @@ class WZSPI_MainWindow(QMainWindow):
                         layout.addWidget(empty)
                 layout.addStretch(1)
                 self._bank_marked &= {row.path for row in self._bank_rows}
+                self._refresh_bank_clips()
 
                 # The list stays where it was scrolled to.
                 bar = self.sound_bank_list.verticalScrollBar()
@@ -3030,7 +3313,10 @@ class WZSPI_MainWindow(QMainWindow):
                 if picked:
                         picked = moved.get(picked, picked)
                         self._bank_selected = picked if os.path.isfile(picked) else None
-                        self.panel_replace.setEnabled(bool(self._bank_selected))
+                # The clips are still the same sounds, wherever they went.
+                for clip in self._bank_clips:
+                        clip.path = moved.get(clip.path, clip.path)
+                self._bank_clips = [clip for clip in self._bank_clips if os.path.isfile(clip.path)]
                 self._load_media(autoplay=False)
                 self._bank_marked.clear()
                 self._populate_sound_bank()
@@ -3099,8 +3385,35 @@ class WZSPI_MainWindow(QMainWindow):
                 for row in self._bank_rows:
                         row.set_marked(False)
                 self._set_bank_source("modified")
-                self.panel_replace.setEnabled(True)
+                self._refresh_bank_clips()
                 self._load_media(autoplay=self.settings["auto_play_on_click"])
+
+        def _toggle_bank_clip(self):
+                """Add Clip / Remove Clip: add the sound that is picked to the clips of
+                the replacement, or take it out when it is one of them."""
+                picked = self._bank_selected
+                if not picked:
+                        return
+                kept = [clip for clip in self._bank_clips if os.path.normcase(clip.path) != os.path.normcase(picked)]
+                if len(kept) == len(self._bank_clips):
+                        kept.append(Clip(picked))
+                self._bank_clips = kept
+                self._refresh_bank_clips()
+
+        def _refresh_bank_clips(self):
+                """Show which sounds of the sound bank are clips, and what the buttons
+                do with the sound that is picked."""
+                if not self._bank_target:
+                        return
+                numbers = {os.path.normcase(clip.path): number for number, clip in enumerate(self._bank_clips, 1)}
+                for row in self._bank_rows:
+                        row.set_clip(numbers.get(os.path.normcase(row.path), 0))
+                picked = self._bank_selected
+                self.panel_add_clip.setEnabled(bool(picked))
+                self.panel_add_clip.setText(
+                        "Remove Clip" if picked and os.path.normcase(picked) in numbers else "Add Clip")
+                # Replace uses the clips when there are any, else the sound that is picked.
+                self.panel_replace.setEnabled(bool(picked) or bool(self._bank_clips))
 
         def _add_to_sound_bank(self):
                 paths, _ = QFileDialog.getOpenFileNames(
@@ -3120,36 +3433,85 @@ class WZSPI_MainWindow(QMainWindow):
                 for btn in self._row_buttons.get(filename, []):
                         btn.setIcon(self._status_icon(has_mod))
 
+        def _read_sound(self, read):
+                """Run ``read()``, which reads sound files, behind a wait cursor.  Returns
+                what it returned, or ``None`` after telling why a file could not be read."""
+                QApplication.setOverrideCursor(Qt.WaitCursor)
+                try:
+                        result, problem = read(), None
+                except Exception as e:
+                        result, problem = None, e
+                finally:
+                        QApplication.restoreOverrideCursor()
+                if problem is not None:
+                        QMessageBox.critical(self, "Unreadable Sound", f"Could not read that sound file:\n{problem}")
+                return result
+
+        def _replacement_from_file(self, file_path):
+                """The part of the sound file ``file_path`` the user wants as the
+                replacement, as a WAV (bytes); ``None`` when there is to be none."""
+                # Any sound file works: it is converted to a 16-bit WAV here.
+                sound = self._read_sound(lambda: read_sound_as_wav(file_path))
+                if sound is None:
+                        return None
+                # Let the user keep the whole sound or pick a slice of it.
+                self.media_player.pause()
+                dialog = CropDialog(*sound, self)
+                if dialog.exec() != QDialog.Accepted:
+                        return None
+                return dialog.result_wav
+
+        def _replacement_from_clips(self):
+                """The clips added on the sound bank, trimmed and joined as the user wants
+                them: ``(WAV bytes, the sound-bank sounds used)``; ``None`` when there is
+                to be no replacement (yet)."""
+                clips = self._bank_clips
+                unreadable = []
+
+                def read():
+                        for clip in clips:
+                                try:
+                                        clip.load()
+                                except Exception as e:
+                                        unreadable.append(clip)
+                                        raise ValueError(f"{os.path.basename(clip.path)}: {e}")
+                        return True
+
+                if self._read_sound(read) is None:
+                        # The clip that cannot be read is taken out; the others stay.
+                        self._bank_clips = [clip for clip in clips if clip not in unreadable]
+                        self._refresh_bank_clips()
+                        return None
+
+                self.media_player.pause()
+                dialog = ClipsDialog(clips, self)
+                if dialog.exec() == QDialog.Accepted and dialog.result_wav is not None:
+                        return dialog.result_wav, [clip.path for clip in dialog.clips()]
+                # "Add More Clips" keeps them, as they were left; Cancel does not.
+                self._bank_clips = dialog.clips() if dialog.keep_clips else []
+                self._refresh_bank_clips()
+                return None
+
         def _replace_selected(self):
+                """Replace the selected sound: with a file picked in the file explorer, or
+                on the sound bank with the clips added there or the sound picked there."""
                 if not self.selected_filename:
                         return
                 filename = self.selected_filename
                 meta = self._row_meta[filename]
 
-                if self._bank_target:
-                        file_path = self._bank_selected       # the sound picked in the sound bank
+                bank_sounds = []        # the sounds of the sound bank it is made from
+                if self._bank_target and self._bank_clips:
+                        joined = self._replacement_from_clips()
+                        wav_bytes, bank_sounds = joined if joined else (None, [])
+                elif self._bank_target:
+                        wav_bytes = self._replacement_from_file(self._bank_selected) if self._bank_selected else None
+                        bank_sounds = [self._bank_selected]
                 else:
                         file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement sound", "", SOUND_FILE_FILTER)
-                if not file_path:
+                        wav_bytes = self._replacement_from_file(file_path) if file_path else None
+                if wav_bytes is None:
                         return
-
-                # Any sound file works: it is converted to a 16-bit WAV here.
-                QApplication.setOverrideCursor(Qt.WaitCursor)
-                try:
-                        wav_bytes, sample_rate, total_samples = read_sound_as_wav(file_path)
-                except Exception as e:
-                        QApplication.restoreOverrideCursor()
-                        QMessageBox.critical(self, "Unreadable Sound",
-                                f"Could not read that sound file:\n{e}")
-                        return
-                QApplication.restoreOverrideCursor()
-
-                # Let the user keep the whole sound or pick a slice of it.
-                self.media_player.pause()
-                dialog = CropDialog(wav_bytes, sample_rate, total_samples, self)
-                if dialog.exec() != QDialog.Accepted or dialog.result_wav is None:
-                        return
-                wav_bytes = dialog.result_wav
 
                 # The WAV is all a replacement is: it is encoded when patching, and
                 # the patch rebuilds the WZSound to fit, so any size is allowed.
@@ -3167,10 +3529,10 @@ class WZSPI_MainWindow(QMainWindow):
                         self._load_media(autoplay=False)
                         return
 
-                # Which sound-bank sound it was replaced with, for the sound bank's counters
+                # Which sound-bank sounds it was made from, for the sound bank's counters
                 # (none when the sound came from elsewhere).
                 try:
-                        wp.set_sound_bank_use(project_dir, filename, self._bank_selected if self._bank_target else None)
+                        wp.set_sound_bank_use(project_dir, filename, bank_sounds)
                 except OSError as e:
                         print(f"[WARN] Could not record the Sound Bank use: {e}")
                 self._leave_sound_bank()        # replaced: back to the project's sounds
