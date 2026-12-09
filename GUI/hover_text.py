@@ -485,22 +485,13 @@ def get_hover_descriptions() -> dict[str, str]:
                         This UI element shows two things. There is a gray bar which is the base uploaded audio file. There
                         is then a purple bar on top which you can shorten by dragging either of its ends, and then move
                         across the gray bar by dragging its middle, to select the portion of the audio you want to use.
-                        When a Silence is selected in the List of Clips, the purple bar is how long that silence is: drag
-                        its end to make it longer or shorter, up to five seconds.
-                </div>
-        """,
-
-        "trim_fade_slider": """
-                <div style='font-size:14pt;'>Fade Clips<br></div>
-                <div>
-                        Makes the clips fade into each other instead of one stopping and the next one starting. The
-                        slider sets how long they overlap, up to five seconds: each clip starts that long before the
-                        clip ahead of it ends, and gets louder while that one gets quieter. At 0.00s the clips simply
-                        follow each other.<br><br>
-                        The replacement gets shorter by this much for every clip after the first. A clip that is
-                        shorter than this overlaps by its whole length. A Silence in the list fades like a clip, so
-                        the clip before it fades out and the clip after it fades in. Play to hear the result before
-                        you use it. Your sound files are not changed.
+                        When a Silence is selected in the List of Clips, the purple bar is how long that silence is:
+                        drag its end to make it longer or shorter, up to five seconds.<br><br>
+                        When a Fade is selected, the gray bar is the clip it fades (the shorter one for a Fade Between
+                        two clips) and the purple part is how much of that clip fades. Its shape shows what happens to
+                        the volume: rising for a Fade In, falling for a Fade Out, and one falling while the other rises
+                        for a Fade Between. Drag its end to make the fade longer or shorter. A Fade Out sits at the end
+                        of the bar, where it happens, so there you drag its start.
                 </div>
         """,
 
@@ -543,7 +534,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         The clips you added in the Sound Bank, in the order they will play, joined into one sound effect.
                         Click a clip to crop it with the Trim Bar under the list. Drag a clip up or down to change the
-                        order. A Silence you added is listed here too: click it to change how long it is.
+                        order. A Silence or a Fade you added is listed here too: click it to change how long it is.
                 </div>
         """,
 
@@ -567,6 +558,21 @@ def get_hover_descriptions() -> dict[str, str]:
                         Adds half a second of silence to the list, right after the selected clip. Use it to leave a pause
                         between two clips, or before the first or after the last one. Click the Silence in the list and
                         drag the end of the Trim Bar to change how long it is. You can move and remove it like a clip.
+                </div>
+        """,
+
+        "clips_add_fade": """
+                <div style='font-size:14pt;'>Add Fade<br></div>
+                <div>
+                        Adds a Fade to the list, right after the selected clip. A Fade is not a sound: it tells the
+                        clips next to it how to fade, and the list names it by what it does where it is.<br><br>
+                        <b>Fade Between</b> two clips: the first gets quieter while the second gets louder, and they
+                        overlap for as long as the Fade is, so the replacement gets that much shorter.<br>
+                        <b>Fade In</b>, at the top of the list: the first clip starts silent and gets louder.<br>
+                        <b>Fade Out</b>, at the bottom of the list: the last clip gets quieter until it is silent.<br><br>
+                        Move it with Move Up and Move Down or by dragging it. Click the Fade in the list and drag the
+                        end of the purple part of the Trim Bar to change how long it is. A Fade is never longer than
+                        the clip it fades. Without a Fade between them, one clip simply follows the other.
                 </div>
         """,
 

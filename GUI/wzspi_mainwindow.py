@@ -17,7 +17,7 @@ import shutil
 import subprocess
 
 from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout, QToolTip
-from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag, QPainterPath
 from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPoint, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker, QMimeData
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
@@ -424,9 +424,12 @@ class CropBar(QWidget):
         """The whole sound as a grey bar, with the part of it that is kept in purple.
 
         The purple part is cut shorter by dragging either of its ends, where a
-        grip is drawn, and moved along the sound by dragging its middle.  With
-        ``fixed_start`` it always starts where the bar does and only its end is
-        dragged: that is how the length of a silence is set.
+        grip is drawn, and moved along the sound by dragging its middle.  When
+        one of its ends is ``fixed`` ("start" or "end") only the other end is
+        dragged: that is how the length of a silence or of a fade is set.  A
+        fade is drawn as what it does to the loudness: rising for a fade in
+        (``fade`` is "in"), falling for a fade out ("out"), and one falling
+        while the next rises for a fade between two clips ("between").
         """
 
         selectionChanged = Signal(int, int)     # where the kept part starts and how long it is, in samples
@@ -438,17 +441,19 @@ class CropBar(QWidget):
                 self.total = max(1, total_samples)
                 self.start = 0
                 self.length = self.total
-                self.fixed_start = False
+                self.fixed = None
+                self.fade = None
                 self._drag = None       # what the mouse holds: "left", "right" (an end) or "move"
                 self._drag_dx = 0.0     # from what it holds to the mouse, in pixels
                 self._hover = None      # what the mouse is over, in the same words
                 self.setMinimumHeight(44)
                 self.setMouseTracking(True)
 
-        def set_total(self, total_samples, fixed_start=False):
+        def set_total(self, total_samples, fixed=None, fade=None):
                 """Show another sound; follow with ``set_selection``."""
                 self.total = max(1, total_samples)
-                self.fixed_start = fixed_start
+                self.fixed = fixed
+                self.fade = fade
 
         def set_selection(self, start, length):
                 self.start = start
@@ -466,17 +471,17 @@ class CropBar(QWidget):
                 or "right"), the part itself ("move") or nothing (``None``)."""
                 left, right = self._edges()
                 grip = self._grip(left, right)
-                if not self.fixed_start and left - self.REACH <= x <= left + grip:
+                if self.fixed != "start" and left - self.REACH <= x <= left + grip:
                         return "left"
-                if right - grip <= x <= right + self.REACH:
+                if self.fixed != "end" and right - grip <= x <= right + self.REACH:
                         return "right"
-                if not self.fixed_start and left < x < right:
+                if not self.fixed and left < x < right:
                         return "move"
                 return None
 
         def _grip(self, left, right):
                 """How wide the grip at an end of the kept part is, in pixels."""
-                return min(self.GRIP, (right - left) / (1 if self.fixed_start else 3))
+                return min(self.GRIP, (right - left) / (1 if self.fixed else 3))
 
         def _point_out(self, part):
                 """Show, by the cursor and the colour, what the mouse is over or holds."""
@@ -502,12 +507,34 @@ class CropBar(QWidget):
                 left, right = self._edges()
                 held = self._drag or self._hover
                 kept = QColor(137, 80, 186) if usable else QColor(88, 76, 100)
-                painter.setBrush(kept.lighter(115) if held == "move" else kept)
-                painter.drawRoundedRect(QRectF(left, 2, right - left, height - 4), 5, 5)
+                part = QRectF(left, 2, right - left, height - 4)
+                if self.fade:
+                        # The loudness over the time of the fade, on a dark ground.
+                        painter.setBrush(kept.darker(230))
+                        painter.drawRoundedRect(part, 5, 5)
+                        rounded = QPainterPath()
+                        rounded.addRoundedRect(part, 5, 5)
+                        painter.setClipPath(rounded)
+                        falling = QPolygonF([part.topLeft(), part.bottomRight(), part.bottomLeft()])
+                        rising = QPolygonF([part.bottomLeft(), part.topRight(), part.bottomRight()])
+                        if self.fade != "in":
+                                painter.setBrush(kept)
+                                painter.drawPolygon(falling)
+                        if self.fade != "out":
+                                light = kept.lighter(140)
+                                light.setAlpha(255 if self.fade == "in" else 190)
+                                painter.setBrush(light if self.fade == "between" else kept)
+                                painter.drawPolygon(rising)
+                        painter.setClipping(False)
+                else:
+                        painter.setBrush(kept.lighter(115) if held == "move" else kept)
+                        painter.drawRoundedRect(part, 5, 5)
                 # Its ends: a grip each, to take hold of.
                 grip = self._grip(left, right)
                 if usable and grip >= 2:
-                        for part, x in (("left", left), ("right", right - grip))[self.fixed_start:]:
+                        for part, x in (("left", left), ("right", right - grip)):
+                                if self.fixed == {"left": "start", "right": "end"}[part]:
+                                        continue
                                 painter.setBrush(QColor(255, 255, 255) if held == part else QColor(214, 192, 238))
                                 painter.drawRoundedRect(QRectF(x, 2, grip, height - 4), 5, 5)
                                 if grip >= 8:
@@ -580,29 +607,34 @@ def playback_icon(button, playing):
 
 class Effects:
         """How much of each effect there is where a replacement is trimmed, as its
-        slider says: "Fade Clips" in seconds, "Muffle" and "Echo" in percent.  At
-        0 there is none of it."""
+        slider says, in percent: "Muffle" and "Echo".  At 0 there is none of it."""
 
-        def __init__(self, fade_seconds=0.0, muffle=0, echo=0):
-                self.fade_seconds = fade_seconds
+        def __init__(self, muffle=0, echo=0):
                 self.muffle = muffle
                 self.echo = echo
 
         @classmethod
         def from_record(cls, record):
                 """The effects that ``record`` (``vars`` of them) was kept of."""
-                def percent(name):
-                        amount = record.get(name)
-                        if isinstance(amount, bool):
-                                # Kept while an effect had a checkbox next to its slider.
-                                amount = record.get(name + "_amount") if amount else 0
-                        return max(0, min(amount, 100)) if type(amount) is int else 0
+                return cls(cls._percent(record, "muffle"), cls._percent(record, "echo"))
 
+        @staticmethod
+        def _percent(record, name):
+                amount = record.get(name)
+                if isinstance(amount, bool):
+                        # Kept while an effect had a checkbox next to its slider.
+                        amount = record.get(name + "_amount") if amount else 0
+                return max(0, min(amount, 100)) if type(amount) is int else 0
+
+        @classmethod
+        def fade_seconds_of(cls, record):
+                """For how long every clip faded into the next one, in a ``record`` kept
+                while that was an effect: a slider for all of the clips, in seconds or,
+                before that, in percent of half a second."""
                 seconds = record.get("fade_seconds")
                 if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
-                        # Kept while its slider was in percent of half a second.
-                        seconds = percent("fade") / 200
-                return cls(max(0.0, min(float(seconds), rwav_converter.FADE_MAX_SECONDS)), percent("muffle"), percent("echo"))
+                        seconds = cls._percent(record, "fade") / 200
+                return max(0.0, float(seconds))
 
 
 class _TrimView(QWidget):
@@ -634,7 +666,7 @@ class _TrimView(QWidget):
                 # Each applies to everything that would be used: all of the clips, if there are several.
                 effects = effects or Effects()
                 self._hook_hover = getattr(parent, "hook_hover", None) or (lambda widget, key: None)
-                self._effect_rows = []      # the rows of effects, from the top; a view may add its own
+                self._effect_rows = []      # the rows of effects, from the top
                 self.muffle_slider, self._muffle_label = self._effect_row("Muffle", effects.muffle, "trim_muffle_slider")
                 self.echo_slider, self._echo_label = self._effect_row("Echo", effects.echo, "trim_echo_slider")
 
@@ -642,31 +674,27 @@ class _TrimView(QWidget):
                 self.player = QMediaPlayer()
                 self.player.setAudioOutput(self.audio_output)
 
-        def _effect_row(self, name, amount, hover_key, text=lambda value: f"{value}%", most=100, first=False):
+        def _effect_row(self, name, amount, hover_key):
                 """A row of the effects: the name of an effect, the slider for how much of
-                it (from none to ``most``) and the label showing that as ``text`` puts
-                it.  Returns the slider and that label."""
+                it (in percent, from none) and the label showing that.  Returns the
+                slider and that label."""
                 title = QLabel(name, self)
                 slider = QSlider(Qt.Horizontal, self)
-                slider.setRange(0, most)
+                slider.setRange(0, 100)
                 slider.setValue(amount)
-                label = QLabel(text(slider.value()), self)
-                label.setMinimumWidth(label.fontMetrics().horizontalAdvance(text(most)))
+                label = QLabel(f"{slider.value()}%", self)
+                label.setMinimumWidth(label.fontMetrics().horizontalAdvance("100%"))
                 label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
                 def moved(value):
-                        label.setText(text(value))
-                        self._effects_changed()
+                        label.setText(f"{value}%")
+                        self._preview_changed(self._seconds)
 
                 slider.valueChanged.connect(moved)
                 self._hook_hover(title, hover_key)
                 self._hook_hover(slider, hover_key)
-                self._effect_rows.insert(0 if first else len(self._effect_rows), (title, slider, label))
+                self._effect_rows.append((title, slider, label))
                 return slider, label
-
-        def _effects_changed(self):
-                """The slider of an effect moved."""
-                self._preview_changed(self._seconds)
 
         def _lay_out(self, buttons, clips):
                 """Put the view together.  ``clips`` is the layout that lists the clips
@@ -758,7 +786,7 @@ class _TrimView(QWidget):
 
         def effects(self):
                 """How the sliders are set now."""
-                return Effects(self._fade_seconds(), self.muffle_slider.value(), self.echo_slider.value())
+                return Effects(self.muffle_slider.value(), self.echo_slider.value())
 
         def _player_row(self):
                 """The play button, seek bar and time (the main player's bottom row)."""
@@ -866,16 +894,20 @@ class _TrimView(QWidget):
 
 
 class Clip:
-        """A part of the replacement that is being put together: a sound of the
-        sound bank (the file, and the part of it to use, in samples) or a silence
-        (no file: ``path`` is ``None``; its length is in milliseconds)."""
+        """An entry of the list a replacement is put together from: a sound of the
+        sound bank (the file, and the part of it to use, in samples), a silence
+        or a fade.  The last two have no file (``path`` is ``None``) and their
+        length is in milliseconds.  A fade is no sound: it tells how the sounds
+        next to it fade (see ``rwav_converter.fade_plan``)."""
 
-        SILENCE_RATE = 1000         # a silence is measured in milliseconds
+        TIMED_RATE = 1000           # a silence and a fade are measured in milliseconds
         SILENCE_LONGEST = 5000
         SILENCE_LENGTH = 500        # to begin with
+        FADE_LENGTH = 250
 
         def __init__(self, path, kept=None):
                 self.path = path
+                self.is_fade = False
                 self.wav = None         # the sound as a 16-bit WAV, once it was read
                 self.rate = 1
                 self.total = 1
@@ -884,23 +916,36 @@ class Clip:
                 self._kept = kept       # ``(start, length, total)`` to go back to once it is read
 
         @classmethod
-        def of_silence(cls):
-                """A silence, of the length silences have to begin with."""
+        def _timed(cls, seconds, longest):
                 clip = cls(None)
-                clip.rate, clip.total, clip.length = cls.SILENCE_RATE, cls.SILENCE_LONGEST, cls.SILENCE_LENGTH
+                clip.rate, clip.total = cls.TIMED_RATE, longest
+                clip.length = max(1, min(int(round(float(seconds) * cls.TIMED_RATE)), longest))
+                return clip
+
+        @classmethod
+        def of_silence(cls, seconds=SILENCE_LENGTH / TIMED_RATE):
+                """A silence: of the length silences have to begin with, unless told."""
+                return cls._timed(seconds, cls.SILENCE_LONGEST)
+
+        @classmethod
+        def of_fade(cls, seconds=FADE_LENGTH / TIMED_RATE):
+                """A fade: of the length fades have to begin with, unless told.  It can be
+                as long as the clips it fades are (see ``ClipsView._fade_limit``)."""
+                clip = cls._timed(seconds, sys.maxsize)
+                clip.is_fade = True
                 return clip
 
         @property
-        def is_silence(self):
-                return self.path is None
+        def is_sound(self):
+                return self.path is not None
 
         @property
         def name(self):
-                return "Silence" if self.is_silence else os.path.basename(self.path)
+                return os.path.basename(self.path) if self.is_sound else "Fade" if self.is_fade else "Silence"
 
         def load(self):
                 """Read the sound, the first time; all of it is used to begin with."""
-                if self.wav is None and not self.is_silence:
+                if self.wav is None and self.is_sound:
                         self.wav, rate, total = read_sound_as_wav(self.path)
                         self.rate, self.total = max(1, rate), max(1, total)
                         self.start, self.length = 0, self.total
@@ -915,22 +960,24 @@ class Clip:
 
         def part(self):
                 """What of it is used, the way ``rwav_converter.join_wav_bytes`` is told."""
-                return (None, 0, self.seconds) if self.is_silence else (self.wav, self.start, self.length)
+                if self.is_sound:
+                        return self.wav, self.start, self.length
+                return (rwav_converter.FADE if self.is_fade else None), 0, self.seconds
 
         def record(self):
                 """What a replacement keeps of it, to have it again (see ``from_record``
                 and ``wav_project.set_sound_bank_use``)."""
-                if self.is_silence:
-                        return {"silence": self.seconds}
-                return {"path": self.path, "start": self.start, "length": self.length, "total": self.total}
+                if self.is_sound:
+                        return {"path": self.path, "start": self.start, "length": self.length, "total": self.total}
+                return {"fade" if self.is_fade else "silence": self.seconds}
 
         @classmethod
         def from_record(cls, record):
-                """The clip that ``record`` was kept of."""
+                """The entry that ``record`` was kept of."""
+                if "fade" in record:
+                        return cls.of_fade(record["fade"])
                 if "silence" in record:
-                        clip = cls.of_silence()
-                        clip.length = max(1, min(int(round(float(record["silence"]) * cls.SILENCE_RATE)), clip.total))
-                        return clip
+                        return cls.of_silence(record["silence"])
                 kept = tuple(record.get(name) for name in ("start", "length", "total"))
                 return cls(record["path"], kept if all(type(value) is int for value in kept) else None)
 
@@ -938,10 +985,13 @@ class Clip:
 class ClipsView(_TrimView):
         """Put clips together as one replacement sound: one clip or several.
 
-        The list holds the clips in the order they play, and the silences added
-        between them; the one that is clicked is trimmed with the bar (a
-        silence is made longer or shorter).  Play plays all of them, in order
-        and as trimmed.  With "Fade Clips" each of them fades into the next.
+        The list holds the clips in the order they play, and the silences and
+        fades added between them; the one that is clicked is trimmed with the
+        bar (a silence or a fade is made longer or shorter).  Play plays all of
+        them, in order and as trimmed.  A fade is no sound: at the top of the
+        list the first clip fades in for as long as it is, at the bottom the
+        last clip fades out, and between two clips they overlap for that long,
+        one fading out while the other fades in.
 
         When the view is not accepted, ``keep_clips`` tells whether the clips
         are to be kept ("Add Clips", which goes back to the sound bank for more)
@@ -954,11 +1004,6 @@ class ClipsView(_TrimView):
                 self.keep_clips = False
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
-                # Its slider is in hundredths of a second.
-                self.fade_slider, self._fade_label = self._effect_row(
-                        "Fade Clips", int(round((effects or Effects()).fade_seconds * 100)), "trim_fade_slider",
-                        lambda value: f"{value / 100:.2f}s", int(rwav_converter.FADE_MAX_SECONDS * 100), first=True)
-
                 self.clip_list = QListWidget(self)
                 self.clip_list.setDragDropMode(QAbstractItemView.InternalMove)
                 self.clip_list.setDefaultDropAction(Qt.MoveAction)
@@ -967,10 +1012,12 @@ class ClipsView(_TrimView):
                 self.up_btn = QPushButton("Move Up")
                 self.down_btn = QPushButton("Move Down")
                 self.silence_btn = QPushButton("Add Silence")
+                self.fade_btn = QPushButton("Add Fade")
                 self.more_btn = QPushButton("Add Clips")
                 self.remove_btn = QPushButton("Remove Clip")
                 side = QVBoxLayout()
-                for button in (self.up_btn, self.down_btn, self.silence_btn, self.more_btn, self.remove_btn):
+                for button in (self.up_btn, self.down_btn, self.silence_btn, self.fade_btn, self.more_btn,
+                               self.remove_btn):
                         side.addWidget(button)
                 side.addStretch(1)
                 list_row = QHBoxLayout()
@@ -986,6 +1033,7 @@ class ClipsView(_TrimView):
                 self._hook_hover(self.up_btn, "clips_move_up")
                 self._hook_hover(self.down_btn, "clips_move_down")
                 self._hook_hover(self.silence_btn, "clips_add_silence")
+                self._hook_hover(self.fade_btn, "clips_add_fade")
                 self._hook_hover(self.more_btn, "clips_add_more_button")
                 self._hook_hover(self.remove_btn, "clips_remove")
                 self._hook_hover(self.play_btn, "clips_play_pause")
@@ -1005,7 +1053,8 @@ class ClipsView(_TrimView):
                 self.bar.selectionChanged.connect(self._select)
                 self.up_btn.clicked.connect(lambda: self._move(-1))
                 self.down_btn.clicked.connect(lambda: self._move(1))
-                self.silence_btn.clicked.connect(self._add_silence)
+                self.silence_btn.clicked.connect(lambda: self._add(Clip.of_silence()))
+                self.fade_btn.clicked.connect(lambda: self._add(Clip.of_fade()))
                 self.more_btn.clicked.connect(self._add_more_clips)
                 self.remove_btn.clicked.connect(self._remove)
                 self.use_btn.clicked.connect(self._use_clips)
@@ -1030,28 +1079,53 @@ class ClipsView(_TrimView):
                 item.setData(Qt.UserRole, number)
                 return item
 
+        def _fade_kind(self, fade):
+                """What the fade ``fade`` of the list does, by its place: "in" (it has
+                clips only after it), "out" (only before it) or "between"."""
+                before, after = self._faded(fade)
+                return "in" if after and not before else "out" if before and not after else "between"
+
+        def _faded(self, fade):
+                """The clips the fade ``fade`` of the list fades: ``(the one before it,
+                the one after it)``, each ``None`` when there is no such clip."""
+                clips = self.clips()
+                row = clips.index(fade)
+                return (next((clip for clip in reversed(clips[:row]) if not clip.is_fade), None),
+                        next((clip for clip in clips[row + 1:] if not clip.is_fade), None))
+
+        def _fade_limit(self, fade):
+                """How long the fade ``fade`` can be, in its milliseconds: as long as
+                the shorter of the clips it fades.  Longer, it would do no more."""
+                seconds = [clip.seconds for clip in self._faded(fade) if clip is not None]
+                return max(1, int(round(min(seconds) * Clip.TIMED_RATE))) if seconds else Clip.SILENCE_LONGEST
+
+        def _used_seconds(self, clip):
+                """How long ``clip`` is as it is used: a fade no longer than what it fades."""
+                if clip.is_fade:
+                        return min(clip.length, self._fade_limit(clip)) / clip.rate
+                return clip.seconds
+
+        def _name(self, clip):
+                """What the list calls ``clip``: a fade by what it does."""
+                if not clip.is_fade:
+                        return clip.name
+                return {"in": "Fade In", "out": "Fade Out", "between": "Fade Between"}[self._fade_kind(clip)]
+
         def _list_changed(self):
                 """The clips or their order changed."""
                 for row, clip in enumerate(self.clips()):
-                        self.clip_list.item(row).setText(f"{row + 1}.  {clip.name}   ({clip.seconds:.2f}s)")
+                        self.clip_list.item(row).setText(f"{row + 1}.  {self._name(clip)}   ({self._used_seconds(clip):.2f}s)")
                 self._show_clip()
                 self._changed()
-
-        def _fade_seconds(self):
-                """For how long each clip and the next one are to overlap."""
-                return self.fade_slider.value() / 100
-
-        def _effects_changed(self):
-                self._changed()         # fading makes what would be used shorter
 
         def _changed(self):
                 """What would be used changed."""
                 clips = self.clips()
-                seconds = [clip.seconds for clip in clips]
-                overlaps = rwav_converter.fade_overlaps(seconds, self._fade_seconds())
-                self._preview_changed(sum(seconds) - sum(overlaps))
+                heard = [clip.seconds for clip in clips if not clip.is_fade]
+                _fade_in, overlaps, _fade_out = rwav_converter.fade_plan([(clip.seconds, clip.is_fade) for clip in clips])
+                self._preview_changed(sum(heard) - sum(overlaps))       # clips that fade into each other overlap
                 for widget in (self.play_btn, self.seek_slider, self.use_btn):
-                        widget.setEnabled(bool(clips))
+                        widget.setEnabled(bool(heard))
 
         def _show_clip(self):
                 """Show the clip that is clicked in the bar."""
@@ -1065,28 +1139,40 @@ class ClipsView(_TrimView):
                         self.trim_label.setText("There are no clips left. Add Clips takes you back to add some.")
                         self.kept_label.setText("")
                         return
-                # A silence has no part to pick: the bar sets how long it is.
-                self.bar.set_total(clip.total, fixed_start=clip.is_silence)
-                self.bar.set_selection(clip.start, clip.length)
-                if clip.is_silence:
-                        self.trim_label.setText(clip.name)
-                        self.kept_label.setText(f"{clip.seconds:.2f}s long")
-                else:
+                if clip.is_sound:
+                        self.bar.set_total(clip.total)
+                        self.bar.set_selection(clip.start, clip.length)
                         self._show_kept(clip.name, clip.length, clip.total, clip.rate)
+                        return
+                # A silence and a fade have no part to pick: the bar sets how long they are.
+                if clip.is_fade:
+                        # The bar is the clip it fades (the shorter one of two), the part how
+                        # much of that fades: at its end for a fade out, where that happens.
+                        kind, limit = self._fade_kind(clip), self._fade_limit(clip)
+                        length = min(clip.length, limit)
+                        self.bar.set_total(limit, fixed="end" if kind == "out" else "start", fade=kind)
+                        self.bar.set_selection(limit - length if kind == "out" else 0, length)
+                else:
+                        self.bar.set_total(clip.total, fixed="start")
+                        self.bar.set_selection(0, clip.length)
+                self.trim_label.setText(self._name(clip))
+                self.kept_label.setText(f"{self._used_seconds(clip):.2f}s long")
 
         def _select(self, start, length):
-                """Keep ``length`` samples of the clip that is clicked, from ``start``."""
+                """Keep ``length`` samples of the clip that is clicked, from ``start``; a
+                silence or a fade is made that long."""
                 clip = self._current()
                 if clip is not None:
-                        clip.length = max(1, min(length, clip.total))
-                        clip.start = max(0, min(start, clip.total - clip.length))
+                        longest = self._fade_limit(clip) if clip.is_fade else clip.total
+                        clip.length = max(1, min(length, longest))
+                        clip.start = max(0, min(start, clip.total - clip.length)) if clip.is_sound else 0
                         self._list_changed()
 
-        def _add_silence(self):
-                """Add a silence after the clip that is clicked (after all of them
-                when none is) and click it."""
+        def _add(self, clip):
+                """Add ``clip`` (a silence or a fade) after the clip that is clicked
+                (after all of them when none is) and click it."""
                 number = max(self._clips, default=-1) + 1
-                self._clips[number] = Clip.of_silence()
+                self._clips[number] = clip
                 item = self._list_item(number)
                 row = self.clip_list.currentRow()
                 self.clip_list.insertItem(row + 1 if row >= 0 else self.clip_list.count(), item)
@@ -1112,9 +1198,9 @@ class ClipsView(_TrimView):
         def _trimmed_wav(self):
                 clips = self.clips()
                 only = clips[0] if len(clips) == 1 else None
-                if only is not None and not only.is_silence and only.start == 0 and only.length >= only.total:
+                if only is not None and only.is_sound and only.start == 0 and only.length >= only.total:
                         return only.wav
-                return rwav_converter.join_wav_bytes([clip.part() for clip in clips], self._fade_seconds())
+                return rwav_converter.join_wav_bytes([clip.part() for clip in clips])
 
         def _use_clips(self):
                 try:
@@ -3260,7 +3346,7 @@ class WZSPI_MainWindow(QMainWindow):
                 for clip in recipe["clips"]:
                         if "sound" in clip:
                                 used.append(clip["sound"])
-                        else:
+                        elif "silence" in clip:
                                 try:
                                         used.append(f"Silence ({float(clip['silence']):.2f}s)")
                                 except (TypeError, ValueError):
@@ -3425,10 +3511,18 @@ class WZSPI_MainWindow(QMainWindow):
                         except (KeyError, TypeError, ValueError):
                                 continue
                         # A sound that has left the sound bank since is left out.
-                        if clip.is_silence or os.path.isfile(clip.path):
+                        if not clip.is_sound or os.path.isfile(clip.path):
                                 self._bank_clips.append(clip)
                 if self._bank_clips and effects:
                         self._bank_effects = Effects.from_record(effects)
+                        # Made while one slider faded every clip into the next: a fade between each two.
+                        seconds = Effects.fade_seconds_of(effects)
+                        if seconds > 0:
+                                clips, self._bank_clips = self._bank_clips, []
+                                for clip in clips:
+                                        if self._bank_clips:
+                                                self._bank_clips.append(Clip.of_fade(seconds))
+                                        self._bank_clips.append(clip)
 
         def _leave_sound_bank(self):
                 """Back to the project's sounds, on the sound that was being replaced."""
@@ -3595,7 +3689,7 @@ class WZSPI_MainWindow(QMainWindow):
                 # The clips are still the same sounds, wherever they went.
                 for clip in self._bank_clips:
                         clip.path = moved.get(clip.path, clip.path)
-                self._bank_clips = [clip for clip in self._bank_clips if clip.is_silence or os.path.isfile(clip.path)]
+                self._bank_clips = [clip for clip in self._bank_clips if not clip.is_sound or os.path.isfile(clip.path)]
                 self._load_media(autoplay=False)
                 self._bank_marked.clear()
                 self._populate_sound_bank()
@@ -3674,7 +3768,7 @@ class WZSPI_MainWindow(QMainWindow):
                 if not picked:
                         return
                 kept = [clip for clip in self._bank_clips
-                        if clip.is_silence or os.path.normcase(clip.path) != os.path.normcase(picked)]
+                        if not clip.is_sound or os.path.normcase(clip.path) != os.path.normcase(picked)]
                 if len(kept) == len(self._bank_clips):
                         kept.append(Clip(picked))
                 self._bank_clips = kept
@@ -3685,9 +3779,9 @@ class WZSPI_MainWindow(QMainWindow):
                 do with the sound that is picked."""
                 if not self._bank_target:
                         return
-                # Their place among the clips, the silences between them counted.
+                # Their place among the sounds that are clips.
                 numbers = {os.path.normcase(clip.path): number
-                           for number, clip in enumerate(self._bank_clips, 1) if not clip.is_silence}
+                           for number, clip in enumerate((clip for clip in self._bank_clips if clip.is_sound), 1)}
                 for row in self._bank_rows:
                         row.set_clip(numbers.get(os.path.normcase(row.path), 0))
                 # A closed dropdown still tells that clips are in it.
@@ -3812,7 +3906,7 @@ class WZSPI_MainWindow(QMainWindow):
 
                 picked = self._bank_selected
                 if picked and not any(os.path.normcase(clip.path) == os.path.normcase(picked)
-                                      for clip in self._bank_clips if not clip.is_silence):
+                                      for clip in self._bank_clips if clip.is_sound):
                         self._bank_clips.append(Clip(picked))
                 view = self._trim_clips(self._bank_clips, self._bank_effects) if self._bank_clips else None
                 if view is None or view.result() != QDialog.Accepted or view.result_wav is None:

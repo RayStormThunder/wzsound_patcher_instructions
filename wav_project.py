@@ -724,8 +724,9 @@ def load_sound_bank_recipes(project_dir):
     A recipe is ``{"clips": [...], "effects": {...} or None}``.  Its clips, in
     the order they play, are ``{"sound": name}`` for a sound-bank sound (with
     ``start``, ``length`` and ``total`` in samples when it is known which part
-    of it was kept) and ``{"silence": seconds}``; its effects are how the
-    effects were set.
+    of it was kept), ``{"silence": seconds}`` and ``{"fade": seconds}`` (no
+    sound, but how its neighbours fade); its effects are how the effects
+    were set.
     """
     try:
         with open(os.path.join(project_dir, SOUND_BANK_USES_NAME), "r", encoding="utf-8") as handle:
@@ -743,8 +744,8 @@ def load_sound_bank_recipes(project_dir):
             recipe = {"clips": [{"sound": str(name)} for name in recipe]}
         if not isinstance(recipe, dict) or not isinstance(recipe.get("clips"), list):
             continue
-        clips = [clip for clip in recipe["clips"]
-                 if isinstance(clip, dict) and (isinstance(clip.get("sound"), str) or "silence" in clip)]
+        clips = [clip for clip in recipe["clips"] if isinstance(clip, dict)
+                 and (isinstance(clip.get("sound"), str) or "silence" in clip or "fade" in clip)]
         if clips:
             effects = recipe.get("effects")
             recipes[filename] = {"clips": clips, "effects": effects if isinstance(effects, dict) else None}

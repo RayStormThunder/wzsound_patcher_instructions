@@ -1068,55 +1068,77 @@ def _resampled(samples, rate, target_rate):
     return result
 
 
-# "Fade Clips" lets a clip fade out while the next one fades in: for at most
-# this long.
-FADE_MAX_SECONDS = 5.0
+# A part of what ``join_wav_bytes`` joins that is no sound but a fade: put in
+# the place of its WAV.
+FADE = "fade"
 # The sample rate of a sound that is made of nothing but silence.
 SILENCE_SAMPLE_RATE = 32000
 
 
-def fade_overlaps(lengths, overlap):
-    """How much each of the sounds that are ``lengths`` long overlaps the one
-    after it, when they are to overlap by ``overlap`` (all in one unit): by
-    that much, or by all of the shorter of the two when that is less."""
-    return [max(0, min(overlap, before, after)) for before, after in zip(lengths, lengths[1:])]
+def fade_plan(entries):
+    """What the fades among sounds that play one after another come to.
+
+    ``entries`` is ``[(length, is a fade)]`` in the order they are in, all
+    lengths in one unit.  A fade before the first sound is how long that one
+    fades in, a fade after the last sound how long that one fades out, and a
+    fade between two sounds how much they overlap, the first fading out while
+    the second fades in.  Fades next to each other count as one, as long as
+    they are together.
+
+    Returns ``(fade in, [the overlap of each sound and the next], fade out)``.
+    None is longer than a sound it fades: such a fade takes all of that sound.
+    """
+    lengths = [length for length, is_fade in entries if not is_fade]
+    if not lengths:
+        return 0, [], 0
+    fades = [0] * (len(lengths) + 1)        # ahead of each sound, and after the last one
+    sounds = 0
+    for length, is_fade in entries:
+        if is_fade:
+            fades[sounds] += max(0, length)
+        else:
+            sounds += 1
+    overlaps = [min(fade, before, after) for fade, before, after in zip(fades[1:-1], lengths, lengths[1:])]
+    return min(fades[0], lengths[0]), overlaps, min(fades[-1], lengths[-1])
 
 
-def _crossfaded(pieces, overlaps):
-    """The samples of ``pieces`` one after another, each overlapping the next by
-    as many samples as ``overlaps`` says.  Where two overlap, one fades out as
-    the other fades in.  A piece shorter than its two overlaps together is
-    still fading in when it starts to fade out."""
-    if not any(overlaps):
+def _crossfaded(pieces, fade_in, overlaps, fade_out):
+    """The samples of ``pieces`` one after another, as ``fade_plan`` tells (in
+    samples): the first one fading in, each overlapping the next and the last
+    one fading out.  Where two overlap, one fades out as the other fades in.
+    A piece shorter than its two fades together is still fading in when it
+    starts to fade out."""
+    if not (fade_in or fade_out or any(overlaps)):
         return [sample for piece in pieces for sample in piece]
     total = sum(len(piece) for piece in pieces) - sum(overlaps)
     mixed = _np.zeros(total) if _np is not None else [0.0] * total
     position = 0
     for index, piece in enumerate(pieces):
-        fade_in = overlaps[index - 1] if index else 0
-        fade_out = overlaps[index] if index < len(overlaps) else 0
+        rising = overlaps[index - 1] if index else fade_in
+        overlap = overlaps[index] if index < len(overlaps) else 0
+        falling = overlap if index < len(overlaps) else fade_out
         count = len(piece)
         if _np is not None:
             values = _np.array(piece, dtype=_np.float64)
-            if fade_in:
-                values[:fade_in] *= _np.arange(1, fade_in + 1) / (fade_in + 1)
-            if fade_out:
-                values[count - fade_out:] *= 1 - _np.arange(1, fade_out + 1) / (fade_out + 1)
+            if rising:
+                values[:rising] *= _np.arange(1, rising + 1) / (rising + 1)
+            if falling:
+                values[count - falling:] *= 1 - _np.arange(1, falling + 1) / (falling + 1)
             mixed[position:position + count] += values
         else:
             for offset, value in enumerate(piece):
-                if offset < fade_in:
-                    value *= (offset + 1) / (fade_in + 1)
-                if offset >= count - fade_out:
-                    value *= 1 - (offset - (count - fade_out) + 1) / (fade_out + 1)
+                if offset < rising:
+                    value *= (offset + 1) / (rising + 1)
+                if offset >= count - falling:
+                    value *= 1 - (offset - (count - falling) + 1) / (falling + 1)
                 mixed[position + offset] += value
-        position += count - fade_out
+        position += count - overlap
     if _np is not None:
         return _np.clip(_np.rint(mixed), -32768, 32767).astype(_np.int64).tolist()
     return [_clamp16(int(round(value))) for value in mixed]
 
 
-def join_wav_bytes(parts, overlap_seconds: float = 0.0) -> bytes:
+def join_wav_bytes(parts) -> bytes:
     """Return a WAV (bytes) that plays ``parts`` one after another.
 
     ``parts`` is ``[(wav_bytes, start, length)]``: the samples ``[start,
@@ -1126,41 +1148,47 @@ def join_wav_bytes(parts, overlap_seconds: float = 0.0) -> bytes:
     anything: a part with a lower rate is resampled and one with fewer
     channels has its last channel repeated.
 
-    With ``overlap_seconds`` each part starts that long before the one ahead
-    of it ends, fading in as that one fades out, which makes the result that
-    much shorter.  A part that is shorter than that overlaps by all of itself
-    (see ``fade_overlaps``).
+    A part whose WAV is ``FADE`` is no sound: it makes the sounds on either
+    side of it fade for ``length`` seconds (see ``fade_plan``).  Two sounds
+    with a fade between them overlap by that long, which makes the result that
+    much shorter.
     """
-    sounds = []     # (sample rate, the samples of each channel); (None, seconds) for silence
+    sounds = []     # (sample rate, the samples of each channel); (None, seconds) for silence; (FADE, seconds)
     for wav_bytes, start, length in parts:
-        if wav_bytes is None:
-            sounds.append((None, max(0.0, float(length))))
+        if wav_bytes is None or wav_bytes is FADE:
+            sounds.append((wav_bytes, max(0.0, float(length))))
             continue
         sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
         start = max(0, min(start, num_samples))
         end = max(start, min(start + length, num_samples))
         if channels:
             sounds.append((sample_rate, [chan.samples[start:end] for chan in channels]))
-    if not sounds:
+    if not any(kind is not FADE for kind, _what in sounds):
         raise ValueError("There is nothing to join.")
 
-    heard = [(sample_rate, channels) for sample_rate, channels in sounds if sample_rate is not None]
+    heard = [(sample_rate, channels) for sample_rate, channels in sounds if isinstance(sample_rate, int)]
     rate = max((sample_rate for sample_rate, _channels in heard), default=SILENCE_SAMPLE_RATE)
     count = max((len(channels) for _rate, channels in heard), default=1)
-    pieces = []     # the samples of each channel of each part, at ``rate``
+    pieces = []     # the samples of each channel of each sound, at ``rate``
+    entries = []    # for ``fade_plan``, in samples
     for sample_rate, channels in sounds:
+        if sample_rate is FADE:
+            entries.append((channels * rate, True))
+            continue
         if sample_rate is None:
             pieces.append([[0] * int(round(channels * rate))] * count)
         else:
             pieces.append([_resampled(channels[min(index, len(channels) - 1)], sample_rate, rate)
                            for index in range(count)])
+        entries.append((len(pieces[-1][0]), False))
+    fade_in, overlaps, fade_out = fade_plan(entries)
     # Whole samples, rounded down (a hair is added for seconds that are not exact).
-    overlaps = [int(overlap + 1e-6) for overlap in
-                fade_overlaps([len(piece[0]) for piece in pieces], max(0.0, overlap_seconds) * rate)]
+    whole = lambda samples: int(samples + 1e-6)
 
     joined = [ChannelData() for _ in range(count)]
     for index, chan in enumerate(joined):
-        chan.samples = _crossfaded([piece[index] for piece in pieces], overlaps)
+        chan.samples = _crossfaded([piece[index] for piece in pieces],
+                                   whole(fade_in), [whole(overlap) for overlap in overlaps], whole(fade_out))
     return _pcm_wav_bytes(rate, joined)
 
 
