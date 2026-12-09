@@ -517,11 +517,29 @@ def get_hover_descriptions() -> dict[str, str]:
         "trim_seek_slider": """
                 <div style='font-size:14pt;'>Seek Slider<br></div>
                 <div>
-                        Allows you to move to where in the sound effect you want to listen, along with telling you how long
-                        the sound effect is. Its colours show which clip you hear when: the first clip is purple, the
+                        Allows you to move to where in the Replacement you want to listen, along with telling you how long
+                        the Replacement is. Its colours show which clip you hear when: the first clip is purple, the
                         second yellow, the third purple again, and so on. Where a clip fades its colour fades too, so
                         where two clips fade into each other you see one colour turn into the other. A Silence or the
                         end of an Echo has no colour.
+                </div>
+        """,
+
+        "trim_original_play_pause": """
+                <div style='font-size:14pt;'>Play/Pause Original<br></div>
+                <div>
+                        Will play or pause the Original Sound: the sound effect you are replacing, the way the game has
+                        it. Use it to compare the original with your Replacement below. Only one of the two plays at a
+                        time, so playing one pauses the other.
+                </div>
+        """,
+
+        "trim_original_seek_slider": """
+                <div style='font-size:14pt;'>Original Seek Slider<br></div>
+                <div>
+                        Allows you to move to where in the Original Sound you want to listen, along with telling you how
+                        long the original sound effect is. It has no colours: those belong to the clips of your
+                        Replacement.
                 </div>
         """,
 
@@ -609,8 +627,9 @@ def get_hover_descriptions() -> dict[str, str]:
         "clips_play_pause": """
                 <div style='font-size:14pt;'>Play/Pause<br></div>
                 <div>
-                        Will play or pause all of the clips, one after another in the order of the list, each one cropped
-                        the way you set it.
+                        Will play or pause the Replacement: all of the clips, one after another in the order of the list,
+                        each one cropped the way you set it, with the effects applied. Playing it pauses the Original
+                        Sound above.
                 </div>
         """,
 

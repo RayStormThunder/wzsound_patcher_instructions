@@ -1484,6 +1484,37 @@ def test_clips_are_joined_into_one_replacement():
             # The clips view: order, trimming and removing; "Add Clips" keeps what was done.
             def add_more(view):
                 assert [os.path.basename(clip.path) for clip in view.clips()] == ["a.wav", "c.wav", "b.wav"]
+                # The sound that is replaced can be played there too, as the game has it, in a
+                # panel of its own above the one of the replacement.
+                view.original_output.setVolume(0)
+                view.audio_output.setVolume(0)
+                assert view._original == window._original_wav(window._row_meta[target]["keys"])
+                assert os.path.normcase(view.original_player.source().toLocalFile()) == os.path.normcase(view._original)
+                assert view.original_play_btn.isEnabled() and view.original_seek.isEnabled()
+                panels = [view.original_play_btn.parentWidget(), view.play_btn.parentWidget()]
+                assert panels[0] is not panels[1] and all(isinstance(panel, gui.QFrame) for panel in panels)
+                assert [panel.findChild(gui.QLabel).text() for panel in panels] == ["Original Sound", "Replacement"]
+                assert view.original_seek.clip_spans == []                # the colours are those of the clips
+                # Only one of the two plays at a time (told here by what the players are asked
+                # to do, which does not depend on a sound device).
+                playing, paused = gui.QMediaPlayer.PlayingState, gui.QMediaPlayer.PausedState
+                state = {}
+                for name, player in (("original", view.original_player), ("replacement", view.player)):
+                    player.play = lambda name=name: state.update({name: playing})
+                    player.pause = lambda name=name: state.update({name: paused}) if state.get(name) == playing else None
+                    player.playbackState = lambda name=name: state.get(name, gui.QMediaPlayer.StoppedState)
+                view.original_play_btn.click()
+                assert state == {"original": playing}
+                view.play_btn.click()
+                assert state == {"original": paused, "replacement": playing}
+                view.original_play_btn.click()
+                assert state == {"original": playing, "replacement": paused}
+                view.original_play_btn.click()                            # and pauses
+                assert state == {"original": paused, "replacement": paused}
+                for player in (view.original_player, view.player):
+                    del player.play, player.pause, player.playbackState
+                # Playing the replacement, which is made anew for that, leaves the original as it is.
+                assert os.path.normcase(view.original_player.source().toLocalFile()) == os.path.normcase(view._original)
                 assert view.time_label.text() == "0.00s / 0.60s"         # 800 + 2400 + 1600 samples at 8000 Hz
                 view.clip_list.setCurrentRow(2)
                 view.up_btn.click()                                       # a, b, c
@@ -1835,7 +1866,8 @@ def test_clips_are_joined_into_one_replacement():
                             view=view, state=state(), colours=(colour(0.3), colour(0.85)),
                             around=all(widget.isVisibleTo(window) and widget.isEnabled() for widget in around),
                             inside=view.isVisible() and not view.isWindow() and ui.verticalLayout_2.indexOf(view) >= 0,
-                            texts=[label.text() for label in view.findChildren(QLabel)],
+                            texts=[label.text() for label in view.findChildren(QLabel)
+                                   if label is not view.original_time],     # that one is as long as the game's sound
                             clips=[lists.count() for lists in view.findChildren(QListWidget)])
                         act(view)
                     except Exception:
@@ -1865,10 +1897,11 @@ def test_clips_are_joined_into_one_replacement():
             # The seek bar shows which clip is heard when: b for two thirds of it in purple,
             # then a in yellow.
             assert seen["colours"] == gui.CLIP_COLOURS, seen["colours"]
-            # Under what it is for come the clips and the effects: nothing explains it there.
+            # Under what it is for come the clips, the original sound and the replacement with
+            # its effects, each panel under its name: nothing explains it there.
             assert seen["clips"] == [2] and seen["texts"] == [
-                "Replacing " + window._row_buttons[target][0].text(), "Muffle", "0%", "Echo", "0%",
-                "b.wav", "0.20s of 0.20s kept", "0.00s / 0.30s"]
+                "Replacing " + window._row_buttons[target][0].text(), "Original Sound", "Replacement",
+                "Muffle", "0%", "Echo", "0%", "b.wav", "0.20s of 0.20s kept", "0.00s / 0.30s"], seen["texts"]
             assert state() == [True, True, False, False, True]         # used: the project's sounds again
             with open(replacement, "rb") as f:
                 used = f.read()
@@ -1886,7 +1919,7 @@ def test_clips_are_joined_into_one_replacement():
             window.panel_test.click()
             window._select_bank_sound(c)
             seen = trim(lambda view: QTest.keyClick(view, Qt.Key_Escape))
-            assert seen["clips"] == [3] and seen["texts"][5:] == ["b.wav", "0.20s of 0.20s kept", "0.00s / 0.60s"]
+            assert seen["clips"] == [3] and seen["texts"][7:] == ["b.wav", "0.20s of 0.20s kept", "0.00s / 0.60s"]
             assert state() == bank_state and window.panel_test.text() == "Back"
 
             # The sounds are set up again while one is trimmed: that gives the trimming up.

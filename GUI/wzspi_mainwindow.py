@@ -859,15 +859,18 @@ class _TrimView(QWidget):
         the user is done, as a dialog's would.
 
         From top to bottom it has what it is for (``title``), the clips the
-        replacement is made of, and a panel where the player was: the effects
-        (a slider each), the bar that trims the sound, the row that plays it
-        and the buttons that end the trimming.
+        replacement is made of, and two panels where the player was, each with
+        its name: "Original Sound", which plays the sound that is replaced as
+        the game has it (``original``, the path of its WAV), and "Replacement":
+        the effects (a slider each), the bar that trims the sound, the row that
+        plays it and the buttons that end the trimming.  Only one of the two
+        plays at a time.
 
-        The sound is played as it would be used (``_preview_wav``), from a
-        temporary file.  ``result_wav`` holds the chosen audio once the view is
-        accepted.  ``effects`` is how the sliders start."""
+        The replacement is played as it would be used (``_preview_wav``), from
+        a temporary file.  ``result_wav`` holds the chosen audio once the view
+        is accepted.  ``effects`` is how the sliders start."""
 
-        def __init__(self, parent=None, effects=None, title=""):
+        def __init__(self, parent=None, effects=None, title="", original=None):
                 super().__init__(parent)
                 self._window = parent       # the layout it is shown in gives it another parent
                 self._title = title
@@ -888,6 +891,11 @@ class _TrimView(QWidget):
                 self.audio_output = QAudioOutput()
                 self.player = QMediaPlayer()
                 self.player.setAudioOutput(self.audio_output)
+                # The sound that is replaced, to compare with.
+                self._original = original if original and os.path.isfile(original) else None
+                self.original_output = QAudioOutput()
+                self.original_player = QMediaPlayer()
+                self.original_player.setAudioOutput(self.original_output)
 
         def _effect_row(self, name, amount, hover_key):
                 """A row of the effects: the name of an effect, the slider for how much of
@@ -921,12 +929,31 @@ class _TrimView(QWidget):
                 layout.addWidget(heading)
                 layout.addLayout(clips, 1)
 
-                # Where the player was, and like it.
+                # Where the player was, and like it: one panel for the sound as the game has
+                # it and one for what replaces it, each under its name.
+                original = QFrame(self)
+                original.setFrameShape(QFrame.StyledPanel)
+                box = QVBoxLayout(original)
+                box.setContentsMargins(6, 4, 6, 4)
+                box.setSpacing(4)
+                box.addWidget(self._panel_name("Original Sound", original))
+                row, self.original_play_btn, self.original_seek, self.original_time = self._player_row(
+                        self.original_player, self._toggle_original, "Play the original")
+                box.addLayout(row)
+                layout.addWidget(original)
+                if self._original:
+                        self.original_player.setSource(QUrl.fromLocalFile(os.path.abspath(self._original)))
+                else:
+                        self.original_time.setText("Not available")
+                        for widget in (self.original_play_btn, self.original_seek):
+                                widget.setEnabled(False)
+
                 panel = QFrame(self)
                 panel.setFrameShape(QFrame.StyledPanel)
                 box = QVBoxLayout(panel)
                 box.setContentsMargins(6, 4, 6, 4)
                 box.setSpacing(4)
+                box.addWidget(self._panel_name("Replacement", panel))
 
                 effects = QGridLayout()
                 effects.setHorizontalSpacing(10)
@@ -949,7 +976,9 @@ class _TrimView(QWidget):
                 self.fade_bar = FadeBar(panel)
                 self.fade_bar.hide()
                 box.addWidget(self.fade_bar)
-                box.addLayout(self._player_row())
+                row, self.play_btn, self.seek_slider, self.time_label = self._player_row(
+                        self.player, self._toggle_playback, "Play the replacement")
+                box.addLayout(row)
 
                 ending = QHBoxLayout()
                 for button in buttons:
@@ -963,6 +992,15 @@ class _TrimView(QWidget):
                 self._hook_hover(self.bar, "trim_bar")
                 self._hook_hover(self.fade_bar, "trim_fade_bar")
                 self._hook_hover(self.seek_slider, "trim_seek_slider")
+                self._hook_hover(self.original_play_btn, "trim_original_play_pause")
+                self._hook_hover(self.original_seek, "trim_original_seek_slider")
+
+        @staticmethod
+        def _panel_name(name, panel):
+                """The name a panel has at its top."""
+                label = QLabel(name, panel)
+                label.setStyleSheet("font-weight: bold;")
+                return label
 
         def _show_kept(self, name, length, total, rate):
                 """Tell which sound the bar trims and how much of it is kept."""
@@ -980,7 +1018,7 @@ class _TrimView(QWidget):
                 return self._result
 
         def done(self, result):
-                self._cleanup_temp()
+                self._let_go()
                 self._result = result
                 # The sounds are back at once: what ends the trimming may go on to change them.
                 hide = getattr(self._window, "hide_trim_view", None)
@@ -1008,28 +1046,43 @@ class _TrimView(QWidget):
                 """How the sliders are set now."""
                 return Effects(self.muffle_slider.value(), self.echo_slider.value())
 
-        def _player_row(self):
-                """The play button, seek bar and time (the main player's bottom row)."""
+        def _player_row(self, player, toggle, tip):
+                """A row that plays what ``player`` holds: the play button (which calls
+                ``toggle``; ``tip`` tells what it plays), the seek bar and the time, as
+                in the main player's bottom row.  Returns the row and those three."""
                 row = QHBoxLayout()
-                self.play_btn = QPushButton()
-                self.play_btn.setFixedWidth(32)
-                self.play_btn.setToolTip("Play")
-                self._play_icon = playback_icon(self.play_btn, playing=False)
-                self._pause_icon = playback_icon(self.play_btn, playing=True)
-                self.play_btn.setIcon(self._play_icon)
-                self.seek_slider = ClipSeekBar()
-                self.seek_slider.setRange(0, 0)
-                self.time_label = QLabel("0.00s / 0.00s")
-                row.addWidget(self.play_btn)
-                row.addWidget(self.seek_slider, 1)
-                row.addWidget(self.time_label)
+                button = QPushButton()
+                button.setFixedWidth(32)
+                button.setToolTip(tip)
+                icons = {False: playback_icon(button, playing=False), True: playback_icon(button, playing=True)}
+                button.setIcon(icons[False])
+                seek = ClipSeekBar()
+                seek.setRange(0, 0)
+                time = QLabel("0.00s / 0.00s")
+                row.addWidget(button)
+                row.addWidget(seek, 1)
+                row.addWidget(time)
 
-                self.play_btn.clicked.connect(self._toggle_playback)
-                self.seek_slider.sliderMoved.connect(self.player.setPosition)
-                self.player.positionChanged.connect(self._on_crop_position)
-                self.player.durationChanged.connect(self._on_crop_duration)
-                self.player.playbackStateChanged.connect(self._on_playback_state_changed)
-                return row
+                def at(position):
+                        if not seek.isSliderDown():
+                                seek.setValue(position)
+                        time.setText(f"{self._fmt(position)} / {self._fmt(player.duration())}")
+
+                def lasts(duration):
+                        seek.setRange(0, duration)
+                        time.setText(f"{self._fmt(player.position())} / {self._fmt(duration)}")
+
+                def state(now):
+                        playing = now == QMediaPlayer.PlayingState
+                        button.setIcon(icons[playing])
+                        button.setToolTip("Pause" if playing else tip)
+
+                button.clicked.connect(toggle)
+                seek.sliderMoved.connect(player.setPosition)
+                player.positionChanged.connect(at)
+                player.durationChanged.connect(lasts)
+                player.playbackStateChanged.connect(state)
+                return row, button, seek, time
 
         def _trimmed_wav(self):
                 """The sound as it is trimmed now, as a WAV (bytes)."""
@@ -1086,21 +1139,24 @@ class _TrimView(QWidget):
                                 f.write(selected)
                         self.player.setSource(QUrl.fromLocalFile(self._temp))
                         self._preview_stale = False
+                if self.original_player.playbackState() == QMediaPlayer.PlayingState:
+                        self.original_player.pause()        # one at a time
                 self.player.play()
 
-        def _on_playback_state_changed(self, state):
-                playing = state == QMediaPlayer.PlayingState
-                self.play_btn.setIcon(self._pause_icon if playing else self._play_icon)
-                self.play_btn.setToolTip("Pause" if playing else "Play")
+        def _toggle_original(self):
+                """Play or pause the sound that is replaced, as the game has it."""
+                if self.original_player.playbackState() == QMediaPlayer.PlayingState:
+                        self.original_player.pause()
+                        return
+                if self.player.playbackState() == QMediaPlayer.PlayingState:
+                        self.player.pause()                 # one at a time
+                self.original_player.play()
 
-        def _on_crop_position(self, position):
-                if not self.seek_slider.isSliderDown():
-                        self.seek_slider.setValue(position)
-                self.time_label.setText(f"{self._fmt(position)} / {self._fmt(self.player.duration())}")
-
-        def _on_crop_duration(self, duration):
-                self.seek_slider.setRange(0, duration)
-                self.time_label.setText(f"{self._fmt(self.player.position())} / {self._fmt(duration)}")
+        def _let_go(self):
+                """Stop playing and let go of the files that were played."""
+                self.original_player.stop()
+                self.original_player.setSource(QUrl())
+                self._cleanup_temp()
 
         def _cleanup_temp(self):
                 # Release the preview file before deleting it.
@@ -1229,11 +1285,12 @@ class ClipsView(_TrimView):
         When the view is not accepted, ``keep_clips`` tells whether the clips
         are to be kept ("Add Clips", which goes back to the sound bank for more)
         or not (Cancel); ``clips()`` is what is left of them, in their order.
-        ``effects`` is how the effects start.
+        ``effects`` is how the effects start and ``original`` is the WAV of the
+        sound that is replaced, to play next to the replacement.
         """
 
-        def __init__(self, clips, parent=None, effects=None, title=""):
-                super().__init__(parent, effects, title)
+        def __init__(self, clips, parent=None, effects=None, title="", original=None):
+                super().__init__(parent, effects, title, original)
                 self.keep_clips = False
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
@@ -4151,10 +4208,18 @@ class WZSPI_MainWindow(QMainWindow):
                 if self._read_sound(read) is None:
                         return None
                 self.media_player.pause()
-                view = ClipsView(clips, self, effects, self._trim_title())
+                # The sound that is replaced, as the game has it, to listen to next to the replacement.
+                meta = self._row_meta.get(self._bank_target or self.selected_filename)
+                try:
+                        original = self._original_wav(meta["keys"]) if meta else None
+                except Exception as e:
+                        print(f"[WARN] Could not get the original sound: {e}")
+                        original = None
+                view = ClipsView(clips, self, effects, self._trim_title(), original)
                 try:
                         view.exec()
                 finally:
+                        view._let_go()              # the files it played are let go of, whatever happened
                         view.deleteLater()
                 return view
 
