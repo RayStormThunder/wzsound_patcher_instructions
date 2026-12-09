@@ -1337,10 +1337,16 @@ def test_clips_are_joined_into_one_replacement():
             up, down = wav([1000] * 8), wav([-3000] * 8)
             assert samples(rc.join_wav_bytes([(up, 0, 8), (down, 0, 8)], 3 / 8000))[2] == (
                 [1000] * 5 + [0, -1000, -2000] + [-3000] * 5)
-            # Never by more than half of the shorter of the two: here the silence, 4 samples long.
-            assert rc.fade_overlaps([8, 8, 3], 3) == [3, 1.5] and rc.fade_overlaps([8], 3) == []
+            # By as much as is asked for, or by all of the shorter of the two.  Here that is
+# the silence, 4 samples long: the sound before it fades out over it, the one
+# after it fades in over it, and nothing is left of the silence itself.
+            assert rc.fade_overlaps([8, 8, 2], 3) == [3, 2] and rc.fade_overlaps([8], 3) == []
             assert samples(rc.join_wav_bytes([(up, 0, 8), (None, 0, 4 / 8000), (down, 0, 8)], 1))[2] == (
-                [1000] * 6 + [667, 333, -1000, -2000] + [-3000] * 6)
+    [1000] * 4 + [200, -600, -1400, -2200] + [-3000] * 4)
+            # A sound in between that is shorter than its two overlaps is still fading in
+            # when it fades out; all three are heard at once.
+            assert samples(rc.join_wav_bytes([(up, 0, 8), (down, 0, 4), (up, 0, 8)], 6 / 8000))[2] == (
+    [1000] * 4 + [520, 280, 280, 520] + [1000] * 4)
             assert samples(rc.join_wav_bytes([(up, 0, 8), (down, 0, 8)], 0))[2] == [1000] * 8 + [-3000] * 8
         finally:
             rc._np = numpy
@@ -1414,22 +1420,19 @@ def test_clips_are_joined_into_one_replacement():
                 assert view.time_label.text() == "0.00s / 0.45s"
                 view.clip_list.setCurrentRow(0)
                 assert not view.bar.fixed_start                           # a sound again
+                # The effects are a slider each, with none of it to begin with.
+                assert vars(view.effects()) == {"fade": 0, "muffle": 0, "echo": 0}
+                assert [slider.minimum() for slider in (view.fade_slider, view.muffle_slider, view.echo_slider)] == [0] * 3
+                assert not view.findChildren(gui.QCheckBox)
                 # Fade Clips: each of them overlaps the next for as long as its slider says.
-                assert not view.fade_check.isChecked() and view.fade_slider.isHidden()
-                view.fade_check.click()
                 view.fade_slider.setValue(4)                              # 0.02s, twice
-                assert not view.fade_slider.isHidden() and view.time_label.text() == "0.00s / 0.41s"
+                assert view._fade_label.text() == "0.02s" and view.time_label.text() == "0.00s / 0.41s"
                 faded = view._preview_wav()
                 assert faded == rc.join_wav_bytes(
                     [(sounds["b.wav"], 960, 400), (None, 0, 0.1), (sounds["c.wav"], 0, 2400)], 0.02)
                 assert rc.wav_info(faded) == (8000, 1, 3600 - 2 * 160)
-                # An effect's slider shows once it is ticked; an echo makes the sound longer.
-                assert not view.muffle_check.isChecked() and not view.echo_check.isChecked()
-                assert view.muffle_slider.isHidden() and view.echo_slider.isHidden()
-                view.muffle_check.click()
-                assert not view.muffle_slider.isHidden() and view.echo_slider.isHidden()
+                # An echo makes the sound longer.
                 view.muffle_slider.setValue(40)
-                view.echo_check.click()
                 view.echo_slider.setValue(100)
                 assert (view._muffle_label.text(), view._echo_label.text()) == ("40%", "100%")
                 assert view.time_label.text() == "0.00s / 2.16s"         # seven repeats, 0.25s apart
@@ -1453,11 +1456,9 @@ def test_clips_are_joined_into_one_replacement():
             # Cancel drops the clips.
             effects = []
             gui.ClipsView.exec = lambda view: (
-                effects.append((vars(view.effects()), view.muffle_slider.isHidden(), view.echo_slider.isHidden()))
-                or view.reject() or view.result())
+                effects.append(vars(view.effects())) or view.reject() or view.result())
             window.panel_replace.click()
-            assert effects == [({"muffle": True, "muffle_amount": 40, "echo": True, "echo_amount": 100,
-                                 "fade": True, "fade_amount": 4}, False, False)]
+            assert effects == [{"fade": 4, "muffle": 40, "echo": 100}]
             assert window._bank_effects is None
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
@@ -1473,7 +1474,6 @@ def test_clips_are_joined_into_one_replacement():
                 view.bar.selectionChanged.emit(0, 250)                    # a quarter of a second of it
                 view.clip_list.setCurrentRow(0)
                 view.bar.selectionChanged.emit(400, 1600)                 # c: 1600 of its samples, from sample 400
-                view.echo_check.click()
                 view.echo_slider.setValue(30)
                 view._use_clips()
                 return view.result()
@@ -1486,8 +1486,7 @@ def test_clips_are_joined_into_one_replacement():
             assert window.panel_test.text() == "Replace" and window.count_label.text() == "1/2 replaced"
             assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
-            echo_only = {"muffle": False, "muffle_amount": 100, "echo": True, "echo_amount": 30,
-                         "fade": False, "fade_amount": 20}
+            echo_only = {"fade": 0, "muffle": 0, "echo": 30}
             assert wp.sound_bank_recipe(project, target) == ([
                 {"path": c, "start": 400, "length": 1600, "total": 2400}, {"silence": 0.25},
                 {"path": a, "start": 0, "length": 800, "total": 800}], echo_only)
@@ -1505,7 +1504,7 @@ def test_clips_are_joined_into_one_replacement():
             def made_again(view):
                 assert [(clip.name, clip.start, clip.length) for clip in view.clips()] == [
                     ("c.wav", 400, 1600), ("Silence", 0, 250), ("a.wav", 0, 800), ("b.wav", 0, 1600)]
-                assert vars(view.effects()) == echo_only and not view.echo_slider.isHidden()
+                assert vars(view.effects()) == echo_only and view._echo_label.text() == "30%"
                 view.reject()
                 return view.result()
 
@@ -1521,14 +1520,17 @@ def test_clips_are_joined_into_one_replacement():
             window.panel_test.click()
             assert [clip.name for clip in window._bank_clips] == ["b.wav", "a.wav"] and window._bank_effects is None
             assert clip_marks() == {"a.wav": "Clip 2", "b.wav": "Clip 1", "c.wav": ""}
+            # One made while an effect had a checkbox next to its slider: none of an effect that was not ticked.
+            assert vars(gui.Effects.from_record({"muffle": False, "muffle_amount": 100, "echo": True, "echo_amount": 30,
+                                                 "fade": True, "fade_amount": 16})) == {"fade": 16, "muffle": 0, "echo": 30}
 
             # Muffle applies to what is used: to all the clips joined...
             def use_muffled(view):
-                assert not view.muffle_check.isChecked()
+                assert view.muffle_slider.value() == 0
                 view.play_btn.click()                                     # plays what would be used
                 with open(view._temp, "rb") as f:
                     assert samples(f.read())[2] == [2] * 1600 + [1] * 800
-                view.muffle_check.click()
+                view.muffle_slider.setValue(100)
                 assert view.player.playbackState() == gui.QMediaPlayer.StoppedState
                 view._use_clips()
                 return view.result()
@@ -1545,7 +1547,7 @@ def test_clips_are_joined_into_one_replacement():
             def one_with_effects(view):
                 # What the sound was made of is back, the Muffle too; the sound that is picked joined it.
                 assert [clip.name for clip in view.clips()] == ["b.wav", "a.wav", "c.wav"]
-                assert view.muffle_check.isChecked() and not view.muffle_slider.isHidden()
+                assert view.muffle_slider.value() == 100
                 for _ in range(2):
                     view.clip_list.setCurrentRow(0)
                     view.remove_btn.click()
@@ -1554,11 +1556,10 @@ def test_clips_are_joined_into_one_replacement():
                 assert (view.trim_label.text(), view.kept_label.text()) == ("c.wav", "0.15s of 0.30s kept")
                 view.muffle_slider.setValue(30)
                 assert view.time_label.text() == "0.00s / 0.15s"
-                view.echo_check.click()
-                assert view.time_label.text() == "0.00s / 0.90s"         # at 50% to begin with
-                view.echo_check.click()
-                assert view.echo_slider.isHidden() and view.time_label.text() == "0.00s / 0.15s"
-                view.echo_check.click()
+                view.echo_slider.setValue(50)
+                assert view.time_label.text() == "0.00s / 0.90s"
+                view.echo_slider.setValue(0)                              # none of it again
+                assert view.time_label.text() == "0.00s / 0.15s"
                 view.echo_slider.setValue(80)
                 assert view.time_label.text() == "0.00s / 1.40s"
                 view._use_clips()
@@ -1685,8 +1686,8 @@ def test_clips_are_joined_into_one_replacement():
             seen = trim(lambda view: view.use_btn.click())
             # Under what it is for come the clips and the effects: nothing explains it there.
             assert seen["clips"] == [2] and seen["texts"] == [
-                "Replacing " + window._row_buttons[target][0].text(), "0.10s", "100%", "50%",
-                "b.wav", "0.20s of 0.20s kept", "0.00s / 0.30s"]
+                "Replacing " + window._row_buttons[target][0].text(), "Fade Clips", "0.00s", "Muffle", "0%",
+                "Echo", "0%", "b.wav", "0.20s of 0.20s kept", "0.00s / 0.30s"]
             assert state() == [True, True, False, False, True]         # used: the project's sounds again
             with open(replacement, "rb") as f:
                 used = f.read()
@@ -1704,7 +1705,7 @@ def test_clips_are_joined_into_one_replacement():
             window.panel_test.click()
             window._select_bank_sound(c)
             seen = trim(lambda view: QTest.keyClick(view, Qt.Key_Escape))
-            assert seen["clips"] == [3] and seen["texts"][4:] == ["b.wav", "0.20s of 0.20s kept", "0.00s / 0.60s"]
+            assert seen["clips"] == [3] and seen["texts"][7:] == ["b.wav", "0.20s of 0.20s kept", "0.00s / 0.60s"]
             assert state() == bank_state and window.panel_test.text() == "Back"
 
             # The sounds are set up again while one is trimmed: that gives the trimming up.

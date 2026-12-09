@@ -490,23 +490,17 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        "trim_fade_checkbox": """
+        "trim_fade_slider": """
                 <div style='font-size:14pt;'>Fade Clips<br></div>
                 <div>
-                        Makes the clips fade into each other instead of one stopping and the next one starting: the end
-                        of each clip overlaps the start of the next, the first getting quieter while the second gets
-                        louder. While it is ticked, a slider next to it sets how long they overlap. A Silence in the list
-                        fades like a clip, so the clip before it fades out and the clip after it fades in. Play to hear
-                        the result before you use it. Your sound files are not changed.
-                </div>
-        """,
-
-        "trim_fade_slider": """
-                <div style='font-size:14pt;'>Fade Length<br></div>
-                <div>
-                        How long each clip overlaps the next one, up to half a second. The replacement gets shorter by
-                        this much for every clip after the first. Two clips never overlap by more than half of the
-                        shorter one, so a short clip fades less than the slider says.
+                        Makes the clips fade into each other instead of one stopping and the next one starting. The
+                        slider sets how long they overlap, up to half a second: each clip starts that long before the
+                        clip ahead of it ends, and gets louder while that one gets quieter. At 0.00s the clips simply
+                        follow each other.<br><br>
+                        The replacement gets shorter by this much for every clip after the first. A clip that is
+                        shorter than this overlaps by its whole length. A Silence in the list fades like a clip, so
+                        the clip before it fades out and the clip after it fades in. Play to hear the result before
+                        you use it. Your sound files are not changed.
                 </div>
         """,
 
@@ -518,43 +512,28 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        "trim_muffle_checkbox": """
+        "trim_muffle_slider": """
                 <div style='font-size:14pt;'>Muffle<br></div>
                 <div>
-                        Makes the sound effect sound as if it is heard under water, by removing everything but its low
-                        tones. The volume is then turned up so it stays about as loud as it was. While it is ticked, a
-                        slider next to it sets how muffled the sound is. Play to hear the result before you use it. If
-                        there are several clips, it applies to all of them. Your sound files are not changed: only the
-                        replacement is muffled.
-                </div>
-        """,
-
-        "trim_muffle_slider": """
-                <div style='font-size:14pt;'>Muffle Amount<br></div>
-                <div>
-                        How muffled the sound effect is. At 100% only its low tones are left, as if it is heard under
-                        water. The lower you set it, the more of the high tones are kept, until at 1% the sound is
-                        nearly as it was.
-                </div>
-        """,
-
-        "trim_echo_checkbox": """
-                <div style='font-size:14pt;'>Echo<br></div>
-                <div>
-                        Adds an echo: the sound effect is heard again a quarter of a second later, quieter each time.
-                        The echo goes on after the sound effect has ended, so the replacement becomes longer. While it
-                        is ticked, a slider next to it sets how strong the echo is. Play to hear the result before you
-                        use it. If there are several clips, the echo is added to all of them joined together. Your
-                        sound files are not changed: only the replacement gets the echo.
+                        Makes the sound effect sound as if it is heard under water, by removing its high tones. The
+                        slider sets how muffled it is: at 0% it is not muffled, and the higher you set it the fewer of
+                        the high tones are kept, until at 100% only the low tones are left. The volume is then turned up
+                        so it stays about as loud as it was.<br><br>
+                        Play to hear the result before you use it. If there are several clips, it applies to all of
+                        them. Your sound files are not changed: only the replacement is muffled.
                 </div>
         """,
 
         "trim_echo_slider": """
-                <div style='font-size:14pt;'>Echo Amount<br></div>
+                <div style='font-size:14pt;'>Echo<br></div>
                 <div>
-                        How strong the echo is. The higher you set it, the louder the echo is and the longer it goes
-                        on: from a single quiet repeat, a quarter of a second long, up to seven repeats that take a
-                        second and three quarters at 100%.
+                        Adds an echo: the sound effect is heard again a quarter of a second later, quieter each time.
+                        The echo goes on after the sound effect has ended, so the replacement becomes longer. The
+                        slider sets how strong the echo is: at 0% there is none, and the higher you set it the louder
+                        the echo is and the longer it goes on, from a single quiet repeat up to seven repeats that take
+                        a second and three quarters at 100%.<br><br>
+                        Play to hear the result before you use it. If there are several clips, the echo is added to all
+                        of them joined together. Your sound files are not changed: only the replacement gets the echo.
                 </div>
         """,
 

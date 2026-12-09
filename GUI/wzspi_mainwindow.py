@@ -579,17 +579,28 @@ def playback_icon(button, playing):
 
 
 class Effects:
-        """How the toggles of the effects are set where a replacement is trimmed
-        ("Fade Clips", "Muffle" and "Echo"), and their sliders (how much of the
-        effect, in percent)."""
+        """How much of each effect there is where a replacement is trimmed, as its
+        slider says, in percent: "Fade Clips", "Muffle" and "Echo".  At 0 there
+        is none of it."""
 
-        def __init__(self, muffle=False, muffle_amount=100, echo=False, echo_amount=50, fade=False, fade_amount=20):
-                self.muffle = muffle
-                self.muffle_amount = muffle_amount
-                self.echo = echo
-                self.echo_amount = echo_amount
+        NAMES = ("fade", "muffle", "echo")
+
+        def __init__(self, fade=0, muffle=0, echo=0):
                 self.fade = fade
-                self.fade_amount = fade_amount
+                self.muffle = muffle
+                self.echo = echo
+
+        @classmethod
+        def from_record(cls, record):
+                """The effects that ``record`` (``vars`` of them) was kept of."""
+                amounts = {}
+                for name in cls.NAMES:
+                        amount = record.get(name)
+                        if isinstance(amount, bool):
+                                # Kept while an effect had a checkbox next to its slider.
+                                amount = record.get(name + "_amount") if amount else 0
+                        amounts[name] = max(0, min(amount, 100)) if type(amount) is int else 0
+                return cls(**amounts)
 
 
 class _TrimView(QWidget):
@@ -600,12 +611,12 @@ class _TrimView(QWidget):
 
         From top to bottom it has what it is for (``title``), the clips the
         replacement is made of, and a panel where the player was: the effects
-        (each a toggle with a slider), the bar that trims the sound, the row
-        that plays it and the buttons that end the trimming.
+        (a slider each), the bar that trims the sound, the row that plays it
+        and the buttons that end the trimming.
 
         The sound is played as it would be used (``_preview_wav``), from a
         temporary file.  ``result_wav`` holds the chosen audio once the view is
-        accepted.  ``effects`` is how the toggles and sliders start."""
+        accepted.  ``effects`` is how the sliders start."""
 
         def __init__(self, parent=None, effects=None, title=""):
                 super().__init__(parent)
@@ -620,57 +631,39 @@ class _TrimView(QWidget):
 
                 # Each applies to everything that would be used: all of the clips, if there are several.
                 effects = effects or Effects()
-                self.muffle_check, self.muffle_slider, self._muffle_label = self._effect_widgets(
-                        "Muffle", effects.muffle, effects.muffle_amount)
-                self.echo_check, self.echo_slider, self._echo_label = self._effect_widgets(
-                        "Echo", effects.echo, effects.echo_amount)
-                # The rows of effects, from the top; a view may add its own.
-                self._effect_rows = [(self.muffle_check, self.muffle_slider, self._muffle_label),
-                                     (self.echo_check, self.echo_slider, self._echo_label)]
                 self._hook_hover = getattr(parent, "hook_hover", None) or (lambda widget, key: None)
-                self._hook_hover(self.muffle_check, "trim_muffle_checkbox")
-                self._hook_hover(self.muffle_slider, "trim_muffle_slider")
-                self._hook_hover(self.echo_check, "trim_echo_checkbox")
-                self._hook_hover(self.echo_slider, "trim_echo_slider")
+                self._effect_rows = []      # the rows of effects, from the top; a view may add its own
+                self.muffle_slider, self._muffle_label = self._effect_row("Muffle", effects.muffle, "trim_muffle_slider")
+                self.echo_slider, self._echo_label = self._effect_row("Echo", effects.echo, "trim_echo_slider")
 
                 self.audio_output = QAudioOutput()
                 self.player = QMediaPlayer()
                 self.player.setAudioOutput(self.audio_output)
 
-        def _effect_widgets(self, name, on, amount, text=lambda value: f"{value}%"):
-                """The toggle of an effect, the slider for how much of it and the label
-                showing that as ``text`` puts it.  The slider and its label show only
-                while it is ticked."""
-                check = QCheckBox(name, self)
-                check.setChecked(on)
+        def _effect_row(self, name, amount, hover_key, text=lambda value: f"{value}%", first=False):
+                """A row of the effects: the name of an effect, the slider for how much of
+                it (none at its start) and the label showing that as ``text`` puts it.
+                Returns the slider and that label."""
+                title = QLabel(name, self)
                 slider = QSlider(Qt.Horizontal, self)
-                slider.setRange(1, 100)
+                slider.setRange(0, 100)
                 slider.setValue(amount)
                 label = QLabel(text(slider.value()), self)
                 label.setMinimumWidth(label.fontMetrics().horizontalAdvance(text(100)))
                 label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                for widget in (slider, label):
-                        # The room is kept, so nothing else moves when they appear.
-                        policy = widget.sizePolicy()
-                        policy.setRetainSizeWhenHidden(True)
-                        widget.setSizePolicy(policy)
-                        widget.setVisible(on)
-
-                def toggled(on):
-                        slider.setVisible(on)
-                        label.setVisible(on)
-                        self._effects_changed()
 
                 def moved(value):
                         label.setText(text(value))
                         self._effects_changed()
 
-                check.toggled.connect(toggled)
                 slider.valueChanged.connect(moved)
-                return check, slider, label
+                self._hook_hover(title, hover_key)
+                self._hook_hover(slider, hover_key)
+                self._effect_rows.insert(0 if first else len(self._effect_rows), (title, slider, label))
+                return slider, label
 
         def _effects_changed(self):
-                """An effect was switched or its slider moved."""
+                """The slider of an effect moved."""
                 self._preview_changed(self._seconds)
 
         def _lay_out(self, buttons, clips):
@@ -691,6 +684,7 @@ class _TrimView(QWidget):
                 box.setSpacing(4)
 
                 effects = QGridLayout()
+                effects.setHorizontalSpacing(10)
                 for row, widgets in enumerate(self._effect_rows):
                         for column, widget in enumerate(widgets):
                                 effects.addWidget(widget, row, column)
@@ -761,10 +755,8 @@ class _TrimView(QWidget):
                         super().keyPressEvent(event)
 
         def effects(self):
-                """How the toggles and sliders are set now."""
-                return Effects(self.muffle_check.isChecked(), self.muffle_slider.value(),
-                               self.echo_check.isChecked(), self.echo_slider.value(),
-                               self.fade_check.isChecked(), self.fade_slider.value())
+                """How the sliders are set now."""
+                return Effects(self.fade_slider.value(), self.muffle_slider.value(), self.echo_slider.value())
 
         def _player_row(self):
                 """The play button, seek bar and time (the main player's bottom row)."""
@@ -795,16 +787,17 @@ class _TrimView(QWidget):
 
         def _preview_wav(self):
                 """The sound as it would be used now, as a WAV (bytes): trimmed, then
-                muffled and given an echo when those are ticked."""
+                muffled and given an echo as much as their sliders say."""
                 wav = self._trimmed_wav()
-                if not (self.muffle_check.isChecked() or self.echo_check.isChecked()):
+                muffle, echo = self.muffle_slider.value(), self.echo_slider.value()
+                if not (muffle or echo):
                         return wav
                 QApplication.setOverrideCursor(Qt.WaitCursor)
                 try:
-                        if self.muffle_check.isChecked():
-                                wav = rwav_converter.muffle_wav_bytes(wav, self.muffle_slider.value() / 100)
-                        if self.echo_check.isChecked():
-                                wav = rwav_converter.echo_wav_bytes(wav, self.echo_slider.value() / 100)
+                        if muffle:
+                                wav = rwav_converter.muffle_wav_bytes(wav, muffle / 100)
+                        if echo:
+                                wav = rwav_converter.echo_wav_bytes(wav, echo / 100)
                         return wav
                 finally:
                         QApplication.restoreOverrideCursor()
@@ -813,7 +806,7 @@ class _TrimView(QWidget):
                 """What would be used changed (it is ``seconds`` long as trimmed): stop
                 playing and show its new length, which an echo adds to."""
                 self._seconds = seconds
-                if seconds > 0 and self.echo_check.isChecked():
+                if seconds > 0:
                         seconds += rwav_converter.echo_tail_seconds(self.echo_slider.value() / 100)
                 self.player.stop()
                 self._preview_stale = True
@@ -959,13 +952,9 @@ class ClipsView(_TrimView):
                 self.keep_clips = False
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
-                effects = effects or Effects()
-                self.fade_check, self.fade_slider, fade_label = self._effect_widgets(
-                        "Fade Clips", effects.fade, effects.fade_amount,
-                        lambda value: f"{value / 100 * rwav_converter.FADE_MAX_SECONDS:.2f}s")
-                self._effect_rows.insert(0, (self.fade_check, self.fade_slider, fade_label))
-                self._hook_hover(self.fade_check, "trim_fade_checkbox")
-                self._hook_hover(self.fade_slider, "trim_fade_slider")
+                self.fade_slider, self._fade_label = self._effect_row(
+                        "Fade Clips", (effects or Effects()).fade, "trim_fade_slider",
+                        lambda value: f"{value / 100 * rwav_converter.FADE_MAX_SECONDS:.2f}s", first=True)
 
                 self.clip_list = QListWidget(self)
                 self.clip_list.setDragDropMode(QAbstractItemView.InternalMove)
@@ -1047,8 +1036,6 @@ class ClipsView(_TrimView):
 
         def _fade_seconds(self):
                 """For how long each clip and the next one are to overlap."""
-                if not self.fade_check.isChecked():
-                        return 0.0
                 return self.fade_slider.value() / 100 * rwav_converter.FADE_MAX_SECONDS
 
         def _effects_changed(self):
@@ -3438,9 +3425,7 @@ class WZSPI_MainWindow(QMainWindow):
                         if clip.is_silence or os.path.isfile(clip.path):
                                 self._bank_clips.append(clip)
                 if self._bank_clips and effects:
-                        known = vars(Effects())
-                        self._bank_effects = Effects(**{name: value for name, value in effects.items()
-                                                        if name in known and type(value) is type(known[name])})
+                        self._bank_effects = Effects.from_record(effects)
 
         def _leave_sound_bank(self):
                 """Back to the project's sounds, on the sound that was being replaced."""

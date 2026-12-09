@@ -1077,16 +1077,16 @@ SILENCE_SAMPLE_RATE = 32000
 
 def fade_overlaps(lengths, overlap):
     """How much each of the sounds that are ``lengths`` long overlaps the one
-    after it, when they are to overlap by ``overlap`` (all in one unit): never
-    by more than half of either, so that a sound has faded in before it fades
-    out again."""
-    return [max(0, min(overlap, before / 2, after / 2)) for before, after in zip(lengths, lengths[1:])]
+    after it, when they are to overlap by ``overlap`` (all in one unit): by
+    that much, or by all of the shorter of the two when that is less."""
+    return [max(0, min(overlap, before, after)) for before, after in zip(lengths, lengths[1:])]
 
 
 def _crossfaded(pieces, overlaps):
     """The samples of ``pieces`` one after another, each overlapping the next by
     as many samples as ``overlaps`` says.  Where two overlap, one fades out as
-    the other fades in; together they are never louder than the louder one."""
+    the other fades in.  A piece shorter than its two overlaps together is
+    still fading in when it starts to fade out."""
     if not any(overlaps):
         return [sample for piece in pieces for sample in piece]
     total = sum(len(piece) for piece in pieces) - sum(overlaps)
@@ -1104,13 +1104,12 @@ def _crossfaded(pieces, overlaps):
                 values[count - fade_out:] *= 1 - _np.arange(1, fade_out + 1) / (fade_out + 1)
             mixed[position:position + count] += values
         else:
-            for offset, sample in enumerate(piece):
-                gain = 1.0
+            for offset, value in enumerate(piece):
                 if offset < fade_in:
-                    gain = (offset + 1) / (fade_in + 1)
-                elif offset >= count - fade_out:
-                    gain = 1 - (offset - (count - fade_out) + 1) / (fade_out + 1)
-                mixed[position + offset] += sample * gain
+                    value *= (offset + 1) / (fade_in + 1)
+                if offset >= count - fade_out:
+                    value *= 1 - (offset - (count - fade_out) + 1) / (fade_out + 1)
+                mixed[position + offset] += value
         position += count - fade_out
     if _np is not None:
         return _np.clip(_np.rint(mixed), -32768, 32767).astype(_np.int64).tolist()
@@ -1128,8 +1127,9 @@ def join_wav_bytes(parts, overlap_seconds: float = 0.0) -> bytes:
     channels has its last channel repeated.
 
     With ``overlap_seconds`` each part starts that long before the one ahead
-    of it ends, fading in as that one fades out (see ``fade_overlaps``), which
-    makes the result that much shorter.
+    of it ends, fading in as that one fades out, which makes the result that
+    much shorter.  A part that is shorter than that overlaps by all of itself
+    (see ``fade_overlaps``).
     """
     sounds = []     # (sample rate, the samples of each channel); (None, seconds) for silence
     for wav_bytes, start, length in parts:
