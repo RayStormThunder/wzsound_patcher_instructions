@@ -489,6 +489,28 @@ def get_hover_descriptions() -> dict[str, str]:
                         This UI element shows two things. There is a gray bar which is the base uploaded audio file. There
                         is then a purple bar on top which you can shorten by dragging either of its ends, and then move
                         across the gray bar by dragging its middle, to select the portion of the audio you want to use.
+                        When a Silence is selected in the List of Clips, the purple bar is how long that silence is: drag
+                        its end to make it longer or shorter, up to five seconds.
+                </div>
+        """,
+
+        "trim_fade_checkbox": """
+                <div style='font-size:14pt;'>Fade Clips<br></div>
+                <div>
+                        Makes the clips fade into each other instead of one stopping and the next one starting: the end
+                        of each clip overlaps the start of the next, the first getting quieter while the second gets
+                        louder. While it is ticked, a slider next to it sets how long they overlap. A Silence in the list
+                        fades like a clip, so the clip before it fades out and the clip after it fades in. Play to hear
+                        the result before you use it. Your sound files are not changed.
+                </div>
+        """,
+
+        "trim_fade_slider": """
+                <div style='font-size:14pt;'>Fade Length<br></div>
+                <div>
+                        How long each clip overlaps the next one, up to half a second. The replacement gets shorter by
+                        this much for every clip after the first. Two clips never overlap by more than half of the
+                        shorter one, so a short clip fades less than the slider says.
                 </div>
         """,
 
@@ -565,8 +587,9 @@ def get_hover_descriptions() -> dict[str, str]:
         "clips_list": """
                 <div style='font-size:14pt;'>List of Clips<br></div>
                 <div>
-                        The clips you added in the Sound Bank, in the order they will play. Click a clip to crop it with
-                        the Trim Bar under the list. Drag a clip up or down to change the order.
+                        The clips you added in the Sound Bank, in the order they will play, joined into one sound effect.
+                        Click a clip to crop it with the Trim Bar under the list. Drag a clip up or down to change the
+                        order. A Silence you added is listed here too: click it to change how long it is.
                 </div>
         """,
 
@@ -581,6 +604,15 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Move Down<br></div>
                 <div>
                         Moves the selected clip one place down, so it plays later.
+                </div>
+        """,
+
+        "clips_add_silence": """
+                <div style='font-size:14pt;'>Add Silence<br></div>
+                <div>
+                        Adds half a second of silence to the list, right after the selected clip. Use it to leave a pause
+                        between two clips, or before the first or after the last one. Click the Silence in the list and
+                        drag the end of the Trim Bar to change how long it is. You can move and remove it like a clip.
                 </div>
         """,
 

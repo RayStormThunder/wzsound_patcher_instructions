@@ -1258,6 +1258,10 @@ def test_clips_are_joined_into_one_replacement():
     assert samples(rc.join_wav_bytes([(low, 0, 4), (high, 0, 2)])) == (
         16000, 1, [10, 15, 20, 25, 30, 35, 40, 40, 1000, 2000])
     assert samples(rc.join_wav_bytes([(low, 0, 2), (stereo, 0, 2)])) == (8000, 2, [10, 10, 20, 20, 1, -1, 2, -2])
+    # A part without a sound is silence, so many seconds of it.
+    assert samples(rc.join_wav_bytes([(low, 0, 2), (None, 0, 0.0005), (low, 2, 2)])) == (
+        8000, 1, [10, 20, 0, 0, 0, 0, 30, 40])
+    assert samples(rc.join_wav_bytes([(None, 0, 0.001)])) == (rc.SILENCE_SAMPLE_RATE, 1, [0] * 32)
 
     # Muffling: the low tones stay and the high ones go, and the sound is turned up
     # to be as loud as it was (as far as full scale allows); with numpy and without it.
@@ -1319,6 +1323,17 @@ def test_clips_are_joined_into_one_replacement():
             assert len(values) == 4000 + 7 * 2000 and peak(long) == 32767
             assert values[0] == round(30000 * 32767 / 48000) and values[2000] == 32767
             echoes.append(long)
+
+            # Fading: each part starts before the one ahead of it ends, and fades in as
+            # that one fades out; the two are never louder together than the louder one.
+            up, down = wav([1000] * 8), wav([-3000] * 8)
+            assert samples(rc.join_wav_bytes([(up, 0, 8), (down, 0, 8)], 3 / 8000))[2] == (
+                [1000] * 5 + [0, -1000, -2000] + [-3000] * 5)
+            # Never by more than half of the shorter of the two: here the silence, 4 samples long.
+            assert rc.fade_overlaps([8, 8, 3], 3) == [3, 1.5] and rc.fade_overlaps([8], 3) == []
+            assert samples(rc.join_wav_bytes([(up, 0, 8), (None, 0, 4 / 8000), (down, 0, 8)], 1))[2] == (
+                [1000] * 6 + [667, 333, -1000, -2000] + [-3000] * 6)
+            assert samples(rc.join_wav_bytes([(up, 0, 8), (down, 0, 8)], 0))[2] == [1000] * 8 + [-3000] * 8
         finally:
             rc._np = numpy
     assert echoes[0] == echoes[1]
@@ -1379,6 +1394,26 @@ def test_clips_are_joined_into_one_replacement():
                 view.remove_btn.click()                                   # b, c
                 assert samples(view._preview_wav()) == (8000, 1, [2] * 400 + [3] * 2400)
                 assert view.time_label.text() == "0.00s / 0.35s"
+                # Add Silence puts a silence after the clip that is clicked; the bar sets how long it is.
+                view.silence_btn.click()                                  # b, silence, c
+                assert [clip.name for clip in view.clips()] == ["b.wav", "Silence", "c.wav"]
+                assert view.clip_list.currentRow() == 1 and view.bar.fixed_start
+                assert (view.trim_label.text(), view.kept_label.text()) == ("Silence", "0.50s long")
+                view.bar.selectionChanged.emit(0, 100)                    # a tenth of a second
+                assert view.clip_list.item(1).text() == "2.  Silence   (0.10s)"
+                assert samples(view._preview_wav()) == (8000, 1, [2] * 400 + [0] * 800 + [3] * 2400)
+                assert view.time_label.text() == "0.00s / 0.45s"
+                view.clip_list.setCurrentRow(0)
+                assert not view.bar.fixed_start                           # a sound again
+                # Fade Clips: each of them overlaps the next for as long as its slider says.
+                assert not view.fade_check.isChecked() and view.fade_slider.isHidden()
+                view.fade_check.click()
+                view.fade_slider.setValue(4)                              # 0.02s, twice
+                assert not view.fade_slider.isHidden() and view.time_label.text() == "0.00s / 0.41s"
+                faded = view._preview_wav()
+                assert faded == rc.join_wav_bytes(
+                    [(sounds["b.wav"], 960, 400), (None, 0, 0.1), (sounds["c.wav"], 0, 2400)], 0.02)
+                assert rc.wav_info(faded) == (8000, 1, 3600 - 2 * 160)
                 # An effect's slider shows once it is ticked; an echo makes the sound longer.
                 assert not view.muffle_check.isChecked() and not view.echo_check.isChecked()
                 assert view.muffle_slider.isHidden() and view.echo_slider.isHidden()
@@ -1388,16 +1423,22 @@ def test_clips_are_joined_into_one_replacement():
                 view.echo_check.click()
                 view.echo_slider.setValue(100)
                 assert (view._muffle_label.text(), view._echo_label.text()) == ("40%", "100%")
-                assert view.time_label.text() == "0.00s / 2.10s"         # seven repeats, 0.25s apart
+                assert view.time_label.text() == "0.00s / 2.16s"         # seven repeats, 0.25s apart
                 view._add_more()                                          # kept with the clips
                 return view.result()
 
             gui.ClipsView.exec = add_more
             window.panel_replace.click()
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
-            assert [(os.path.basename(clip.path), clip.start, clip.length) for clip in window._bank_clips] == [
-                ("b.wav", 960, 400), ("c.wav", 0, 2400)]
-            assert clip_marks() == {"a.wav": "", "b.wav": "Clip 1", "c.wav": "Clip 2"}
+            assert [(clip.name, clip.start, clip.length) for clip in window._bank_clips] == [
+                ("b.wav", 960, 400), ("Silence", 0, 100), ("c.wav", 0, 2400)]
+            assert clip_marks() == {"a.wav": "", "b.wav": "Clip 1", "c.wav": "Clip 3"}
+            # Taking a sound out of the clips on the sound bank leaves the silence where it is.
+            window._select_bank_sound(b)
+            assert window.panel_add_clip.text() == "Remove Clip"
+            window.panel_add_clip.click()
+            assert [clip.name for clip in window._bank_clips] == ["Silence", "c.wav"]
+            assert clip_marks() == {"a.wav": "", "b.wav": "", "c.wav": "Clip 2"}
 
             # Cancel drops the clips.
             effects = []
@@ -1405,7 +1446,8 @@ def test_clips_are_joined_into_one_replacement():
                 effects.append((vars(view.effects()), view.muffle_slider.isHidden(), view.echo_slider.isHidden()))
                 or view.reject() or view.result())
             window.panel_replace.click()
-            assert effects == [({"muffle": True, "muffle_amount": 40, "echo": True, "echo_amount": 100}, False, False)]
+            assert effects == [({"muffle": True, "muffle_amount": 40, "echo": True, "echo_amount": 100,
+                                 "fade": True, "fade_amount": 4}, False, False)]
             assert window._bank_effects is None
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
@@ -1414,10 +1456,15 @@ def test_clips_are_joined_into_one_replacement():
             for path in (c, a):
                 window._select_bank_sound(path)
                 window.panel_add_clip.click()
-            gui.ClipsView.exec = lambda view: view._use_clips() or view.result()
+            def use_with_silence(view):
+                view.silence_btn.click()                                  # c, silence, a
+                view._use_clips()
+                return view.result()
+
+            gui.ClipsView.exec = use_with_silence
             window.panel_replace.click()
             with open(replacement, "rb") as f:
-                assert samples(f.read()) == (8000, 1, [3] * 2400 + [1] * 800)
+                assert samples(f.read()) == (8000, 1, [3] * 2400 + [0] * 4000 + [1] * 800)
             assert window.panel_test.text() == "Sound Bank" and window.count_label.text() == "1/2 replaced"
             assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
@@ -1507,6 +1554,11 @@ def test_clips_are_joined_into_one_replacement():
             assert drag(350, 2000) == (700, 300) and drag(850, -2000) == (0, 300)       # never past the sound
             assert drag(2, 2000) == (299, 1) and drag(303, 2000) == (299, 701)          # nor to nothing
             assert kept == [(300, 700), (300, 300), (200, 300), (700, 300), (0, 300), (299, 1), (299, 701)]
+            # A silence starts where the bar does: only its end is dragged.
+            bar.set_total(1000, fixed_start=True)
+            bar.set_selection(0, 400)
+            assert drag(2, 300) == (0, 400) and drag(200, 600) == (0, 400)
+            assert drag(398, 148) == (0, 150) and drag(149, 5000) == (0, 1000)
             bar.deleteLater()
 
             # Trimming is done inside the window: it takes the place of the list of
@@ -1574,7 +1626,10 @@ def test_clips_are_joined_into_one_replacement():
                 window._select_bank_sound(path)
                 window.panel_add_clip.click()
             seen = trim(lambda view: view.use_btn.click())
-            assert seen["clips"] == [2] and seen["texts"][0] == "Replacing " + window._row_buttons[target][0].text()
+            # Under what it is for come the clips and the effects: nothing explains it there.
+            assert seen["clips"] == [2] and seen["texts"] == [
+                "Replacing " + window._row_buttons[target][0].text(), "0.10s", "100%", "50%",
+                "b.wav", "0.20s of 0.20s kept", "0.00s / 0.30s"]
             assert state() == [True, True, False, False, True]         # used: the project's sounds again
             with open(replacement, "rb") as f:
                 used = f.read()
@@ -1585,7 +1640,7 @@ def test_clips_are_joined_into_one_replacement():
             window.panel_test.click()
             window._select_bank_sound(c)
             seen = trim(lambda view: QTest.keyClick(view, Qt.Key_Escape))
-            assert seen["clips"] == [] and "c.wav" in seen["texts"]
+            assert seen["clips"] == [] and seen["texts"][1:] == ["100%", "50%", "c.wav", "0.30s of 0.30s kept", "0.00s / 0.30s"]
             assert state() == bank_state and window.panel_test.text() == "Back"
 
             # The sounds are set up again while one is trimmed: that gives the trimming up.

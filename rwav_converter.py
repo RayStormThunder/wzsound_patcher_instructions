@@ -1035,6 +1035,19 @@ def crop_wav_bytes(wav_bytes: bytes, start: int, length: int) -> bytes:
     return buf.getvalue()
 
 
+def _pcm_wav_bytes(sample_rate, channels) -> bytes:
+    """``channels`` (their samples as 16-bit values) as a WAV (bytes)."""
+    sound = RwavSound(
+        encoding=ENC_PCM16,
+        sample_rate=sample_rate,
+        num_samples=len(channels[0].samples) if channels else 0,
+        channels=channels,
+    )
+    buf = io.BytesIO()
+    _write_wav(sound, buf)
+    return buf.getvalue()
+
+
 def _resampled(samples, rate, target_rate):
     """``samples`` at ``target_rate`` instead of ``rate``, by linear interpolation."""
     if rate == target_rate or len(samples) < 2:
@@ -1055,17 +1068,74 @@ def _resampled(samples, rate, target_rate):
     return result
 
 
-def join_wav_bytes(parts) -> bytes:
+# "Fade Clips" lets a clip fade out while the next one fades in: for at most
+# this long, with all of the effect.
+FADE_MAX_SECONDS = 0.5
+# The sample rate of a sound that is made of nothing but silence.
+SILENCE_SAMPLE_RATE = 32000
+
+
+def fade_overlaps(lengths, overlap):
+    """How much each of the sounds that are ``lengths`` long overlaps the one
+    after it, when they are to overlap by ``overlap`` (all in one unit): never
+    by more than half of either, so that a sound has faded in before it fades
+    out again."""
+    return [max(0, min(overlap, before / 2, after / 2)) for before, after in zip(lengths, lengths[1:])]
+
+
+def _crossfaded(pieces, overlaps):
+    """The samples of ``pieces`` one after another, each overlapping the next by
+    as many samples as ``overlaps`` says.  Where two overlap, one fades out as
+    the other fades in; together they are never louder than the louder one."""
+    if not any(overlaps):
+        return [sample for piece in pieces for sample in piece]
+    total = sum(len(piece) for piece in pieces) - sum(overlaps)
+    mixed = _np.zeros(total) if _np is not None else [0.0] * total
+    position = 0
+    for index, piece in enumerate(pieces):
+        fade_in = overlaps[index - 1] if index else 0
+        fade_out = overlaps[index] if index < len(overlaps) else 0
+        count = len(piece)
+        if _np is not None:
+            values = _np.array(piece, dtype=_np.float64)
+            if fade_in:
+                values[:fade_in] *= _np.arange(1, fade_in + 1) / (fade_in + 1)
+            if fade_out:
+                values[count - fade_out:] *= 1 - _np.arange(1, fade_out + 1) / (fade_out + 1)
+            mixed[position:position + count] += values
+        else:
+            for offset, sample in enumerate(piece):
+                gain = 1.0
+                if offset < fade_in:
+                    gain = (offset + 1) / (fade_in + 1)
+                elif offset >= count - fade_out:
+                    gain = 1 - (offset - (count - fade_out) + 1) / (fade_out + 1)
+                mixed[position + offset] += sample * gain
+        position += count - fade_out
+    if _np is not None:
+        return _np.clip(_np.rint(mixed), -32768, 32767).astype(_np.int64).tolist()
+    return [_clamp16(int(round(value))) for value in mixed]
+
+
+def join_wav_bytes(parts, overlap_seconds: float = 0.0) -> bytes:
     """Return a WAV (bytes) that plays ``parts`` one after another.
 
     ``parts`` is ``[(wav_bytes, start, length)]``: the samples ``[start,
-    start+length)`` of each WAV are used.  The result has the highest sample
-    rate and the most channels found among the parts, so none of them loses
+    start+length)`` of each WAV are used.  A part whose WAV is ``None`` is
+    silence, ``length`` seconds of it.  The result has the highest sample rate
+    and the most channels found among the parts, so none of them loses
     anything: a part with a lower rate is resampled and one with fewer
     channels has its last channel repeated.
+
+    With ``overlap_seconds`` each part starts that long before the one ahead
+    of it ends, fading in as that one fades out (see ``fade_overlaps``), which
+    makes the result that much shorter.
     """
-    sounds = []
+    sounds = []     # (sample rate, the samples of each channel); (None, seconds) for silence
     for wav_bytes, start, length in parts:
+        if wav_bytes is None:
+            sounds.append((None, max(0.0, float(length))))
+            continue
         sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
         start = max(0, min(start, num_samples))
         end = max(start, min(start + length, num_samples))
@@ -1074,20 +1144,24 @@ def join_wav_bytes(parts) -> bytes:
     if not sounds:
         raise ValueError("There is nothing to join.")
 
-    rate = max(sample_rate for sample_rate, _channels in sounds)
-    joined = [ChannelData() for _ in range(max(len(channels) for _rate, channels in sounds))]
+    heard = [(sample_rate, channels) for sample_rate, channels in sounds if sample_rate is not None]
+    rate = max((sample_rate for sample_rate, _channels in heard), default=SILENCE_SAMPLE_RATE)
+    count = max((len(channels) for _rate, channels in heard), default=1)
+    pieces = []     # the samples of each channel of each part, at ``rate``
     for sample_rate, channels in sounds:
-        for index, chan in enumerate(joined):
-            chan.samples.extend(_resampled(channels[min(index, len(channels) - 1)], sample_rate, rate))
-    sound = RwavSound(
-        encoding=ENC_PCM16,
-        sample_rate=rate,
-        num_samples=len(joined[0].samples),
-        channels=joined,
-    )
-    buf = io.BytesIO()
-    _write_wav(sound, buf)
-    return buf.getvalue()
+        if sample_rate is None:
+            pieces.append([[0] * int(round(channels * rate))] * count)
+        else:
+            pieces.append([_resampled(channels[min(index, len(channels) - 1)], sample_rate, rate)
+                           for index in range(count)])
+    # Whole samples, rounded down (a hair is added for seconds that are not exact).
+    overlaps = [int(overlap + 1e-6) for overlap in
+                fade_overlaps([len(piece[0]) for piece in pieces], max(0.0, overlap_seconds) * rate)]
+
+    joined = [ChannelData() for _ in range(count)]
+    for index, chan in enumerate(joined):
+        chan.samples = _crossfaded([piece[index] for piece in pieces], overlaps)
+    return _pcm_wav_bytes(rate, joined)
 
 
 # What "Muffle" lets through: a sound heard under water has little left above
@@ -1105,19 +1179,6 @@ def muffle_cutoff_hz(amount: float) -> float:
     ``amount`` of it from 0 (hardly any) to 1 (all of it)."""
     amount = max(0.0, min(float(amount), 1.0))
     return MUFFLE_CUTOFF_HZ * (MUFFLE_OPEN_HZ / MUFFLE_CUTOFF_HZ) ** (1.0 - amount)
-
-
-def _pcm_wav_bytes(sample_rate, channels) -> bytes:
-    """``channels`` (their samples as 16-bit values) as a WAV (bytes)."""
-    sound = RwavSound(
-        encoding=ENC_PCM16,
-        sample_rate=sample_rate,
-        num_samples=len(channels[0].samples) if channels else 0,
-        channels=channels,
-    )
-    buf = io.BytesIO()
-    _write_wav(sound, buf)
-    return buf.getvalue()
 
 
 def _low_passed(samples, rate, cutoff=MUFFLE_CUTOFF_HZ):
