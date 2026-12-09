@@ -1249,9 +1249,17 @@ class ClipsView(_TrimView):
                 self.more_btn = QPushButton("Add Clips")
                 self.remove_btn = QPushButton("Remove Clip")
                 side = QVBoxLayout()
-                for button in (self.up_btn, self.down_btn, self.silence_btn, self.fade_btn, self.more_btn,
-                               self.remove_btn):
-                        side.addWidget(button)
+                # Three kinds of buttons, with a line between them: what orders the list, what
+                # adds something that is no sound, and what adds and removes clips.
+                for group in ((self.up_btn, self.down_btn), (self.silence_btn, self.fade_btn),
+                              (self.more_btn, self.remove_btn)):
+                        if side.count():
+                                line = QFrame(self)
+                                line.setFrameShape(QFrame.HLine)
+                                line.setFrameShadow(QFrame.Sunken)
+                                side.addWidget(line)
+                        for button in group:
+                                side.addWidget(button)
                 side.addStretch(1)
                 list_row = QHBoxLayout()
                 list_row.addWidget(self.clip_list, 1)
