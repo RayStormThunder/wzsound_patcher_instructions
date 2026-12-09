@@ -1421,11 +1421,12 @@ def test_clips_are_joined_into_one_replacement():
                 view.clip_list.setCurrentRow(0)
                 assert not view.bar.fixed_start                           # a sound again
                 # The effects are a slider each, with none of it to begin with.
-                assert vars(view.effects()) == {"fade": 0, "muffle": 0, "echo": 0}
+                assert vars(view.effects()) == {"fade_seconds": 0.0, "muffle": 0, "echo": 0}
                 assert [slider.minimum() for slider in (view.fade_slider, view.muffle_slider, view.echo_slider)] == [0] * 3
+                assert view.fade_slider.maximum() == 500                  # five seconds, in hundredths
                 assert not view.findChildren(gui.QCheckBox)
                 # Fade Clips: each of them overlaps the next for as long as its slider says.
-                view.fade_slider.setValue(4)                              # 0.02s, twice
+                view.fade_slider.setValue(2)                              # 0.02s, twice
                 assert view._fade_label.text() == "0.02s" and view.time_label.text() == "0.00s / 0.41s"
                 faded = view._preview_wav()
                 assert faded == rc.join_wav_bytes(
@@ -1458,7 +1459,7 @@ def test_clips_are_joined_into_one_replacement():
             gui.ClipsView.exec = lambda view: (
                 effects.append(vars(view.effects())) or view.reject() or view.result())
             window.panel_replace.click()
-            assert effects == [{"fade": 4, "muffle": 40, "echo": 100}]
+            assert effects == [{"fade_seconds": 0.02, "muffle": 40, "echo": 100}]
             assert window._bank_effects is None
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
@@ -1486,7 +1487,7 @@ def test_clips_are_joined_into_one_replacement():
             assert window.panel_test.text() == "Replace" and window.count_label.text() == "1/2 replaced"
             assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
-            echo_only = {"fade": 0, "muffle": 0, "echo": 30}
+            echo_only = {"fade_seconds": 0.0, "muffle": 0, "echo": 30}
             assert wp.sound_bank_recipe(project, target) == ([
                 {"path": c, "start": 400, "length": 1600, "total": 2400}, {"silence": 0.25},
                 {"path": a, "start": 0, "length": 800, "total": 800}], echo_only)
@@ -1520,9 +1521,14 @@ def test_clips_are_joined_into_one_replacement():
             window.panel_test.click()
             assert [clip.name for clip in window._bank_clips] == ["b.wav", "a.wav"] and window._bank_effects is None
             assert clip_marks() == {"a.wav": "Clip 2", "b.wav": "Clip 1", "c.wav": ""}
-            # One made while an effect had a checkbox next to its slider: none of an effect that was not ticked.
+            # One made while an effect had a checkbox next to its slider: none of an effect that
+            # was not ticked.  The fade was kept in percent of half a second then, and after.
             assert vars(gui.Effects.from_record({"muffle": False, "muffle_amount": 100, "echo": True, "echo_amount": 30,
-                                                 "fade": True, "fade_amount": 16})) == {"fade": 16, "muffle": 0, "echo": 30}
+                                                 "fade": True, "fade_amount": 16})) == {
+                                                     "fade_seconds": 0.08, "muffle": 0, "echo": 30}
+            assert vars(gui.Effects.from_record({"fade": 50, "muffle": 35, "echo": 20})) == {
+                "fade_seconds": 0.25, "muffle": 35, "echo": 20}
+            assert vars(gui.Effects.from_record({"fade_seconds": 3.5, "muffle": 0, "echo": 0}))["fade_seconds"] == 3.5
 
             # Muffle applies to what is used: to all the clips joined...
             def use_muffled(view):

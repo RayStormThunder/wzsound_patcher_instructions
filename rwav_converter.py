@@ -1069,8 +1069,8 @@ def _resampled(samples, rate, target_rate):
 
 
 # "Fade Clips" lets a clip fade out while the next one fades in: for at most
-# this long, with all of the effect.
-FADE_MAX_SECONDS = 0.5
+# this long.
+FADE_MAX_SECONDS = 5.0
 # The sample rate of a sound that is made of nothing but silence.
 SILENCE_SAMPLE_RATE = 32000
 

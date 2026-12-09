@@ -580,27 +580,29 @@ def playback_icon(button, playing):
 
 class Effects:
         """How much of each effect there is where a replacement is trimmed, as its
-        slider says, in percent: "Fade Clips", "Muffle" and "Echo".  At 0 there
-        is none of it."""
+        slider says: "Fade Clips" in seconds, "Muffle" and "Echo" in percent.  At
+        0 there is none of it."""
 
-        NAMES = ("fade", "muffle", "echo")
-
-        def __init__(self, fade=0, muffle=0, echo=0):
-                self.fade = fade
+        def __init__(self, fade_seconds=0.0, muffle=0, echo=0):
+                self.fade_seconds = fade_seconds
                 self.muffle = muffle
                 self.echo = echo
 
         @classmethod
         def from_record(cls, record):
                 """The effects that ``record`` (``vars`` of them) was kept of."""
-                amounts = {}
-                for name in cls.NAMES:
+                def percent(name):
                         amount = record.get(name)
                         if isinstance(amount, bool):
                                 # Kept while an effect had a checkbox next to its slider.
                                 amount = record.get(name + "_amount") if amount else 0
-                        amounts[name] = max(0, min(amount, 100)) if type(amount) is int else 0
-                return cls(**amounts)
+                        return max(0, min(amount, 100)) if type(amount) is int else 0
+
+                seconds = record.get("fade_seconds")
+                if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+                        # Kept while its slider was in percent of half a second.
+                        seconds = percent("fade") / 200
+                return cls(max(0.0, min(float(seconds), rwav_converter.FADE_MAX_SECONDS)), percent("muffle"), percent("echo"))
 
 
 class _TrimView(QWidget):
@@ -640,16 +642,16 @@ class _TrimView(QWidget):
                 self.player = QMediaPlayer()
                 self.player.setAudioOutput(self.audio_output)
 
-        def _effect_row(self, name, amount, hover_key, text=lambda value: f"{value}%", first=False):
+        def _effect_row(self, name, amount, hover_key, text=lambda value: f"{value}%", most=100, first=False):
                 """A row of the effects: the name of an effect, the slider for how much of
-                it (none at its start) and the label showing that as ``text`` puts it.
-                Returns the slider and that label."""
+                it (from none to ``most``) and the label showing that as ``text`` puts
+                it.  Returns the slider and that label."""
                 title = QLabel(name, self)
                 slider = QSlider(Qt.Horizontal, self)
-                slider.setRange(0, 100)
+                slider.setRange(0, most)
                 slider.setValue(amount)
                 label = QLabel(text(slider.value()), self)
-                label.setMinimumWidth(label.fontMetrics().horizontalAdvance(text(100)))
+                label.setMinimumWidth(label.fontMetrics().horizontalAdvance(text(most)))
                 label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
                 def moved(value):
@@ -756,7 +758,7 @@ class _TrimView(QWidget):
 
         def effects(self):
                 """How the sliders are set now."""
-                return Effects(self.fade_slider.value(), self.muffle_slider.value(), self.echo_slider.value())
+                return Effects(self._fade_seconds(), self.muffle_slider.value(), self.echo_slider.value())
 
         def _player_row(self):
                 """The play button, seek bar and time (the main player's bottom row)."""
@@ -952,9 +954,10 @@ class ClipsView(_TrimView):
                 self.keep_clips = False
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
+                # Its slider is in hundredths of a second.
                 self.fade_slider, self._fade_label = self._effect_row(
-                        "Fade Clips", (effects or Effects()).fade, "trim_fade_slider",
-                        lambda value: f"{value / 100 * rwav_converter.FADE_MAX_SECONDS:.2f}s", first=True)
+                        "Fade Clips", int(round((effects or Effects()).fade_seconds * 100)), "trim_fade_slider",
+                        lambda value: f"{value / 100:.2f}s", int(rwav_converter.FADE_MAX_SECONDS * 100), first=True)
 
                 self.clip_list = QListWidget(self)
                 self.clip_list.setDragDropMode(QAbstractItemView.InternalMove)
@@ -1036,7 +1039,7 @@ class ClipsView(_TrimView):
 
         def _fade_seconds(self):
                 """For how long each clip and the next one are to overlap."""
-                return self.fade_slider.value() / 100 * rwav_converter.FADE_MAX_SECONDS
+                return self.fade_slider.value() / 100
 
         def _effects_changed(self):
                 self._changed()         # fading makes what would be used shorter

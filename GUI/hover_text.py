@@ -494,7 +494,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Fade Clips<br></div>
                 <div>
                         Makes the clips fade into each other instead of one stopping and the next one starting. The
-                        slider sets how long they overlap, up to half a second: each clip starts that long before the
+                        slider sets how long they overlap, up to five seconds: each clip starts that long before the
                         clip ahead of it ends, and gets louder while that one gets quieter. At 0.00s the clips simply
                         follow each other.<br><br>
                         The replacement gets shorter by this much for every clip after the first. A clip that is
