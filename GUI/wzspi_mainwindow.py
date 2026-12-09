@@ -3484,9 +3484,10 @@ class WZSPI_MainWindow(QMainWindow):
                 self.radio_original.toggled.connect(lambda on: self._set_source("original") if on else None)
                 self.radio_modified.toggled.connect(lambda on: self._set_source("modified") if on else None)
                 # On the project's sounds there is "Replace", which shows the sound bank
-                # (``panel_test``); there it is "Back", followed by "Add Clip" and the
-                # "Replace" that uses the clips (``panel_replace``; see ``_show_sound_bank``).
-                self.panel_replace = QPushButton("Replace")
+                # (``panel_test``); there it is "Back", followed by "Add Clip" and
+                # "Edit Clips", which goes on to the clips (``panel_replace``; see
+                # ``_show_sound_bank``).
+                self.panel_replace = QPushButton("Edit Clips")
                 self.panel_replace.clicked.connect(self._replace_selected)
                 self.panel_test = QPushButton("Replace")
                 self.panel_test.clicked.connect(self._toggle_sound_bank)

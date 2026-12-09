@@ -1159,7 +1159,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
 
             window.panel_test.click()
             assert window.panel_test.text() == "Back" and not window.count_label.isVisibleTo(window)
-            assert shown() == ["Back", "Add Clip", "Replace"]
+            assert shown() == ["Back", "Add Clip", "Edit Clips"]
             assert window.panel_add_clip.isVisibleTo(window) and not window.panel_add_clip.isEnabled()
             assert window.sound_bank_add.isVisibleTo(window) and not window.panel_replace.isEnabled()
             assert window.radio_modified.isChecked()        # whatever "Start on Modified" says

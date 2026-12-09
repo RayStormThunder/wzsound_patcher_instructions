@@ -361,8 +361,8 @@ def get_hover_descriptions() -> dict[str, str]:
                         heard it first. You can also join several sound effects of the Sound Bank into one replacement.
                         <br><br>
                         If you already replaced this sound effect using the Sound Bank, the clips it was made from are
-                        added again, cropped the way you had them and with the effects you used. Click Replace to change
-                        them.
+                        added again, cropped the way you had them and with the effects you used. Click Edit Clips there to
+                        change them.
                 </div>
         """,
 
@@ -416,7 +416,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Sound Bank Sound Effect<br></div>
                 <div>
                         One of the sound effects in the Sound Bank of this project. Click it to listen to it. If it is the
-                        one you want, click Replace to use it as the replacement, or click Add Clip to join it with
+                        one you want, click Edit Clips to make the replacement from it, or click Add Clip to join it with
                         other sound effects.<br><br>
                         "Used" on the right tells you how many sound effects of your project are currently replaced with
                         this one. It goes down again when one of them is replaced with something else.<br><br>
@@ -445,21 +445,22 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Add Clip / Remove Clip<br></div>
                 <div>
                         Adds the sound effect you selected in the Sound Bank as a clip, instead of replacing with it right
-                        away. You can add as many clips as you like; each one shows its clip number on the right. When
-                        you click Replace, the clips are joined into one sound effect.<br><br>
+                        away. You can add as many clips as you like; each one shows its clip number on the right. Click
+                        Edit Clips to go on to the clips, where they are joined into one sound effect.<br><br>
                         If the sound effect you selected is already a clip, this button says "Remove Clip" and takes it
                         out again.
                 </div>
         """,
 
         "panel_replace_sound_bank": """
-                <div style='font-size:14pt;'>Replace<br></div>
+                <div style='font-size:14pt;'>Edit Clips<br></div>
                 <div>
-                        Replaces the original sound effect with the clips you added. The sound effect you selected in the
-                        Sound Bank is added as a clip first, if it is not one yet, so you do not have to click Add Clip
-                        for a single sound effect.<br><br>
+                        Goes on to the clips you added, to make the replacement of the original sound effect from them.
+                        The sound effect you selected in the Sound Bank is added as a clip first, if it is not one yet,
+                        so you do not have to click Add Clip for a single sound effect.<br><br>
                         The list of sound effects then makes room for the List of Clips, where you can put the clips in
-                        order, crop each one, add silence and effects, and listen to the result before you use it.
+                        order, crop each one, add silence and effects, and listen to the result. Nothing is replaced
+                        until you click Use Clips there.
                 </div>
         """,
 
