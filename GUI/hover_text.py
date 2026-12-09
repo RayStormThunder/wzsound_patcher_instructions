@@ -351,21 +351,10 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        "panel_replace": """
-                <div style='font-size:14pt;'>File Explorer<br></div>
-                <div>
-                        Opens the File Explorer so you can pick the sound file you want to replace the original with. The
-                        sound effect can be any size, and many types of audio files are accepted. You can still replace a
-                        sound effect you have already replaced, and this will give you the option to crop the sound effect
-                        to your liking. The file is shown as the only clip in the List of Clips, where you can also add
-                        silence and effects to it.
-                </div>
-        """,
-
         "panel_test": """
-                <div style='font-size:14pt;'>Sound Bank<br></div>
+                <div style='font-size:14pt;'>Replace<br></div>
                 <div>
-                        Opens the Sound Bank for the selected sound effect. The Sound Bank is a list of sound effects you
+                        Opens the Sound Bank for the selected sound effect, to replace it. The Sound Bank is a list of sound effects you
                         added to this project, so you can listen to them before choosing one as the replacement. This
                         saves you from looking for a file every time, and from replacing a sound effect without having
                         heard it first. You can also join several sound effects of the Sound Bank into one replacement.
@@ -376,7 +365,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        # ----- Sound Bank (shown after clicking "Sound Bank") -----
+        # ----- Sound Bank (shown after clicking "Replace") -----
         "panel_test_back": """
                 <div style='font-size:14pt;'>Back<br></div>
                 <div>
@@ -409,7 +398,8 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         A dropdown you added to the Sound Bank. Clicking on it will show or hide the sound effects in it.
                         The number tells you how many sound effects it has. Drag sound effects of the Sound Bank onto
-                        the dropdown to put them in it.
+                        the dropdown to put them in it. When sound effects in it are added as clips, it says on the
+                        right how many of them, so you can tell even while the dropdown is closed.
                 </div>
         """,
 
@@ -624,7 +614,7 @@ def get_hover_descriptions() -> dict[str, str]:
         """,
 
         "clips_add_more_button": """
-                <div style='font-size:14pt;'>Add More Clips<br></div>
+                <div style='font-size:14pt;'>Add Clips<br></div>
                 <div>
                         Goes back to the Sound Bank so you can add more clips. The clips you have are kept, along with
                         their order and how you cropped them.

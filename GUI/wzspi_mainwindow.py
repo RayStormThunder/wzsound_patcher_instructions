@@ -238,7 +238,6 @@ SOUND_ROW_HOVER_KEYS = {"sound_row_button", "sound_bank_row_button", "browser_so
 # describe themselves with another entry of hover_text.py.
 SOUND_BANK_HOVER_KEYS = {
         "panel_test": "panel_test_back",
-        "panel_replace": "panel_replace_sound_bank",
         "radio_original": "radio_original_sound_bank",
         "radio_modified": "radio_modified_sound_bank",
 }
@@ -948,16 +947,14 @@ class ClipsView(_TrimView):
         and as trimmed.  With "Fade Clips" each of them fades into the next.
 
         When the view is not accepted, ``keep_clips`` tells whether the clips
-        are to be kept ("Add More Clips") or not (Cancel); ``clips()`` is what
-        is left of them, in their order.  ``effects`` is how the effects start.
-        Without ``add_more`` there is no "Add More Clips": the clips do not
-        come from the sound bank.
+        are to be kept ("Add Clips", which goes back to the sound bank for more)
+        or not (Cancel); ``clips()`` is what is left of them, in their order.
+        ``effects`` is how the effects start.
         """
 
-        def __init__(self, clips, parent=None, effects=None, title="", add_more=True):
+        def __init__(self, clips, parent=None, effects=None, title=""):
                 super().__init__(parent, effects, title)
                 self.keep_clips = False
-                self._add_more = add_more
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
                 effects = effects or Effects()
@@ -976,9 +973,10 @@ class ClipsView(_TrimView):
                 self.up_btn = QPushButton("Move Up")
                 self.down_btn = QPushButton("Move Down")
                 self.silence_btn = QPushButton("Add Silence")
+                self.more_btn = QPushButton("Add Clips")
                 self.remove_btn = QPushButton("Remove Clip")
                 side = QVBoxLayout()
-                for button in (self.up_btn, self.down_btn, self.silence_btn, self.remove_btn):
+                for button in (self.up_btn, self.down_btn, self.silence_btn, self.more_btn, self.remove_btn):
                         side.addWidget(button)
                 side.addStretch(1)
                 list_row = QHBoxLayout()
@@ -988,18 +986,13 @@ class ClipsView(_TrimView):
                 self.use_btn = QPushButton("Use Clips")
                 self.use_btn.setDefault(True)
                 cancel_btn = QPushButton("Cancel")
-                buttons = [self.use_btn, cancel_btn]
-                if add_more:
-                        more_btn = QPushButton("Add More Clips")
-                        more_btn.clicked.connect(self._add_more_clips)
-                        self._hook_hover(more_btn, "clips_add_more_button")
-                        buttons.insert(1, more_btn)
-                self._lay_out(buttons, list_row)
+                self._lay_out((self.use_btn, cancel_btn), list_row)
 
                 self._hook_hover(self.clip_list, "clips_list")
                 self._hook_hover(self.up_btn, "clips_move_up")
                 self._hook_hover(self.down_btn, "clips_move_down")
                 self._hook_hover(self.silence_btn, "clips_add_silence")
+                self._hook_hover(self.more_btn, "clips_add_more_button")
                 self._hook_hover(self.remove_btn, "clips_remove")
                 self._hook_hover(self.play_btn, "clips_play_pause")
                 self._hook_hover(self.use_btn, "clips_use_button")
@@ -1019,6 +1012,7 @@ class ClipsView(_TrimView):
                 self.up_btn.clicked.connect(lambda: self._move(-1))
                 self.down_btn.clicked.connect(lambda: self._move(1))
                 self.silence_btn.clicked.connect(self._add_silence)
+                self.more_btn.clicked.connect(self._add_more_clips)
                 self.remove_btn.clicked.connect(self._remove)
                 self.use_btn.clicked.connect(self._use_clips)
                 cancel_btn.clicked.connect(self.reject)
@@ -1076,8 +1070,7 @@ class ClipsView(_TrimView):
                 self.up_btn.setEnabled(clip is not None and row > 0)
                 self.down_btn.setEnabled(clip is not None and row < self.clip_list.count() - 1)
                 if clip is None:
-                        self.trim_label.setText("There are no clips left." + (
-                                " Add More Clips takes you back to add some." if self._add_more else ""))
+                        self.trim_label.setText("There are no clips left. Add Clips takes you back to add some.")
                         self.kept_label.setText("")
                         return
                 # A silence has no part to pick: the bar sets how long it is.
@@ -2987,6 +2980,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._bank_selected = None      # the sound-bank file picked to replace it
                 self._bank_expanded = {}        # dropdown name -> whether it is open
                 self._bank_rows = []            # the rows of its list, in order
+                self._bank_group_clips = []     # (the rows of a dropdown, the label of its header that counts the clips among them)
                 self._bank_marked = set()       # the sounds marked (Ctrl or Shift) to be dragged together
                 self._bank_anchor = None        # where a Shift-click's range starts
                 self._bank_drop = None          # (sounds, dropdown or None) dropped by the drag in progress
@@ -3035,21 +3029,24 @@ class WZSPI_MainWindow(QMainWindow):
                 self._source_group.addButton(self.radio_modified)
                 self.radio_original.toggled.connect(lambda on: self._set_source("original") if on else None)
                 self.radio_modified.toggled.connect(lambda on: self._set_source("modified") if on else None)
-                # On the project's sounds these are "File Explorer" (replace with a file
-                # picked there) and "Sound Bank"; on the sound bank they are "Replace" and
-                # "Back", with "Add Clip" between them (see ``_show_sound_bank``).
-                self.panel_replace = QPushButton("File Explorer")
+                # On the project's sounds there is "Replace", which shows the sound bank
+                # (``panel_test``); there it is "Back", followed by "Add Clip" and the
+                # "Replace" that uses the clips (``panel_replace``; see ``_show_sound_bank``).
+                self.panel_replace = QPushButton("Replace")
                 self.panel_replace.clicked.connect(self._replace_selected)
-                self.panel_test = QPushButton("Sound Bank")
+                self.panel_test = QPushButton("Replace")
                 self.panel_test.clicked.connect(self._toggle_sound_bank)
                 self.panel_add_clip = QPushButton("Add Clip")
                 self.panel_add_clip.clicked.connect(self._toggle_bank_clip)
                 self._panel_buttons = QHBoxLayout()
+                buttons = (self.panel_test, self.panel_add_clip, self.panel_replace)
+                for button in buttons:
+                        self._panel_buttons.addWidget(button)
                 row1.addWidget(self.radio_original)
                 row1.addWidget(self.radio_modified)
                 row1.addStretch(1)
                 row1.addLayout(self._panel_buttons)
-                self._arrange_panel_buttons(False)
+                self._show_panel_buttons(False)
 
                 # Row 2: play/pause / seek bar / timestamps
                 row2 = QHBoxLayout()
@@ -3071,24 +3068,20 @@ class WZSPI_MainWindow(QMainWindow):
                 vbox.addLayout(row1)
                 vbox.addLayout(row2)
 
-                for name in ("radio_original", "radio_modified", "panel_test", "panel_add_clip", "panel_replace",
+                for name in ("radio_original", "radio_modified", "panel_test", "panel_add_clip",
                              "btn_play_pause", "seek_slider", "sound_bank_add", "sound_bank_add_group"):
                         self.hook_hover(getattr(self, name), name)
+                self.hook_hover(self.panel_replace, "panel_replace_sound_bank")
 
                 self.player_panel = panel
                 self.ui.verticalLayout_2.addWidget(panel)
                 panel.setVisible(False)
                 self._set_player_enabled(False)
 
-        def _arrange_panel_buttons(self, sound_bank):
-                """Put the panel's buttons in the order of the page that is shown."""
-                buttons = ((self.panel_test, self.panel_add_clip, self.panel_replace) if sound_bank
-                           else (self.panel_replace, self.panel_test))
-                for button in (self.panel_test, self.panel_add_clip, self.panel_replace):
-                        self._panel_buttons.removeWidget(button)
-                for button in buttons:
-                        self._panel_buttons.addWidget(button)
-                self.panel_add_clip.setVisible(sound_bank)
+        def _show_panel_buttons(self, sound_bank):
+                """Show the panel's buttons that the page that is shown has."""
+                for button in (self.panel_add_clip, self.panel_replace):
+                        button.setVisible(sound_bank)
 
         def _set_player_enabled(self, enabled):
                 for widget in (self.radio_original, self.radio_modified, self.panel_test, self.panel_replace,
@@ -3381,9 +3374,8 @@ class WZSPI_MainWindow(QMainWindow):
                 self.sound_bank_list.setVisible(shown)
                 self._bank_clips = []
                 self._bank_effects = None
-                self.panel_test.setText("Back" if shown else "Sound Bank")
-                self.panel_replace.setText("Replace" if shown else "File Explorer")
-                self._arrange_panel_buttons(shown)
+                self.panel_test.setText("Back" if shown else "Replace")
+                self._show_panel_buttons(shown)
                 for name, bank_key in SOUND_BANK_HOVER_KEYS.items():
                         getattr(self, name).setProperty(HOVER_KEY, bank_key if shown else name)
 
@@ -3448,6 +3440,7 @@ class WZSPI_MainWindow(QMainWindow):
                 picked = QButtonGroup(container)
                 picked.setExclusive(True)
                 self._bank_rows = []
+                self._bank_group_clips = []
                 users = wp.sound_bank_users(self._project_dir())
 
                 def sound_row(path):
@@ -3496,6 +3489,18 @@ class WZSPI_MainWindow(QMainWindow):
                 header.setCheckable(True)
                 header.setChecked(expanded)
                 header.setStyleSheet(SOUND_BANK_HEADER_STYLE % "#2a2a2a")
+                # On its right, as on a row: how many of its sounds are clips ("2 Clips").
+                clips_label = QLabel(header)
+                clips_label.setAttribute(Qt.WA_TransparentForMouseEvents)       # clicks are the header's
+                font = clips_label.font()
+                font.setBold(True)
+                clips_label.setFont(font)
+                clips_label.hide()
+                on_header = QHBoxLayout(header)
+                on_header.setContentsMargins(6, 0, 8, 0)
+                on_header.addStretch(1)
+                on_header.addWidget(clips_label)
+                self._bank_group_clips.append((rows, clips_label))
                 delete_button = QPushButton("Delete")
                 self.hook_hover(delete_button, "sound_bank_group_delete")
                 delete_button.clicked.connect(lambda: self._delete_sound_bank_group(name))
@@ -3671,6 +3676,11 @@ class WZSPI_MainWindow(QMainWindow):
                            for number, clip in enumerate(self._bank_clips, 1) if not clip.is_silence}
                 for row in self._bank_rows:
                         row.set_clip(numbers.get(os.path.normcase(row.path), 0))
+                # A closed dropdown still tells that clips are in it.
+                for rows, label in self._bank_group_clips:
+                        count = sum(1 for row in rows if os.path.normcase(row.path) in numbers)
+                        label.setText(f"{count} Clip{'' if count == 1 else 's'}" if count else "")
+                        label.setVisible(bool(count))
                 picked = self._bank_selected
                 self.panel_add_clip.setEnabled(bool(picked))
                 self.panel_add_clip.setText(
@@ -3710,7 +3720,7 @@ class WZSPI_MainWindow(QMainWindow):
                         QMessageBox.critical(self, "Unreadable Sound", f"Could not read that sound file:\n{problem}")
                 return result
 
-        def _trim_clips(self, clips, effects=None, add_more=True):
+        def _trim_clips(self, clips, effects=None):
                 """Let the user trim ``clips`` and put them together (see ``ClipsView``).
                 Returns the view once the user is done with it, or ``None`` after taking
                 out of ``clips`` one that cannot be read."""
@@ -3727,7 +3737,7 @@ class WZSPI_MainWindow(QMainWindow):
                 if self._read_sound(read) is None:
                         return None
                 self.media_player.pause()
-                view = ClipsView(clips, self, effects, self._trim_title(), add_more)
+                view = ClipsView(clips, self, effects, self._trim_title())
                 try:
                         view.exec()
                 finally:
@@ -3778,36 +3788,29 @@ class WZSPI_MainWindow(QMainWindow):
                 super().closeEvent(event)
 
         def _replace_selected(self):
-                """Replace the selected sound with clips, trimmed and put together by the
-                user: on the sound bank the clips added there, the sound that is picked
-                there among them; else a file picked in the file explorer."""
-                if not self.selected_filename:
+                """Replace the sound the sound bank is shown for with the clips added
+                there, the sound that is picked there among them, as the user trims them
+                and puts them together."""
+                filename = self._bank_target
+                if not filename:
                         return
-                filename = self.selected_filename
                 meta = self._row_meta[filename]
 
-                on_bank = bool(self._bank_target)
-                if on_bank:
-                        picked = self._bank_selected
-                        if picked and not any(os.path.normcase(clip.path) == os.path.normcase(picked)
-                                              for clip in self._bank_clips if not clip.is_silence):
-                                self._bank_clips.append(Clip(picked))
-                        clips, effects = self._bank_clips, self._bank_effects
-                else:
-                        file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement sound", "", SOUND_FILE_FILTER)
-                        clips, effects = ([Clip(file_path)] if file_path else []), None
-                view = self._trim_clips(clips, effects, add_more=on_bank) if clips else None
+                picked = self._bank_selected
+                if picked and not any(os.path.normcase(clip.path) == os.path.normcase(picked)
+                                      for clip in self._bank_clips if not clip.is_silence):
+                        self._bank_clips.append(Clip(picked))
+                view = self._trim_clips(self._bank_clips, self._bank_effects) if self._bank_clips else None
                 if view is None or view.result() != QDialog.Accepted or view.result_wav is None:
                         if view is not None:
-                                # "Add More Clips" keeps them, as they were left; Cancel does not.
-                                self._bank_clips = view.clips() if on_bank and view.keep_clips else []
-                                self._bank_effects = view.effects() if on_bank and view.keep_clips else None
+                                # "Add Clips" keeps them, as they were left; Cancel does not.
+                                self._bank_clips = view.clips() if view.keep_clips else []
+                                self._bank_effects = view.effects() if view.keep_clips else None
                         self._refresh_bank_clips()
                         return
                 wav_bytes = view.result_wav
-                # How it was made on the sound bank, to go on from there another time and for
-                # the sound bank's counters (nothing when the sound came from elsewhere).
-                recipe = ([clip.record() for clip in view.clips()], vars(view.effects())) if on_bank else ()
+                # How it was made, to go on from there another time and for the sound bank's counters.
+                recipe = [clip.record() for clip in view.clips()], vars(view.effects())
 
                 # The WAV is all a replacement is: it is encoded when patching, and
                 # the patch rebuilds the WZSound to fit, so any size is allowed.

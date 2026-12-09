@@ -1082,14 +1082,15 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.select_sound(target)
             source = lambda: os.path.normpath(window.media_player.source().toLocalFile())
             original = source()
-            assert (window.panel_replace.text(), window.panel_test.text()) == ("File Explorer", "Sound Bank")
-            assert window.radio_original.isChecked() and not window.panel_add_clip.isVisibleTo(window)
+            # On the project's sounds the panel has one button, "Replace": it shows the sound bank.
+            buttons = window._panel_buttons
+            shown = lambda: [button.text() for button in (buttons.itemAt(index).widget() for index in range(buttons.count()))
+                             if button.isVisibleTo(window)]
+            assert shown() == ["Replace"] and window.radio_original.isChecked()
 
             window.panel_test.click()
             assert window.panel_test.text() == "Back" and not window.count_label.isVisibleTo(window)
-            buttons = window._panel_buttons
-            assert [buttons.itemAt(index).widget().text() for index in range(buttons.count())] == [
-                "Back", "Add Clip", "Replace"]
+            assert shown() == ["Back", "Add Clip", "Replace"]
             assert window.panel_add_clip.isVisibleTo(window) and not window.panel_add_clip.isEnabled()
             assert window.sound_bank_add.isVisibleTo(window) and not window.panel_replace.isEnabled()
             assert window.radio_modified.isChecked()        # whatever "Start on Modified" says
@@ -1101,9 +1102,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.panel_replace.click()
             with open(os.path.join(project, wp.MODIFIED_DIR, target), "rb") as f:
                 assert f.read() == wav(3)
-            assert window.panel_test.text() == "Sound Bank" and window.count_label.text() == "1/2 replaced"
-            assert [buttons.itemAt(index).widget().text() for index in range(buttons.count())] == [
-                "File Explorer", "Sound Bank"]
+            assert window.count_label.text() == "1/2 replaced" and shown() == ["Replace"]
             assert window.selected_filename == target and window.radio_modified.isChecked()
 
             # What was used where is kept, and the sound bank shows how often each sound is used.
@@ -1131,7 +1130,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.media_player.setSource(gui.QUrl())       # it lets go of the sound it had open
             app.processEvents()
             wp.create_sound_bank_group(project, "Open")
-            assert wp.move_sound_bank_sounds(project, [added[2]], "Open")[1] == []
+            assert wp.move_sound_bank_sounds(project, [added[2], added[0]], "Open")[1] == []
             watcher = Windows()
             app.installEventFilter(watcher)
             try:
@@ -1145,7 +1144,16 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             row = next(row for row in window._bank_rows if row.clip_text())
             labels = row._labels            # as they are laid out: the clip before the counter
             assert [labels.itemAt(index).widget().text() for index in range(1, labels.count())] == ["Clip 1", "Used 1"]
+            # The dropdown says how many of its sounds are clips, to be seen while it is closed.
+            clips_in = window.sound_bank_list.widget().dropdowns[0][2].findChild(gui.QLabel)
+            assert clips_in.text() == "1 Clip" and not clips_in.isHidden()
+            window._select_bank_sound(os.path.join(project, "SoundBank", "Open", "Scream.wav"))
             window.panel_add_clip.click()
+            assert clips_in.text() == "2 Clips"
+            window.panel_add_clip.click()
+            window._select_bank_sound(os.path.join(project, "SoundBank", "Open", "Scream (2).wav"))
+            window.panel_add_clip.click()
+            assert clips_in.isHidden() and not window._bank_clips
             window._delete_sound_bank_group("Open")
             window.settings["start_expanded"] = False
             assert counters() == {"Scream (2).wav": ["Used 1"], "Scream.wav": []}
@@ -1164,14 +1172,9 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.panel_replace.click()
             window.panel_test.click()
             assert counters() == {"Scream (2).wav": ["Used 1"], "Scream.wav": ["Used 1"]}
-            # Replaced with a sound that is not from the bank: that use ends.
+            # A sound that is no longer made on the sound bank: that use ends.
             window.panel_test.click()
-            pick_file = gui.QFileDialog.getOpenFileName
-            gui.QFileDialog.getOpenFileName = staticmethod(lambda *_a, **_k: (scream, ""))
-            try:
-                window.panel_replace.click()
-            finally:
-                gui.QFileDialog.getOpenFileName = pick_file
+            wp.set_sound_bank_use(project, other)
             assert uses() == {target: ["Scream (2).wav"]}
 
             # Back leaves the sound bank without replacing anything.
@@ -1386,7 +1389,7 @@ def test_clips_are_joined_into_one_replacement():
             assert window.panel_add_clip.text() == "Add Clip" and window.panel_replace.isEnabled()
             window.panel_add_clip.click()       # back in, now the last one: a, c, b
 
-            # The clips view: order, trimming and removing; "Add More Clips" keeps what was done.
+            # The clips view: order, trimming and removing; "Add Clips" keeps what was done.
             def add_more(view):
                 assert [os.path.basename(clip.path) for clip in view.clips()] == ["a.wav", "c.wav", "b.wav"]
                 assert view.time_label.text() == "0.00s / 0.60s"         # 800 + 2400 + 1600 samples at 8000 Hz
@@ -1429,7 +1432,8 @@ def test_clips_are_joined_into_one_replacement():
                 view.echo_slider.setValue(100)
                 assert (view._muffle_label.text(), view._echo_label.text()) == ("40%", "100%")
                 assert view.time_label.text() == "0.00s / 2.16s"         # seven repeats, 0.25s apart
-                view._add_more_clips()                                    # kept with the clips
+                assert view.more_btn.text() == "Add Clips"
+                view.more_btn.click()                                     # back for more: kept with the clips
                 return view.result()
 
             gui.ClipsView.exec = add_more
@@ -1478,7 +1482,7 @@ def test_clips_are_joined_into_one_replacement():
             with open(replacement, "rb") as f:
                 assert f.read() == rc.echo_wav_bytes(rc.join_wav_bytes(
                     [(sounds["c.wav"], 400, 1600), (None, 0, 0.25), (sounds["a.wav"], 0, 800)]), 0.3)
-            assert window.panel_test.text() == "Sound Bank" and window.count_label.text() == "1/2 replaced"
+            assert window.panel_test.text() == "Replace" and window.count_label.text() == "1/2 replaced"
             assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
             echo_only = {"muffle": False, "muffle_amount": 100, "echo": True, "echo_amount": 30,
@@ -1566,24 +1570,8 @@ def test_clips_are_joined_into_one_replacement():
             assert used == rc.echo_wav_bytes(rc.muffle_wav_bytes(rc.join_wav_bytes([(sounds["c.wav"], 0, 1200)]), 0.3), 0.8)
             assert rc.wav_info(used) == (8000, 1, 1200 + 5 * 2000)
 
-            # Replaced with a file picked in the file explorer: it is the only clip, there is
-            # no going back for more, and the sound has nothing to bring back afterwards.
-            def from_file(view):
-                assert [clip.name for clip in view.clips()] == ["a.wav"] and not view.muffle_check.isChecked()
-                assert "Add More Clips" not in [button.text() for button in view.findChildren(gui.QPushButton)]
-                view._use_clips()
-                return view.result()
-
-            gui.ClipsView.exec = from_file
-            pick_file = gui.QFileDialog.getOpenFileName
-            gui.QFileDialog.getOpenFileName = staticmethod(lambda *_a, **_k: (a, ""))
-            try:
-                window.panel_replace.click()
-            finally:
-                gui.QFileDialog.getOpenFileName = pick_file
-            with open(replacement, "rb") as f:
-                assert samples(f.read()) == (8000, 1, [1] * 800)
-            assert wp.sound_bank_recipe(project, target) == ([], None)
+            # A sound that was not made on the sound bank has nothing to bring back.
+            wp.set_sound_bank_use(project, target)
             window.panel_test.click()
             assert window._bank_clips == [] and not window.panel_replace.isEnabled()
             window.panel_test.click()       # Back
@@ -1699,7 +1687,7 @@ def test_clips_are_joined_into_one_replacement():
             with open(replacement, "rb") as f:
                 used = f.read()
             assert samples(used) == (8000, 1, [2] * 1600 + [1] * 800)
-            assert window.panel_test.text() == "Sound Bank"
+            assert window.panel_test.text() == "Replace"
 
             # Opened again, the sound bank has those clips back and the sound that is picked
             # joins them.  Escape cancels, as Cancel does.
@@ -1711,7 +1699,7 @@ def test_clips_are_joined_into_one_replacement():
 
             # The sounds are set up again while one is trimmed: that gives the trimming up.
             trim(lambda view: window.populate_sound_rows())
-            assert state() == [True, True, False, False, True] and window.panel_test.text() == "Sound Bank"
+            assert state() == [True, True, False, False, True] and window.panel_test.text() == "Replace"
 
             # So does closing the window.
             window.select_sound(target)
