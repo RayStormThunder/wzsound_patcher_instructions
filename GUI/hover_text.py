@@ -649,11 +649,12 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        "clips_cancel_button": """
-                <div style='font-size:14pt;'>Cancel<br></div>
+        "clips_back_button": """
+                <div style='font-size:14pt;'>Back<br></div>
                 <div>
-                        Will cancel replacing the sound effect and goes back to where you were. The clips you added are
-                        not kept.
+                        Goes back to the Sound Bank without replacing the sound effect yet. The clips you have are kept,
+                        along with their order, how you cropped them and the effects, the same as Add Clips. The Escape
+                        key does this too.
                 </div>
         """,
 

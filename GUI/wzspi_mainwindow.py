@@ -1283,8 +1283,10 @@ class ClipsView(_TrimView):
         clips have a colour each, in turn, which the bars and the seek bar show.
 
         When the view is not accepted, ``keep_clips`` tells whether the clips
-        are to be kept ("Add Clips", which goes back to the sound bank for more)
-        or not (Cancel); ``clips()`` is what is left of them, in their order.
+        are to be kept ("Back" and "Add Clips", which go back to the sound bank
+        with them, as does Escape) or not (the view was given up: the sounds
+        changed or the window was closed); ``clips()`` is what is left of them,
+        in their order.
         ``effects`` is how the effects start and ``original`` is the WAV of the
         sound that is replaced, to play next to the replacement.
         """
@@ -1324,8 +1326,8 @@ class ClipsView(_TrimView):
 
                 self.use_btn = QPushButton("Use Clips")
                 self.use_btn.setDefault(True)
-                cancel_btn = QPushButton("Cancel")
-                self._lay_out((self.use_btn, cancel_btn), list_row)
+                self.back_btn = QPushButton("Back")
+                self._lay_out((self.back_btn, self.use_btn), list_row)
 
                 self._hook_hover(self.clip_list, "clips_list")
                 self._hook_hover(self.up_btn, "clips_move_up")
@@ -1336,7 +1338,7 @@ class ClipsView(_TrimView):
                 self._hook_hover(self.remove_btn, "clips_remove")
                 self._hook_hover(self.play_btn, "clips_play_pause")
                 self._hook_hover(self.use_btn, "clips_use_button")
-                self._hook_hover(cancel_btn, "clips_cancel_button")
+                self._hook_hover(self.back_btn, "clips_back_button")
 
                 # A clip dragged to another place: the list is read again once the drop is over.
                 self._reorder_timer = QTimer(self)
@@ -1354,10 +1356,10 @@ class ClipsView(_TrimView):
                 self.down_btn.clicked.connect(lambda: self._move(1))
                 self.silence_btn.clicked.connect(lambda: self._add(Clip.of_silence()))
                 self.fade_btn.clicked.connect(lambda: self._add(Clip.of_fade()))
-                self.more_btn.clicked.connect(self._add_more_clips)
+                self.more_btn.clicked.connect(self._back_to_bank)
                 self.remove_btn.clicked.connect(self._remove)
                 self.use_btn.clicked.connect(self._use_clips)
-                cancel_btn.clicked.connect(self.reject)
+                self.back_btn.clicked.connect(self._back_to_bank)
 
                 self.clip_list.setCurrentRow(0)
                 self._list_changed()
@@ -1537,9 +1539,16 @@ class ClipsView(_TrimView):
                         return
                 self.accept()
 
-        def _add_more_clips(self):
+        def _back_to_bank(self):
+                """Go back to the sound bank with the clips as they are now."""
                 self.keep_clips = True
                 self.reject()
+
+        def keyPressEvent(self, event):
+                if event.key() == Qt.Key_Escape:
+                        self._back_to_bank()
+                else:
+                        super().keyPressEvent(event)
 
 
 class DescriptionStyle(QSyntaxHighlighter):
@@ -4282,7 +4291,7 @@ class WZSPI_MainWindow(QMainWindow):
                 view = self._trim_clips(self._bank_clips, self._bank_effects) if self._bank_clips else None
                 if view is None or view.result() != QDialog.Accepted or view.result_wav is None:
                         if view is not None:
-                                # "Add Clips" keeps them, as they were left; Cancel does not.
+                                # "Back" and "Add Clips" keep them, as they were left; a view that was given up does not.
                                 self._bank_clips = view.clips() if view.keep_clips else []
                                 self._bank_effects = view.effects() if view.keep_clips else None
                         self._refresh_bank_clips()

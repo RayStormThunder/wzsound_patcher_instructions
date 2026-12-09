@@ -1614,12 +1614,30 @@ def test_clips_are_joined_into_one_replacement():
             assert [clip.name for clip in window._bank_clips] == ["Fade", "Silence", "c.wav"]
             assert clip_marks() == {"a.wav": "", "b.wav": "", "c.wav": "Clip 1"}
 
-            # Cancel drops the clips.
+            # Back, on the left of Use Clips, goes back to the sound bank with the clips and
+            # the effects as they are, as Add Clips does.
+            def back(view):
+                ending = view.use_btn.parentWidget().layout().itemAt(view.use_btn.parentWidget().layout().count() - 1).layout()
+                assert [ending.itemAt(index).widget().text() for index in range(ending.count())] == ["Back", "Use Clips"]
+                view.muffle_slider.setValue(45)
+                view.clip_list.setCurrentRow(2)
+                view.bar.selectionChanged.emit(0, 2000)                   # c: 2000 of its samples
+                view.back_btn.click()
+                return view.result()
+
+            gui.ClipsView.exec = back
+            window.panel_replace.click()                                  # b is picked: it joins the clips
+            assert [clip.name for clip in window._bank_clips] == ["Fade", "Silence", "c.wav", "b.wav"]
+            assert window._bank_clips[2].length == 2000 and vars(window._bank_effects) == {"muffle": 45, "echo": 100}
+            assert clip_marks() == {"a.wav": "", "b.wav": "Clip 2", "c.wav": "Clip 1"}
+            assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
+
+            # A view that is given up (the sounds changed, the window was closed) drops the clips.
             effects = []
             gui.ClipsView.exec = lambda view: (
                 effects.append(vars(view.effects())) or view.reject() or view.result())
             window.panel_replace.click()
-            assert effects == [{"muffle": 40, "echo": 100}]
+            assert effects == [{"muffle": 45, "echo": 100}]
             assert window._bank_effects is None
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
@@ -1915,12 +1933,13 @@ def test_clips_are_joined_into_one_replacement():
             gui.QToolTip.hideText()
 
             # Opened again, the sound bank has those clips back and the sound that is picked
-            # joins them.  Escape cancels, as Cancel does.
+            # joins them.  Escape goes back to the sound bank, as Back does: the clips are kept.
             window.panel_test.click()
             window._select_bank_sound(c)
             seen = trim(lambda view: QTest.keyClick(view, Qt.Key_Escape))
             assert seen["clips"] == [3] and seen["texts"][7:] == ["b.wav", "0.20s of 0.20s kept", "0.00s / 0.60s"]
             assert state() == bank_state and window.panel_test.text() == "Back"
+            assert [clip.name for clip in window._bank_clips] == ["b.wav", "a.wav", "c.wav"]
 
             # The sounds are set up again while one is trimmed: that gives the trimming up.
             trim(lambda view: window.populate_sound_rows())
