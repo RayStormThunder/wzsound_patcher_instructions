@@ -15,7 +15,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Load Project<br></div>
                 <div>
                         Once you have a project, you can load it here. You can pick any project you have worked on in the
-                        past.
+                        past. The project you opened last is at the top of the list and selected to begin with.
                 </div>
         """,
 

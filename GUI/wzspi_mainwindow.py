@@ -2831,6 +2831,7 @@ class WZSPI_MainWindow(QMainWindow):
         def _open_project(self, project_name):
                 """Make ``project_name`` the current project and show it."""
                 self.project_name = project_name
+                self._note_project_opened(project_name)
                 self.ui.label_project.setText(project_name.replace("_", " ").title())
                 self.setup_project()
 
@@ -2844,7 +2845,56 @@ class WZSPI_MainWindow(QMainWindow):
                 # the project was last open.
                 self._update_project_sounds()
 
-        # ---- Settings ---------------------------------------------------------- #
+        # ---- The projects, by when they were opened ----------------------------- #
+
+        def _recent_projects_path(self):
+                return os.path.join(self.working_directory, "ProgramData", "recent_projects.json")
+
+        def _recent_projects(self):
+                """The names of the projects that were opened, the last one first."""
+                try:
+                        with open(self._recent_projects_path(), "r", encoding="utf-8") as f:
+                                names = json.load(f)
+                        return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+                except (OSError, ValueError):
+                        return []
+
+        def _note_project_opened(self, project_name):
+                """Keep that ``project_name`` is the project that was opened last."""
+                names = [project_name] + [name for name in self._recent_projects() if name != project_name]
+                try:
+                        os.makedirs(os.path.dirname(self._recent_projects_path()), exist_ok=True)
+                        with open(self._recent_projects_path(), "w", encoding="utf-8") as f:
+                                json.dump(names, f, indent=2)
+                except OSError as e:
+                        print(f"[WARN] Could not keep which project was opened last: {e}")
+
+        def _projects_by_last_use(self):
+                """The project folders, the one that was opened last first.
+
+                A project that was never noted as opened (it is from before that was
+                kept, or was copied in) comes after those that were, the newest first.
+                The time of a folder alone does not tell that: it only changes when
+                something is added to or taken out of the folder itself, not when a
+                sound in one of its folders is saved.  So the files in it count too.
+                """
+                projects_dir = os.path.join(self.working_directory, "Projects")
+
+                def newest(name):
+                        folder = os.path.join(projects_dir, name)
+                        try:
+                                with os.scandir(folder) as entries:
+                                        return max([os.path.getmtime(folder)] + [entry.stat().st_mtime for entry in entries])
+                        except OSError:
+                                return 0.0
+
+                try:
+                        names = [name for name in os.listdir(projects_dir) if os.path.isdir(os.path.join(projects_dir, name))]
+                except OSError:
+                        return []
+                recent = self._recent_projects()
+                opened = [name for name in recent if name in names]
+                return opened + sorted((name for name in names if name not in opened), key=newest, reverse=True)
 
         def _settings_path(self):
                 return os.path.join(self.working_directory, "ProgramData", "settings.json")
@@ -3043,29 +3093,15 @@ class WZSPI_MainWindow(QMainWindow):
                         self._open_folder(self._patched_folder(version))
 
         def load_project(self):
-                # Path to the Projects folder
-                projects_dir = os.path.join(self.working_directory, "Projects")
-
-                # Ensure the Projects folder exists
-                if not os.path.exists(projects_dir):
+                if not os.path.exists(os.path.join(self.working_directory, "Projects")):
                         QMessageBox.information(self, "No Projects", "No projects found. Create one first.")
                         return
 
-                # Get list of project folders and sort them by last modified time (descending)
-                project_folders = [
-                        name for name in os.listdir(projects_dir)
-                        if os.path.isdir(os.path.join(projects_dir, name))
-                ]
-
+                # The project that was opened last is first, so it is the one offered.
+                project_folders = self._projects_by_last_use()
                 if not project_folders:
                         QMessageBox.information(self, "No Projects", "No project folders found in the Projects directory.")
                         return
-
-                # Sort by last modified time (most recent first)
-                project_folders.sort(
-                        key=lambda name: os.path.getmtime(os.path.join(projects_dir, name)),
-                        reverse=True
-                )
 
                 # Map formatted names (with spaces) to real folder names
                 project_map = {folder.replace("_", " "): folder for folder in project_folders}

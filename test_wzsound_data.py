@@ -857,6 +857,75 @@ def test_converted_project_takes_a_free_name():
         print("FREE PROJECT NAME TESTS PASSED")
 
 
+def test_load_offers_the_project_opened_last():
+    """Load Project lists the project that was opened last first, whatever the times of
+    the project folders are."""
+    import functools
+    import sys
+    import types
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    import wzspi_mainwindow as gui
+
+    with tempfile.TemporaryDirectory() as root:
+        offered, opened = [], []
+        window = types.SimpleNamespace(working_directory=root, _open_project=opened.append, project_name=None)
+        for name in ("_recent_projects_path", "_recent_projects", "_note_project_opened", "_projects_by_last_use"):
+            setattr(window, name, functools.partial(getattr(gui.WZSPI_MainWindow, name), window))
+        assert window._projects_by_last_use() == []         # there is no Projects folder yet
+
+        # Three projects.  Working in a project saves into the folders inside it, which leaves
+        # the time of the project folder as it was: here "Pack" has the newest folder, but
+        # "Pack_V2" is the one that was worked in (its files are newer).
+        times = {"Pack": 3000, "Pack_V2": 1000, "Other": 2000}
+        for name, when in times.items():
+            folder = os.path.join(root, "Projects", name)
+            os.makedirs(os.path.join(folder, "ModifiedWavs"))
+            for inside in ("ModifiedWavs", "project_version.txt"):
+                if inside.endswith(".txt"):
+                    open(os.path.join(folder, inside), "w").close()
+                os.utime(os.path.join(folder, inside), (when - 500, when - 500))
+            os.utime(folder, (when, when))
+        v2_file = os.path.join(root, "Projects", "Pack_V2", "project_version.txt")
+        os.utime(v2_file, (4000, 4000))
+        os.utime(os.path.join(root, "Projects", "Pack_V2"), (1000, 1000))
+        open(os.path.join(root, "Projects", "not_a_project.txt"), "w").close()
+        # Nothing was kept about them yet: the newest of a folder and what is in it tells.
+        assert window._projects_by_last_use() == ["Pack_V2", "Pack", "Other"]
+
+        # From then on the project that is opened is kept, and comes first.
+        window._note_project_opened("Other")
+        assert window._projects_by_last_use() == ["Other", "Pack_V2", "Pack"]
+        window._note_project_opened("Pack")
+        window._note_project_opened("Other")
+        window._note_project_opened("Pack")
+        assert window._recent_projects() == ["Pack", "Other"]
+        assert window._projects_by_last_use() == ["Pack", "Other", "Pack_V2"]
+        window._note_project_opened("Gone")                 # a project that is no longer there is not listed
+        assert window._projects_by_last_use() == ["Pack", "Other", "Pack_V2"]
+
+        # The list of Load Project is in that order, so the first one is what it offers.
+        def pick(_parent, _title, _label, items, **_options):
+            offered.append(list(items))
+            return items[0], True
+
+        kept = gui.QInputDialog.getItem
+        gui.QInputDialog.getItem = staticmethod(pick)
+        try:
+            window._note_project_opened("Pack_V2")
+            gui.WZSPI_MainWindow.load_project(window)
+        finally:
+            gui.QInputDialog.getItem = kept
+        assert offered == [["Pack V2", "Pack", "Other"]] and opened == ["Pack_V2"]
+
+        # A file that can not be read is as good as none.
+        with open(window._recent_projects_path(), "w") as f:
+            f.write("{not json")
+        assert window._recent_projects() == [] and window._projects_by_last_use() == ["Pack_V2", "Pack", "Other"]
+        print("LOAD PROJECT TESTS PASSED")
+
+
 def test_project_sounds_follow_its_instructions():
     """A sound no instruction of the project selects any more leaves the project:
     the list never has a group for sounds without an instruction."""
@@ -1856,6 +1925,7 @@ if __name__ == "__main__":
     test_uploads_are_checked_sound_by_sound()
     test_project_info_after_the_archive()
     test_converted_project_takes_a_free_name()
+    test_load_offers_the_project_opened_last()
     test_project_sounds_follow_its_instructions()
     test_arrow_keys_step_through_the_rows_shown()
     test_instruction_sounds_are_extracted_to_folders()

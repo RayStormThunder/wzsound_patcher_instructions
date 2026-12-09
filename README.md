@@ -13,7 +13,7 @@ A project is a folder of WAV files: the original sounds you picked and the repla
     b. Creating a new project just creates a folder with the name you give it, to store all future changes.
     c. Converting a project will ask for a modified WZSound (SD or HD — the version is read from the file's header). It detects which sounds changed by comparing each sound's hash with the hashes stored for it in the data table (SD, HD and reduced HD), so no original copy is needed, and builds a project from them. The folder of modified cutscene (demo) files can be submitted along with it and is handled the same way; without it the project starts with cutscene instructions disallowed.
         1. A WZSound patched by this program carries its project's name and instructions (see "Project information in a patched WZSound"). The project is then named after it (with a number added, 2, 3, 4..., when a project already has that name) and gets the same standard instructions again; a new instruction file is only made for changed sounds those do not select. Names are only asked for when the file does not give them: an instruction file name when the project had instructions of its own, and both names for a WZSound without the information.
-    d. You can load any of your projects.
+    d. You can load any of your projects. The one you opened last is at the top of the list and selected to begin with.
 
 2. Select instruction files to get the sounds you want to edit.
     a. An instruction file is a YAML containing information on which RWAVs from which indexes need to be extracted.
