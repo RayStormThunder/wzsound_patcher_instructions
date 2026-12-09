@@ -357,7 +357,8 @@ def get_hover_descriptions() -> dict[str, str]:
                         Opens the File Explorer so you can pick the sound file you want to replace the original with. The
                         sound effect can be any size, and many types of audio files are accepted. You can still replace a
                         sound effect you have already replaced, and this will give you the option to crop the sound effect
-                        to your liking.
+                        to your liking. The file is shown as the only clip in the List of Clips, where you can also add
+                        silence and effects to it.
                 </div>
         """,
 
@@ -368,6 +369,10 @@ def get_hover_descriptions() -> dict[str, str]:
                         added to this project, so you can listen to them before choosing one as the replacement. This
                         saves you from looking for a file every time, and from replacing a sound effect without having
                         heard it first. You can also join several sound effects of the Sound Bank into one replacement.
+                        <br><br>
+                        If you already replaced this sound effect using the Sound Bank, the clips it was made from are
+                        added again, cropped the way you had them and with the effects you used. Click Replace to change
+                        them.
                 </div>
         """,
 
@@ -459,11 +464,11 @@ def get_hover_descriptions() -> dict[str, str]:
         "panel_replace_sound_bank": """
                 <div style='font-size:14pt;'>Replace<br></div>
                 <div>
-                        Replaces the original sound effect with the one you selected in the Sound Bank. This will give you
-                        the option to crop the sound effect to your liking, and then shows the sound effects of your project
-                        again.<br><br>
-                        If you added clips, Replace uses the clips instead of the selected sound effect. It opens a window
-                        where you can put the clips in order and crop each one before they are joined.
+                        Replaces the original sound effect with the clips you added. The sound effect you selected in the
+                        Sound Bank is added as a clip first, if it is not one yet, so you do not have to click Add Clip
+                        for a single sound effect.<br><br>
+                        The list of sound effects then makes room for the List of Clips, where you can put the clips in
+                        order, crop each one, add silence and effects, and listen to the result before you use it.
                 </div>
         """,
 
@@ -514,32 +519,11 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        "trim_play_pause": """
-                <div style='font-size:14pt;'>Play/Pause<br></div>
-                <div>
-                        Will play or pause the selected sound effect.
-                </div>
-        """,
-
         "trim_seek_slider": """
                 <div style='font-size:14pt;'>Seek Slider<br></div>
                 <div>
                         Allows you to move to where in the sound effect you want to listen, along with telling you how long
                         the sound effect is.
-                </div>
-        """,
-
-        "trim_cancel_button": """
-                <div style='font-size:14pt;'>Cancel<br></div>
-                <div>
-                        Will cancel replacing the sound effect.
-                </div>
-        """,
-
-        "trim_use_button": """
-                <div style='font-size:14pt;'>Use Selection<br></div>
-                <div>
-                        Will use the selected portion of the sound effect.
                 </div>
         """,
 
@@ -583,7 +567,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        # ----- Trimming a replacement when clips were added in the Sound Bank -----
+        # ----- Trimming a replacement: the clips it is made of -----
         "clips_list": """
                 <div style='font-size:14pt;'>List of Clips<br></div>
                 <div>
@@ -650,7 +634,7 @@ def get_hover_descriptions() -> dict[str, str]:
         "clips_cancel_button": """
                 <div style='font-size:14pt;'>Cancel<br></div>
                 <div>
-                        Will cancel replacing the sound effect and goes back to the Sound Bank. The clips you added are
+                        Will cancel replacing the sound effect and goes back to where you were. The clips you added are
                         not kept.
                 </div>
         """,

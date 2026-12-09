@@ -592,14 +592,15 @@ class Effects:
 
 
 class _TrimView(QWidget):
-        """What the views that trim a replacement share.  A view is shown inside
-        the main window, in place of the list of sounds and the player under
-        it, by ``exec``; that returns once the user is done, as a dialog's would.
+        """How a view that trims a replacement is shown and plays (see
+        ``ClipsView``).  It is shown inside the main window, in place of the
+        list of sounds and the player under it, by ``exec``; that returns once
+        the user is done, as a dialog's would.
 
-        From top to bottom it has what it is for (``title``), the clips when the
-        replacement is made of clips, and a panel where the player was: the
-        effects (each a toggle with a slider), the bar that trims the sound, the
-        row that plays it and the buttons that end the trimming.
+        From top to bottom it has what it is for (``title``), the clips the
+        replacement is made of, and a panel where the player was: the effects
+        (each a toggle with a slider), the bar that trims the sound, the row
+        that plays it and the buttons that end the trimming.
 
         The sound is played as it would be used (``_preview_wav``), from a
         temporary file.  ``result_wav`` holds the chosen audio once the view is
@@ -625,7 +626,6 @@ class _TrimView(QWidget):
                 # The rows of effects, from the top; a view may add its own.
                 self._effect_rows = [(self.muffle_check, self.muffle_slider, self._muffle_label),
                                      (self.echo_check, self.echo_slider, self._echo_label)]
-                self.fade_check = self.fade_slider = None       # only where there are clips to fade
                 self._hook_hover = getattr(parent, "hook_hover", None) or (lambda widget, key: None)
                 self._hook_hover(self.muffle_check, "trim_muffle_checkbox")
                 self._hook_hover(self.muffle_slider, "trim_muffle_slider")
@@ -672,18 +672,15 @@ class _TrimView(QWidget):
                 """An effect was switched or its slider moved."""
                 self._preview_changed(self._seconds)
 
-        def _lay_out(self, buttons, clips=None):
+        def _lay_out(self, buttons, clips):
                 """Put the view together.  ``clips`` is the layout that lists the clips
-                (when there are clips) and ``buttons`` are what ends the trimming."""
+                and ``buttons`` are what ends the trimming."""
                 layout = QVBoxLayout(self)
                 layout.setContentsMargins(0, 0, 0, 0)
                 heading = QLabel(self._title, self)
                 heading.setStyleSheet("padding: 2px 4px; font-weight: bold;")
                 layout.addWidget(heading)
-                if clips is not None:
-                        layout.addLayout(clips, 1)
-                else:
-                        layout.addStretch(1)
+                layout.addLayout(clips, 1)
 
                 # Where the player was, and like it.
                 panel = QFrame(self)
@@ -764,11 +761,9 @@ class _TrimView(QWidget):
 
         def effects(self):
                 """How the toggles and sliders are set now."""
-                effects = Effects(self.muffle_check.isChecked(), self.muffle_slider.value(),
-                                  self.echo_check.isChecked(), self.echo_slider.value())
-                if self.fade_check is not None:
-                        effects.fade, effects.fade_amount = self.fade_check.isChecked(), self.fade_slider.value()
-                return effects
+                return Effects(self.muffle_check.isChecked(), self.muffle_slider.value(),
+                               self.echo_check.isChecked(), self.echo_slider.value(),
+                               self.fade_check.isChecked(), self.fade_slider.value())
 
         def _player_row(self):
                 """The play button, seek bar and time (the main player's bottom row)."""
@@ -874,63 +869,6 @@ class _TrimView(QWidget):
                 self._temp = None
 
 
-class CropView(_TrimView):
-        """Pick which part of a replacement sound (``name``) to use.
-
-        The bar shows the whole sound with the part that is kept over it.  All
-        of it is kept to begin with.
-        """
-
-        def __init__(self, wav_bytes, sample_rate, total_samples, parent=None, name="", title=""):
-                super().__init__(parent, title=title)
-                self.wav_bytes = wav_bytes
-                self.sample_rate = max(1, sample_rate)
-                self.total = max(1, total_samples)
-                self._name = name
-                self._start, self._length = 0, self.total
-
-                use_btn = QPushButton("Use Selection")
-                use_btn.setDefault(True)
-                cancel_btn = QPushButton("Cancel")
-                self._lay_out((use_btn, cancel_btn))        # there are no clips: no list of them
-                self.bar.set_total(self.total)
-
-                self._hook_hover(self.play_btn, "trim_play_pause")
-                self._hook_hover(cancel_btn, "trim_cancel_button")
-                self._hook_hover(use_btn, "trim_use_button")
-
-                self.bar.selectionChanged.connect(self._select)
-                use_btn.clicked.connect(self._use_selection)
-                cancel_btn.clicked.connect(self.reject)
-                self._select(0, self.total)
-
-        def _selection(self):
-                return self._start, self._length
-
-        def _trimmed_wav(self):
-                start, length = self._selection()
-                if start == 0 and length >= self.total:
-                        return self.wav_bytes
-                return rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
-
-        def _select(self, start, length):
-                """Keep ``length`` samples of the sound, from ``start``."""
-                length = max(1, min(length, self.total))
-                start = max(0, min(start, self.total - length))
-                self._start, self._length = start, length
-                self.bar.set_selection(start, length)
-                self._show_kept(self._name, length, self.total, self.sample_rate)
-                self._preview_changed(length / self.sample_rate)
-
-        def _use_selection(self):
-                try:
-                        self.result_wav = self._preview_wav()
-                except Exception as e:
-                        QMessageBox.critical(self, "Error", f"Could not trim the sound:\n{e}")
-                        return
-                self.accept()
-
-
 class Clip:
         """A part of the replacement that is being put together: a sound of the
         sound bank (the file, and the part of it to use, in samples) or a silence
@@ -940,13 +878,14 @@ class Clip:
         SILENCE_LONGEST = 5000
         SILENCE_LENGTH = 500        # to begin with
 
-        def __init__(self, path):
+        def __init__(self, path, kept=None):
                 self.path = path
                 self.wav = None         # the sound as a 16-bit WAV, once it was read
                 self.rate = 1
                 self.total = 1
                 self.start = 0
                 self.length = 1
+                self._kept = kept       # ``(start, length, total)`` to go back to once it is read
 
         @classmethod
         def of_silence(cls):
@@ -969,6 +908,10 @@ class Clip:
                         self.wav, rate, total = read_sound_as_wav(self.path)
                         self.rate, self.total = max(1, rate), max(1, total)
                         self.start, self.length = 0, self.total
+                        # The part that was kept of it before, unless the file is another sound by now.
+                        if self._kept and self._kept[2] == self.total:
+                                self.length = max(1, min(self._kept[1], self.total))
+                                self.start = max(0, min(self._kept[0], self.total - self.length))
 
         @property
         def seconds(self):
@@ -978,25 +921,43 @@ class Clip:
                 """What of it is used, the way ``rwav_converter.join_wav_bytes`` is told."""
                 return (None, 0, self.seconds) if self.is_silence else (self.wav, self.start, self.length)
 
+        def record(self):
+                """What a replacement keeps of it, to have it again (see ``from_record``
+                and ``wav_project.set_sound_bank_use``)."""
+                if self.is_silence:
+                        return {"silence": self.seconds}
+                return {"path": self.path, "start": self.start, "length": self.length, "total": self.total}
+
+        @classmethod
+        def from_record(cls, record):
+                """The clip that ``record`` was kept of."""
+                if "silence" in record:
+                        clip = cls.of_silence()
+                        clip.length = max(1, min(int(round(float(record["silence"]) * cls.SILENCE_RATE)), clip.total))
+                        return clip
+                kept = tuple(record.get(name) for name in ("start", "length", "total"))
+                return cls(record["path"], kept if all(type(value) is int for value in kept) else None)
+
 
 class ClipsView(_TrimView):
-        """Put several clips together as one replacement sound.
+        """Put clips together as one replacement sound: one clip or several.
 
         The list holds the clips in the order they play, and the silences added
-        between them; the one that is clicked is trimmed the way ``CropView``
-        trims a single sound (a silence is made longer or shorter).  Play plays
-        all of them, in order and as trimmed.  With "Fade Clips" each of them
-        fades into the next.
+        between them; the one that is clicked is trimmed with the bar (a
+        silence is made longer or shorter).  Play plays all of them, in order
+        and as trimmed.  With "Fade Clips" each of them fades into the next.
 
         When the view is not accepted, ``keep_clips`` tells whether the clips
         are to be kept ("Add More Clips") or not (Cancel); ``clips()`` is what
-        is left of them, in their order.  ``effects`` is how the effects start
-        (they were left that way before "Add More Clips").
+        is left of them, in their order.  ``effects`` is how the effects start.
+        Without ``add_more`` there is no "Add More Clips": the clips do not
+        come from the sound bank.
         """
 
-        def __init__(self, clips, parent=None, effects=None, title=""):
+        def __init__(self, clips, parent=None, effects=None, title="", add_more=True):
                 super().__init__(parent, effects, title)
                 self.keep_clips = False
+                self._add_more = add_more
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
                 effects = effects or Effects()
@@ -1026,9 +987,14 @@ class ClipsView(_TrimView):
 
                 self.use_btn = QPushButton("Use Clips")
                 self.use_btn.setDefault(True)
-                more_btn = QPushButton("Add More Clips")
                 cancel_btn = QPushButton("Cancel")
-                self._lay_out((self.use_btn, more_btn, cancel_btn), list_row)
+                buttons = [self.use_btn, cancel_btn]
+                if add_more:
+                        more_btn = QPushButton("Add More Clips")
+                        more_btn.clicked.connect(self._add_more_clips)
+                        self._hook_hover(more_btn, "clips_add_more_button")
+                        buttons.insert(1, more_btn)
+                self._lay_out(buttons, list_row)
 
                 self._hook_hover(self.clip_list, "clips_list")
                 self._hook_hover(self.up_btn, "clips_move_up")
@@ -1037,7 +1003,6 @@ class ClipsView(_TrimView):
                 self._hook_hover(self.remove_btn, "clips_remove")
                 self._hook_hover(self.play_btn, "clips_play_pause")
                 self._hook_hover(self.use_btn, "clips_use_button")
-                self._hook_hover(more_btn, "clips_add_more_button")
                 self._hook_hover(cancel_btn, "clips_cancel_button")
 
                 # A clip dragged to another place: the list is read again once the drop is over.
@@ -1056,7 +1021,6 @@ class ClipsView(_TrimView):
                 self.silence_btn.clicked.connect(self._add_silence)
                 self.remove_btn.clicked.connect(self._remove)
                 self.use_btn.clicked.connect(self._use_clips)
-                more_btn.clicked.connect(self._add_more)
                 cancel_btn.clicked.connect(self.reject)
 
                 self.clip_list.setCurrentRow(0)
@@ -1112,7 +1076,8 @@ class ClipsView(_TrimView):
                 self.up_btn.setEnabled(clip is not None and row > 0)
                 self.down_btn.setEnabled(clip is not None and row < self.clip_list.count() - 1)
                 if clip is None:
-                        self.trim_label.setText("There are no clips left. Add More Clips takes you back to add some.")
+                        self.trim_label.setText("There are no clips left." + (
+                                " Add More Clips takes you back to add some." if self._add_more else ""))
                         self.kept_label.setText("")
                         return
                 # A silence has no part to pick: the bar sets how long it is.
@@ -1174,7 +1139,7 @@ class ClipsView(_TrimView):
                         return
                 self.accept()
 
-        def _add_more(self):
+        def _add_more_clips(self):
                 self.keep_clips = True
                 self.reject()
 
@@ -3026,7 +2991,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._bank_anchor = None        # where a Shift-click's range starts
                 self._bank_drop = None          # (sounds, dropdown or None) dropped by the drag in progress
                 self._bank_clips = []           # the sounds added as clips of the replacement, in order
-                self._bank_effects = None       # how "Muffle" and "Echo" were set when more clips were asked for
+                self._bank_effects = None       # how the effects are set for them, when that is known
                 self._trim_view = None          # what trims a replacement, while it is shown
                 self._trim_hidden = []          # what it is shown in place of
                 self.sound_bank_add = QPushButton("Add Sound Effects to Sound Bank")
@@ -3432,11 +3397,32 @@ class WZSPI_MainWindow(QMainWindow):
                 """Try out replacements for the selected sound: the list shows the sounds
                 of the project's sound bank, Modified plays the one picked there and
                 Original still plays the sound to replace."""
-                self._show_sound_bank(self.selected_filename)
+                target = self.selected_filename
+                self._show_sound_bank(target)
+                self._restore_bank_clips(target)
                 self._populate_sound_bank()
                 # Whatever "Start on Modified" says: the sounds listened to here are the new ones.
                 self._set_bank_source("modified")
                 self._load_media(autoplay=False)
+
+        def _restore_bank_clips(self, target):
+                """A project sound that was made here before is gone on with: the clips it
+                was made of are added again, trimmed and with the effects as they were."""
+                if not os.path.isfile(self._row_meta[target]["mod_path"]):
+                        return
+                records, effects = wp.sound_bank_recipe(self._project_dir(), target)
+                for record in records:
+                        try:
+                                clip = Clip.from_record(record)
+                        except (KeyError, TypeError, ValueError):
+                                continue
+                        # A sound that has left the sound bank since is left out.
+                        if clip.is_silence or os.path.isfile(clip.path):
+                                self._bank_clips.append(clip)
+                if self._bank_clips and effects:
+                        known = vars(Effects())
+                        self._bank_effects = Effects(**{name: value for name, value in effects.items()
+                                                        if name in known and type(value) is type(known[name])})
 
         def _leave_sound_bank(self):
                 """Back to the project's sounds, on the sound that was being replaced."""
@@ -3689,7 +3675,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self.panel_add_clip.setEnabled(bool(picked))
                 self.panel_add_clip.setText(
                         "Remove Clip" if picked and os.path.normcase(picked) in numbers else "Add Clip")
-                # Replace uses the clips when there are any, else the sound that is picked.
+                # Replace uses the clips, and adds the sound that is picked to them.
                 self.panel_replace.setEnabled(bool(picked) or bool(self._bank_clips))
 
         def _add_to_sound_bank(self):
@@ -3724,62 +3710,34 @@ class WZSPI_MainWindow(QMainWindow):
                         QMessageBox.critical(self, "Unreadable Sound", f"Could not read that sound file:\n{problem}")
                 return result
 
-        def _replacement_from_file(self, file_path):
-                """The part of the sound file ``file_path`` the user wants as the
-                replacement, as a WAV (bytes); ``None`` when there is to be none."""
-                # Any sound file works: it is converted to a 16-bit WAV here.
-                sound = self._read_sound(lambda: read_sound_as_wav(file_path))
-                if sound is None:
-                        return None
-                # Let the user keep the whole sound or pick a slice of it.
-                self.media_player.pause()
-                view = CropView(*sound, self, name=os.path.basename(file_path), title=self._trim_title())
-                return view.result_wav if self._run_trim_view(view) else None
-
-        def _replacement_from_clips(self):
-                """The clips added on the sound bank, trimmed and joined as the user wants
-                them: ``(WAV bytes, the sound-bank sounds used)``; ``None`` when there is
-                to be no replacement (yet)."""
-                clips = self._bank_clips
-                unreadable = []
-
+        def _trim_clips(self, clips, effects=None, add_more=True):
+                """Let the user trim ``clips`` and put them together (see ``ClipsView``).
+                Returns the view once the user is done with it, or ``None`` after taking
+                out of ``clips`` one that cannot be read."""
                 def read():
                         for clip in clips:
                                 try:
                                         clip.load()
                                 except Exception as e:
-                                        unreadable.append(clip)
+                                        clips.remove(clip)      # the others stay
                                         raise ValueError(f"{clip.name}: {e}")
                         return True
 
+                # Any sound file works: it is converted to a 16-bit WAV here.
                 if self._read_sound(read) is None:
-                        # The clip that cannot be read is taken out; the others stay.
-                        self._bank_clips = [clip for clip in clips if clip not in unreadable]
-                        self._refresh_bank_clips()
                         return None
-
                 self.media_player.pause()
-                view = ClipsView(clips, self, self._bank_effects, self._trim_title())
-                accepted = self._run_trim_view(view)
-                if accepted and view.result_wav is not None:
-                        return view.result_wav, [clip.path for clip in view.clips() if not clip.is_silence]
-                # "Add More Clips" keeps them, as they were left; Cancel does not.
-                self._bank_clips = view.clips() if view.keep_clips else []
-                self._bank_effects = view.effects() if view.keep_clips else None
-                self._refresh_bank_clips()
-                return None
+                view = ClipsView(clips, self, effects, self._trim_title(), add_more)
+                try:
+                        view.exec()
+                finally:
+                        view.deleteLater()
+                return view
 
         def _trim_title(self):
                 """What a replacement is trimmed for, as the list names the sound."""
                 rows = self._row_buttons.get(self.selected_filename)
                 return f"Replacing {rows[0].text() if rows else self.selected_filename}"
-
-        def _run_trim_view(self, view):
-                """Let the user trim a replacement in ``view``; whether it is to be used."""
-                try:
-                        return view.exec() == QDialog.Accepted
-                finally:
-                        view.deleteLater()
 
         def show_trim_view(self, view):
                 """Show ``view`` where the list of sounds and the player under it are;
@@ -3820,25 +3778,36 @@ class WZSPI_MainWindow(QMainWindow):
                 super().closeEvent(event)
 
         def _replace_selected(self):
-                """Replace the selected sound: with a file picked in the file explorer, or
-                on the sound bank with the clips added there or the sound picked there."""
+                """Replace the selected sound with clips, trimmed and put together by the
+                user: on the sound bank the clips added there, the sound that is picked
+                there among them; else a file picked in the file explorer."""
                 if not self.selected_filename:
                         return
                 filename = self.selected_filename
                 meta = self._row_meta[filename]
 
-                bank_sounds = []        # the sounds of the sound bank it is made from
-                if self._bank_target and self._bank_clips:
-                        joined = self._replacement_from_clips()
-                        wav_bytes, bank_sounds = joined if joined else (None, [])
-                elif self._bank_target:
-                        wav_bytes = self._replacement_from_file(self._bank_selected) if self._bank_selected else None
-                        bank_sounds = [self._bank_selected]
+                on_bank = bool(self._bank_target)
+                if on_bank:
+                        picked = self._bank_selected
+                        if picked and not any(os.path.normcase(clip.path) == os.path.normcase(picked)
+                                              for clip in self._bank_clips if not clip.is_silence):
+                                self._bank_clips.append(Clip(picked))
+                        clips, effects = self._bank_clips, self._bank_effects
                 else:
                         file_path, _ = QFileDialog.getOpenFileName(self, "Select replacement sound", "", SOUND_FILE_FILTER)
-                        wav_bytes = self._replacement_from_file(file_path) if file_path else None
-                if wav_bytes is None:
+                        clips, effects = ([Clip(file_path)] if file_path else []), None
+                view = self._trim_clips(clips, effects, add_more=on_bank) if clips else None
+                if view is None or view.result() != QDialog.Accepted or view.result_wav is None:
+                        if view is not None:
+                                # "Add More Clips" keeps them, as they were left; Cancel does not.
+                                self._bank_clips = view.clips() if on_bank and view.keep_clips else []
+                                self._bank_effects = view.effects() if on_bank and view.keep_clips else None
+                        self._refresh_bank_clips()
                         return
+                wav_bytes = view.result_wav
+                # How it was made on the sound bank, to go on from there another time and for
+                # the sound bank's counters (nothing when the sound came from elsewhere).
+                recipe = ([clip.record() for clip in view.clips()], vars(view.effects())) if on_bank else ()
 
                 # The WAV is all a replacement is: it is encoded when patching, and
                 # the patch rebuilds the WZSound to fit, so any size is allowed.
@@ -3856,10 +3825,8 @@ class WZSPI_MainWindow(QMainWindow):
                         self._load_media(autoplay=False)
                         return
 
-                # Which sound-bank sounds it was made from, for the sound bank's counters
-                # (none when the sound came from elsewhere).
                 try:
-                        wp.set_sound_bank_use(project_dir, filename, bank_sounds)
+                        wp.set_sound_bank_use(project_dir, filename, *recipe)
                 except OSError as e:
                         print(f"[WARN] Could not record the Sound Bank use: {e}")
                 self._leave_sound_bank()        # replaced: back to the project's sounds

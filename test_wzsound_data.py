@@ -1072,8 +1072,8 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             os.remove(os.path.join(bank, name))
 
         window = gui.WZSPI_MainWindow(root)
-        accept_crop = gui.CropView.exec
-        gui.CropView.exec = lambda view: view._use_selection() or view.result()
+        show_clips = gui.ClipsView.exec
+        gui.ClipsView.exec = lambda view: view._use_clips() or view.result()
         try:
             window.audio_output.setVolume(0)
             window.settings["start_on_modified"] = False
@@ -1110,7 +1110,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             other = "Audio_0005_0001.wav"
             uses = lambda: wp.load_sound_bank_uses(project)
             counters = lambda: {os.path.basename(row.path): [label.text() for label in row.findChildren(gui.QLabel)
-                                                             if label.text()]
+                                                             if label.text().startswith("Used")]
                                 for row in window._bank_rows}
             assert uses() == {target: ["Scream (2).wav"]}
             window.select_sound(other)
@@ -1150,10 +1150,15 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             window.settings["start_expanded"] = False
             assert counters() == {"Scream (2).wav": ["Used 1"], "Scream.wav": []}
             window._select_bank_sound(added[2])
-            window.panel_replace.click()
+            window.panel_replace.click()                     # the sound that is picked is the clip
             window.panel_test.click()
             assert uses() == {target: ["Scream (2).wav"], other: ["Scream (2).wav"]}
             assert counters() == {"Scream (2).wav": ["Used 2"], "Scream.wav": []}
+            # The sound bank opened on a sound that was made there: what it was made of is a clip again.
+            assert [clip.name for clip in window._bank_clips] == ["Scream (2).wav"]
+            window._select_bank_sound(added[2])
+            assert window.panel_add_clip.text() == "Remove Clip"
+            window.panel_add_clip.click()
             # Replaced with another sound of the bank: one use moves over.
             window._select_bank_sound(added[0])
             window.panel_replace.click()
@@ -1216,7 +1221,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
                 f.write('{"Audio_0200_0003.wav": "Scream.wav"}')
             assert uses() == {"Audio_0200_0003.wav": ["Scream.wav"]}
         finally:
-            gui.CropView.exec = accept_crop
+            gui.ClipsView.exec = show_clips
             window.project_state_timer.stop()
             window.media_player.setSource(gui.QUrl())
             window.close()
@@ -1424,7 +1429,7 @@ def test_clips_are_joined_into_one_replacement():
                 view.echo_slider.setValue(100)
                 assert (view._muffle_label.text(), view._echo_label.text()) == ("40%", "100%")
                 assert view.time_label.text() == "0.00s / 2.16s"         # seven repeats, 0.25s apart
-                view._add_more()                                          # kept with the clips
+                view._add_more_clips()                                    # kept with the clips
                 return view.result()
 
             gui.ClipsView.exec = add_more
@@ -1452,52 +1457,94 @@ def test_clips_are_joined_into_one_replacement():
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
 
-            # Used: the clips are joined, and each of them counts as used by the sound.
+            # Used: the clips are joined, and how the sound was made is kept: its clips (each
+            # one of the sound bank counts as used by the sound) and the effects.
             for path in (c, a):
                 window._select_bank_sound(path)
                 window.panel_add_clip.click()
+
             def use_with_silence(view):
                 view.silence_btn.click()                                  # c, silence, a
+                view.bar.selectionChanged.emit(0, 250)                    # a quarter of a second of it
+                view.clip_list.setCurrentRow(0)
+                view.bar.selectionChanged.emit(400, 1600)                 # c: 1600 of its samples, from sample 400
+                view.echo_check.click()
+                view.echo_slider.setValue(30)
                 view._use_clips()
                 return view.result()
 
             gui.ClipsView.exec = use_with_silence
             window.panel_replace.click()
             with open(replacement, "rb") as f:
-                assert samples(f.read()) == (8000, 1, [3] * 2400 + [0] * 4000 + [1] * 800)
+                assert f.read() == rc.echo_wav_bytes(rc.join_wav_bytes(
+                    [(sounds["c.wav"], 400, 1600), (None, 0, 0.25), (sounds["a.wav"], 0, 800)]), 0.3)
             assert window.panel_test.text() == "Sound Bank" and window.count_label.text() == "1/2 replaced"
             assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
+            echo_only = {"muffle": False, "muffle_amount": 100, "echo": True, "echo_amount": 30,
+                         "fade": False, "fade_amount": 20}
+            assert wp.sound_bank_recipe(project, target) == ([
+                {"path": c, "start": 400, "length": 1600, "total": 2400}, {"silence": 0.25},
+                {"path": a, "start": 0, "length": 800, "total": 800}], echo_only)
+
+            # The sound bank opened on that sound again: its clips are back, kept as they
+            # were and with the effects.  Replace adds the sound that is picked to them.
             window.panel_test.click()
-            assert window._bank_clips == []         # a new replacement starts without clips
+            assert clip_marks() == {"a.wav": "Clip 3", "b.wav": "", "c.wav": "Clip 1"}
+            assert window.panel_replace.isEnabled() and not window.panel_add_clip.isEnabled()
+            window._select_bank_sound(b)
+            assert window.panel_add_clip.text() == "Add Clip"
+
+            def made_again(view):
+                assert [(clip.name, clip.start, clip.length) for clip in view.clips()] == [
+                    ("c.wav", 400, 1600), ("Silence", 0, 250), ("a.wav", 0, 800), ("b.wav", 0, 1600)]
+                assert vars(view.effects()) == echo_only and not view.echo_slider.isHidden()
+                view.reject()
+                return view.result()
+
+            gui.ClipsView.exec = made_again
+            window.panel_replace.click()
+            assert window._bank_clips == [] and wp.sound_bank_recipe(project, target)[1] == echo_only
+
+            # A sound made before this was kept only has its sounds named: they are clips
+            # again, whole.  One that has left the sound bank since is left out.
+            window.panel_test.click()       # Back
+            with open(os.path.join(project, wp.SOUND_BANK_USES_NAME), "w") as f:
+                f.write('{"%s": ["b.wav", "gone.wav", "a.wav"]}' % target)
+            window.panel_test.click()
+            assert [clip.name for clip in window._bank_clips] == ["b.wav", "a.wav"] and window._bank_effects is None
+            assert clip_marks() == {"a.wav": "Clip 2", "b.wav": "Clip 1", "c.wav": ""}
 
             # Muffle applies to what is used: to all the clips joined...
             def use_muffled(view):
                 assert not view.muffle_check.isChecked()
                 view.play_btn.click()                                     # plays what would be used
                 with open(view._temp, "rb") as f:
-                    assert samples(f.read())[2] == [1] * 800 + [2] * 1600
+                    assert samples(f.read())[2] == [2] * 1600 + [1] * 800
                 view.muffle_check.click()
                 assert view.player.playbackState() == gui.QMediaPlayer.StoppedState
                 view._use_clips()
                 return view.result()
 
-            for path in (a, b):
-                window._select_bank_sound(path)
-                window.panel_add_clip.click()
             gui.ClipsView.exec = use_muffled
             window.panel_replace.click()
-            joined = rc.join_wav_bytes([(sounds["a.wav"], 0, 800), (sounds["b.wav"], 0, 1600)])
+            joined = rc.join_wav_bytes([(sounds["b.wav"], 0, 1600), (sounds["a.wav"], 0, 800)])
             with open(replacement, "rb") as f:
                 muffled = f.read()
             assert muffled == rc.muffle_wav_bytes(joined) and muffled != joined
 
-            # ...and to a single sound trimmed in the other view, as much as the sliders
-            # say; the echo follows the muffling and ends after the sound does.
-            def crop_with_effects(view):
+            # ...and to a single sound, as much as the sliders say; the echo follows the
+            # muffling and ends after the sound does.
+            def one_with_effects(view):
+                # What the sound was made of is back, the Muffle too; the sound that is picked joined it.
+                assert [clip.name for clip in view.clips()] == ["b.wav", "a.wav", "c.wav"]
+                assert view.muffle_check.isChecked() and not view.muffle_slider.isHidden()
+                for _ in range(2):
+                    view.clip_list.setCurrentRow(0)
+                    view.remove_btn.click()
+                view.clip_list.setCurrentRow(0)
                 view.bar.selectionChanged.emit(0, 1200)
                 assert (view.trim_label.text(), view.kept_label.text()) == ("c.wav", "0.15s of 0.30s kept")
-                view.muffle_check.click()
                 view.muffle_slider.setValue(30)
                 assert view.time_label.text() == "0.00s / 0.15s"
                 view.echo_check.click()
@@ -1507,21 +1554,39 @@ def test_clips_are_joined_into_one_replacement():
                 view.echo_check.click()
                 view.echo_slider.setValue(80)
                 assert view.time_label.text() == "0.00s / 1.40s"
-                view._use_selection()
+                view._use_clips()
                 return view.result()
 
-            show_crop = gui.CropView.exec
-            gui.CropView.exec = crop_with_effects
-            try:
-                window.panel_test.click()
-                window._select_bank_sound(c)
-                window.panel_replace.click()
-            finally:
-                gui.CropView.exec = show_crop
+            gui.ClipsView.exec = one_with_effects
+            window.panel_test.click()
+            window._select_bank_sound(c)
+            window.panel_replace.click()
             with open(replacement, "rb") as f:
                 used = f.read()
-            assert used == rc.echo_wav_bytes(rc.muffle_wav_bytes(rc.crop_wav_bytes(sounds["c.wav"], 0, 1200), 0.3), 0.8)
+            assert used == rc.echo_wav_bytes(rc.muffle_wav_bytes(rc.join_wav_bytes([(sounds["c.wav"], 0, 1200)]), 0.3), 0.8)
             assert rc.wav_info(used) == (8000, 1, 1200 + 5 * 2000)
+
+            # Replaced with a file picked in the file explorer: it is the only clip, there is
+            # no going back for more, and the sound has nothing to bring back afterwards.
+            def from_file(view):
+                assert [clip.name for clip in view.clips()] == ["a.wav"] and not view.muffle_check.isChecked()
+                assert "Add More Clips" not in [button.text() for button in view.findChildren(gui.QPushButton)]
+                view._use_clips()
+                return view.result()
+
+            gui.ClipsView.exec = from_file
+            pick_file = gui.QFileDialog.getOpenFileName
+            gui.QFileDialog.getOpenFileName = staticmethod(lambda *_a, **_k: (a, ""))
+            try:
+                window.panel_replace.click()
+            finally:
+                gui.QFileDialog.getOpenFileName = pick_file
+            with open(replacement, "rb") as f:
+                assert samples(f.read()) == (8000, 1, [1] * 800)
+            assert wp.sound_bank_recipe(project, target) == ([], None)
+            window.panel_test.click()
+            assert window._bank_clips == [] and not window.panel_replace.isEnabled()
+            window.panel_test.click()       # Back
 
             # The bar that trims: either end of the kept part is dragged to cut the sound
             # shorter, and its middle to move it.  Here a pixel is a sample.
@@ -1636,11 +1701,12 @@ def test_clips_are_joined_into_one_replacement():
             assert samples(used) == (8000, 1, [2] * 1600 + [1] * 800)
             assert window.panel_test.text() == "Sound Bank"
 
-            # One sound: there is no list of clips.  Escape cancels, as Cancel does.
+            # Opened again, the sound bank has those clips back and the sound that is picked
+            # joins them.  Escape cancels, as Cancel does.
             window.panel_test.click()
             window._select_bank_sound(c)
             seen = trim(lambda view: QTest.keyClick(view, Qt.Key_Escape))
-            assert seen["clips"] == [] and seen["texts"][1:] == ["100%", "50%", "c.wav", "0.30s of 0.30s kept", "0.00s / 0.30s"]
+            assert seen["clips"] == [3] and seen["texts"][4:] == ["b.wav", "0.20s of 0.20s kept", "0.00s / 0.60s"]
             assert state() == bank_state and window.panel_test.text() == "Back"
 
             # The sounds are set up again while one is trimmed: that gives the trimming up.

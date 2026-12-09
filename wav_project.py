@@ -716,41 +716,99 @@ def _sound_bank_name(project_dir, path):
     return os.path.relpath(path, _sound_bank_folder(project_dir)).replace(os.sep, "/")
 
 
-def load_sound_bank_uses(project_dir):
-    """``{project sound: [sound-bank sounds]}``: which sounds of the sound bank
-    each replaced project sound (the name of its WAV) was made from, in the
-    order they play.  A project sound replaced with a sound from elsewhere is
-    not in it."""
+def load_sound_bank_recipes(project_dir):
+    """``{project sound: recipe}``: how each replaced project sound (the name of
+    its WAV) was made from the sound bank.  A project sound replaced with a
+    sound from elsewhere is not in it.
+
+    A recipe is ``{"clips": [...], "effects": {...} or None}``.  Its clips, in
+    the order they play, are ``{"sound": name}`` for a sound-bank sound (with
+    ``start``, ``length`` and ``total`` in samples when it is known which part
+    of it was kept) and ``{"silence": seconds}``; its effects are how the
+    effects were set.
+    """
     try:
         with open(os.path.join(project_dir, SOUND_BANK_USES_NAME), "r", encoding="utf-8") as handle:
-            uses = json.load(handle)
+            stored = json.load(handle)
     except (OSError, ValueError):
         return {}
-    if not isinstance(uses, dict):
+    if not isinstance(stored, dict):
         return {}
-    # A file written before clips could be joined names one sound, not a list.
-    return {filename: [names] if isinstance(names, str) else [str(name) for name in names]
-            for filename, names in uses.items() if isinstance(names, (str, list))}
+    recipes = {}
+    for filename, recipe in stored.items():
+        # A file written before recipes were kept only names the sounds: one, or a list of them.
+        if isinstance(recipe, str):
+            recipe = [recipe]
+        if isinstance(recipe, list):
+            recipe = {"clips": [{"sound": str(name)} for name in recipe]}
+        if not isinstance(recipe, dict) or not isinstance(recipe.get("clips"), list):
+            continue
+        clips = [clip for clip in recipe["clips"]
+                 if isinstance(clip, dict) and (isinstance(clip.get("sound"), str) or "silence" in clip)]
+        if clips:
+            effects = recipe.get("effects")
+            recipes[filename] = {"clips": clips, "effects": effects if isinstance(effects, dict) else None}
+    return recipes
 
 
-def _save_sound_bank_uses(project_dir, uses):
+def load_sound_bank_uses(project_dir):
+    """``{project sound: [sound-bank sounds]}``: which sounds of the sound bank
+    each replaced project sound was made from, each once, in the order they
+    play (see ``load_sound_bank_recipes``)."""
+    uses = {}
+    for filename, recipe in load_sound_bank_recipes(project_dir).items():
+        names = list(dict.fromkeys(clip["sound"] for clip in recipe["clips"] if "sound" in clip))
+        if names:
+            uses[filename] = names
+    return uses
+
+
+def _save_sound_bank_recipes(project_dir, recipes):
     with open(os.path.join(project_dir, SOUND_BANK_USES_NAME), "w", encoding="utf-8") as handle:
-        json.dump(uses, handle, indent=2, sort_keys=True)
+        json.dump(recipes, handle, indent=2, sort_keys=True)
 
 
-def set_sound_bank_use(project_dir, filename, bank_paths=()):
-    """Record what the project sound ``filename`` was just replaced with: the
-    sound-bank sounds ``bank_paths``, or (none) a sound from elsewhere, which
-    ends the use of whichever sound-bank sounds it had before."""
-    uses = load_sound_bank_uses(project_dir)
-    before = dict(uses)
-    names = list(dict.fromkeys(_sound_bank_name(project_dir, path) for path in bank_paths or ()))
-    if names:
-        uses[filename] = names
-    else:
-        uses.pop(filename, None)
-    if uses != before:
-        _save_sound_bank_uses(project_dir, uses)
+def set_sound_bank_use(project_dir, filename, clips=(), effects=None):
+    """Record how the project sound ``filename`` was just replaced.
+
+    ``clips`` are what it was made of on the sound bank, as a recipe has them
+    (see ``load_sound_bank_recipes``) but with the ``path`` of a sound-bank
+    sound in place of its name, and ``effects`` how the effects were set.
+    Without clips it was replaced with a sound from elsewhere, which ends the
+    use of whichever sound-bank sounds it had before.
+    """
+    stored = []
+    for clip in clips or ():
+        clip = dict(clip)
+        if "path" in clip:
+            clip["sound"] = _sound_bank_name(project_dir, clip.pop("path"))
+        stored.append(clip)
+    recipe = {"clips": stored, "effects": effects} if stored else None
+
+    recipes = load_sound_bank_recipes(project_dir)
+    if recipes.get(filename) != recipe:
+        if recipe:
+            recipes[filename] = recipe
+        else:
+            del recipes[filename]
+        _save_sound_bank_recipes(project_dir, recipes)
+
+
+def sound_bank_recipe(project_dir, filename):
+    """How the project sound ``filename`` was made on the sound bank, to make it
+    again: ``(clips, effects)`` as ``set_sound_bank_use`` takes them.  There
+    are no clips when it was not made there."""
+    recipe = load_sound_bank_recipes(project_dir).get(filename)
+    if not recipe:
+        return [], None
+    folder = _sound_bank_folder(project_dir)
+    clips = []
+    for clip in recipe["clips"]:
+        clip = dict(clip)
+        if "sound" in clip:
+            clip["path"] = os.path.join(folder, *clip.pop("sound").split("/"))
+        clips.append(clip)
+    return clips, recipe["effects"]
 
 
 def sound_bank_users(project_dir):
@@ -767,14 +825,19 @@ def sound_bank_users(project_dir):
 
 
 def _follow_sound_bank_moves(project_dir, moved):
-    """Keep the uses pointing at sound-bank sounds that moved (``{where a sound
-    was: where it is now}``)."""
+    """Keep the recipes pointing at sound-bank sounds that moved (``{where a
+    sound was: where it is now}``)."""
     names = {_sound_bank_name(project_dir, old): _sound_bank_name(project_dir, new)
              for old, new in moved.items() if old != new}
-    uses = load_sound_bank_uses(project_dir)
-    followed = {filename: [names.get(name, name) for name in used] for filename, used in uses.items()}
-    if followed != uses:
-        _save_sound_bank_uses(project_dir, followed)
+    recipes = load_sound_bank_recipes(project_dir)
+    followed = False
+    for recipe in recipes.values():
+        for clip in recipe["clips"]:
+            if clip.get("sound") in names:
+                clip["sound"] = names[clip["sound"]]
+                followed = True
+    if followed:
+        _save_sound_bank_recipes(project_dir, recipes)
 
 
 def create_sound_bank_group(project_dir, name):
@@ -1051,9 +1114,10 @@ def carry_replacements(version, old_manifest, new_manifest, project_dir):
         renamed[filename] = target
     if renamed:
         # What is known about a replacement goes along with it.
-        uses = load_sound_bank_uses(project_dir)
-        if any(filename in uses for filename in renamed):
-            _save_sound_bank_uses(project_dir, {renamed.get(filename, filename): names for filename, names in uses.items()})
+        recipes = load_sound_bank_recipes(project_dir)
+        if any(filename in recipes for filename in renamed):
+            _save_sound_bank_recipes(project_dir, {renamed.get(filename, filename): recipe
+                                                   for filename, recipe in recipes.items()})
     return len(renamed)
 
 
