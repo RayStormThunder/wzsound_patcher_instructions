@@ -482,21 +482,13 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        # ----- Trimming a replacement (shown in place of the instructions and the sounds after picking one) -----
+        # ----- Trimming a replacement (shown in place of the list of sounds after picking one) -----
         "trim_bar": """
                 <div style='font-size:14pt;'>Trim Bar<br></div>
                 <div>
                         This UI element shows two things. There is a gray bar which is the base uploaded audio file. There
-                        is then a bar on top which you can shorten and then move across the gray bar to select the portion
-                        of the audio you want to use.
-                </div>
-        """,
-
-        "trim_length_slider": """
-                <div style='font-size:14pt;'>Length Slider<br></div>
-                <div>
-                        Allows you to adjust how long a sound effect you want. Useful if you want to reduce the length of
-                        this sound effect or don't want part of it.
+                        is then a purple bar on top which you can shorten by dragging either of its ends, and then move
+                        across the gray bar by dragging its middle, to select the portion of the audio you want to use.
                 </div>
         """,
 
@@ -534,7 +526,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         Makes the sound effect sound as if it is heard under water, by removing everything but its low
                         tones. The volume is then turned up so it stays about as loud as it was. While it is ticked, a
-                        slider under it sets how muffled the sound is. Play to hear the result before you use it. If
+                        slider next to it sets how muffled the sound is. Play to hear the result before you use it. If
                         there are several clips, it applies to all of them. Your sound files are not changed: only the
                         replacement is muffled.
                 </div>
@@ -554,7 +546,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         Adds an echo: the sound effect is heard again a quarter of a second later, quieter each time.
                         The echo goes on after the sound effect has ended, so the replacement becomes longer. While it
-                        is ticked, a slider under it sets how strong the echo is. Play to hear the result before you
+                        is ticked, a slider next to it sets how strong the echo is. Play to hear the result before you
                         use it. If there are several clips, the echo is added to all of them joined together. Your
                         sound files are not changed: only the replacement gets the echo.
                 </div>
@@ -574,7 +566,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>List of Clips<br></div>
                 <div>
                         The clips you added in the Sound Bank, in the order they will play. Click a clip to crop it with
-                        the Trim Bar and the Length Slider in the middle. Drag a clip up or down to change the order.
+                        the Trim Bar under the list. Drag a clip up or down to change the order.
                 </div>
         """,
 

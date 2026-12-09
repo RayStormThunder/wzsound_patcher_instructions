@@ -16,7 +16,7 @@ import yaml
 import shutil
 import subprocess
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout
 from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag
 from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPoint, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker, QMimeData
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
@@ -420,22 +420,26 @@ class SettingsDialog(QDialog):
 
 
 class CropBar(QWidget):
-        """Visual bar: the full sound with the selected (kept) region overlaid.
+        """The whole sound as a grey bar, with the part of it that is kept in purple.
 
-        The purple region can be dragged left/right to move the selection start.
+        The purple part is cut shorter by dragging either of its ends, where a
+        grip is drawn, and moved along the sound by dragging its middle.
         """
 
-        startChanged = Signal(int)
+        selectionChanged = Signal(int, int)     # where the kept part starts and how long it is, in samples
+        GRIP = 12       # how wide the grip at each end is, in pixels
+        REACH = 5       # how far outside the kept part an end can still be taken hold of
 
         def __init__(self, total_samples, parent=None):
                 super().__init__(parent)
                 self.total = max(1, total_samples)
                 self.start = 0
                 self.length = self.total
-                self._dragging = False
-                self._drag_dx = 0
+                self._drag = None       # what the mouse holds: "left", "right" (an end) or "move"
+                self._drag_dx = 0.0     # from what it holds to the mouse, in pixels
+                self._hover = None      # what the mouse is over, in the same words
                 self.setMinimumHeight(44)
-                self.setCursor(Qt.OpenHandCursor)
+                self.setMouseTracking(True)
 
         def set_total(self, total_samples):
                 """Show another sound; follow with ``set_selection``."""
@@ -446,47 +450,103 @@ class CropBar(QWidget):
                 self.length = length
                 self.update()
 
-        def _selection_pixels(self):
-                w = self.width()
-                x0 = int(self.start / self.total * w)
-                x1 = int((self.start + self.length) / self.total * w)
-                return x0, max(2, x1 - x0)
+        def _edges(self):
+                """Where the kept part begins and ends, in pixels."""
+                width = self.width()
+                left = self.start / self.total * width
+                return left, max(left + 2.0, (self.start + self.length) / self.total * width)
+
+        def _part_at(self, x):
+                """What a press at ``x`` takes hold of: an end of the kept part ("left"
+                or "right"), the part itself ("move") or nothing (``None``)."""
+                left, right = self._edges()
+                grip = min(self.GRIP, (right - left) / 3)
+                if left - self.REACH <= x <= left + grip:
+                        return "left"
+                if right - grip <= x <= right + self.REACH:
+                        return "right"
+                if left < x < right:
+                        return "move"
+                return None
+
+        def _point_out(self, part):
+                """Show, by the cursor and the colour, what the mouse is over or holds."""
+                self._hover = part
+                if part in ("left", "right"):
+                        self.setCursor(Qt.SizeHorCursor)
+                elif part == "move":
+                        self.setCursor(Qt.ClosedHandCursor if self._drag else Qt.OpenHandCursor)
+                else:
+                        self.unsetCursor()
+                self.update()
 
         def paintEvent(self, event):
                 painter = QPainter(self)
-                w = self.width()
-                h = self.height()
-                painter.fillRect(0, 0, w, h, QColor(45, 45, 45))
-                # Full sound (gray) bar.
-                painter.fillRect(0, h // 2 - 9, w, 18, QColor(95, 95, 95))
-                # Selected region (purple) overlay.
-                x0, wsel = self._selection_pixels()
-                painter.fillRect(x0, h // 2 - 13, wsel, 26, QColor(137, 80, 186))
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                width, height = self.width(), self.height()
+                usable = self.isEnabled()
+                # The whole sound.
+                painter.setBrush(QColor(78, 78, 78) if usable else QColor(58, 58, 58))
+                painter.drawRoundedRect(QRectF(0, 9, width, height - 18), 4, 4)
+                # The part of it that is kept.
+                left, right = self._edges()
+                held = self._drag or self._hover
+                kept = QColor(137, 80, 186) if usable else QColor(88, 76, 100)
+                painter.setBrush(kept.lighter(115) if held == "move" else kept)
+                painter.drawRoundedRect(QRectF(left, 2, right - left, height - 4), 5, 5)
+                # Its ends: a grip each, to take hold of.
+                grip = min(self.GRIP, (right - left) / 3)
+                if usable and grip >= 3:
+                        for part, x in (("left", left), ("right", right - grip)):
+                                painter.setBrush(QColor(255, 255, 255) if held == part else QColor(214, 192, 238))
+                                painter.drawRoundedRect(QRectF(x, 2, grip, height - 4), 5, 5)
+                                if grip >= 8:
+                                        painter.setBrush(QColor(96, 56, 132))
+                                        for groove in (-2.5, 1.0):
+                                                painter.drawRect(QRectF(x + grip / 2 + groove, height / 2 - 7, 1.5, 14))
                 painter.end()
 
         def mousePressEvent(self, event):
-                x0, wsel = self._selection_pixels()
                 x = event.position().x()
-                if x0 <= x <= x0 + wsel:
-                        self._dragging = True
-                        self._drag_dx = x - x0
-                        self.setCursor(Qt.ClosedHandCursor)
+                part = self._part_at(x)
+                if event.button() != Qt.LeftButton or part is None:
+                        return
+                left, right = self._edges()
+                self._drag = part
+                self._drag_dx = x - (right if part == "right" else left)
+                self._point_out(part)
 
         def mouseMoveEvent(self, event):
-                if not self._dragging:
+                x = event.position().x()
+                if self._drag is None:
+                        part = self._part_at(x)
+                        if part != self._hover:
+                                self._point_out(part)
                         return
-                w = max(1, self.width())
-                new_x0 = event.position().x() - self._drag_dx
-                new_start = int(round(new_x0 / w * self.total))
-                new_start = max(0, min(new_start, self.total - self.length))
-                if new_start != self.start:
-                        self.start = new_start
-                        self.update()
-                        self.startChanged.emit(new_start)
+                sample = int(round((x - self._drag_dx) / max(1, self.width()) * self.total))
+                end = self.start + self.length
+                if self._drag == "left":
+                        start = max(0, min(sample, end - 1))
+                        length = end - start
+                elif self._drag == "right":
+                        start = self.start
+                        length = max(1, min(sample, self.total) - start)
+                else:
+                        start = max(0, min(sample, self.total - self.length))
+                        length = self.length
+                if (start, length) != (self.start, self.length):
+                        self.set_selection(start, length)
+                        self.selectionChanged.emit(start, length)
 
         def mouseReleaseEvent(self, event):
-                self._dragging = False
-                self.setCursor(Qt.OpenHandCursor)
+                if self._drag is not None:
+                        self._drag = None
+                        self._point_out(self._part_at(event.position().x()))
+
+        def leaveEvent(self, event):
+                if self._drag is None and self._hover is not None:
+                        self._point_out(None)
 
 
 def playback_icon(button, playing):
@@ -522,20 +582,23 @@ class Effects:
 
 class _TrimView(QWidget):
         """What the views that trim a replacement share.  A view is shown inside
-        the main window, in place of its instructions and its sounds, by
-        ``exec``; that returns once the user is done, as a dialog's would.
+        the main window, in place of the list of sounds and the player under
+        it, by ``exec``; that returns once the user is done, as a dialog's would.
 
-        It has three sections side by side: the modifiers ("Muffle" and "Echo",
-        each a toggle with a slider) on the left, what trims and plays the sound
-        in the middle and, when the replacement is made of clips, those on the
-        right.
+        From top to bottom it has what it is for (``title``) and how it is used,
+        the clips when the replacement is made of clips, and a panel where the
+        player was: the effects ("Muffle" and "Echo", each a toggle with a
+        slider), the bar that trims the sound, the row that plays it and the
+        buttons that end the trimming.
 
         The sound is played as it would be used (``_preview_wav``), from a
         temporary file.  ``result_wav`` holds the chosen audio once the view is
         accepted.  ``effects`` is how the toggles and sliders start."""
 
-        def __init__(self, parent=None, effects=None):
+        def __init__(self, parent=None, effects=None, title=""):
                 super().__init__(parent)
+                self._window = parent       # the layout it is shown in gives it another parent
+                self._title = title
                 self.result_wav = None
                 self._result = QDialog.Rejected
                 self._loop = None           # runs while the view is shown
@@ -549,12 +612,11 @@ class _TrimView(QWidget):
                         "Muffle", effects.muffle, effects.muffle_amount)
                 self.echo_check, self.echo_slider, self._echo_label = self._effect_widgets(
                         "Echo", effects.echo, effects.echo_amount)
-                hook_hover = getattr(parent, "hook_hover", None)
-                if hook_hover:
-                        hook_hover(self.muffle_check, "trim_muffle_checkbox")
-                        hook_hover(self.muffle_slider, "trim_muffle_slider")
-                        hook_hover(self.echo_check, "trim_echo_checkbox")
-                        hook_hover(self.echo_slider, "trim_echo_slider")
+                self._hook_hover = getattr(parent, "hook_hover", None) or (lambda widget, key: None)
+                self._hook_hover(self.muffle_check, "trim_muffle_checkbox")
+                self._hook_hover(self.muffle_slider, "trim_muffle_slider")
+                self._hook_hover(self.echo_check, "trim_echo_checkbox")
+                self._hook_hover(self.echo_slider, "trim_echo_slider")
 
                 self.audio_output = QAudioOutput()
                 self.player = QMediaPlayer()
@@ -591,92 +653,84 @@ class _TrimView(QWidget):
                 slider.valueChanged.connect(moved)
                 return check, slider, label
 
-        def _section(self, title):
-                """A framed section of the window under its title: ``(frame, its layout)``."""
-                frame = QFrame(self)
-                frame.setFrameShape(QFrame.StyledPanel)
-                layout = QVBoxLayout(frame)
-                heading = QLabel(title, frame)
-                heading.setStyleSheet("font-weight: bold;")
-                layout.addWidget(heading)
-                return frame, layout
-
-        def _modifiers_section(self):
-                """The section on the left: each effect's toggle and how much of it, over its slider."""
-                frame, layout = self._section("Modifiers")
-                for check, slider, label in ((self.muffle_check, self.muffle_slider, self._muffle_label),
-                                             (self.echo_check, self.echo_slider, self._echo_label)):
-                        top = QHBoxLayout()
-                        top.addWidget(check, 1)
-                        top.addWidget(label)
-                        layout.addLayout(top)
-                        layout.addWidget(slider)
-                layout.addStretch(1)
-                frame.setMinimumWidth(190)
-                return frame
-
-        def _trim_section(self):
-                """The section in the middle: the bar and the length slider that trim the
-                sound named by ``trim_label``, and the row that plays what would be used."""
-                frame, layout = self._section("Trim")
-                self.trim_label = QLabel(frame)
-                self.trim_label.setWordWrap(True)
-                layout.addWidget(self.trim_label)
-                self.bar = CropBar(1, frame)
-                layout.addWidget(self.bar)
-
-                len_row = QHBoxLayout()
-                len_row.addWidget(QLabel("Length:", frame))
-                self.len_slider = QSlider(Qt.Horizontal, frame)
-                self.len_label = QLabel(frame)
-                len_row.addWidget(self.len_slider, 1)
-                len_row.addWidget(self.len_label)
-                layout.addLayout(len_row)
-
-                layout.addLayout(self._player_row())
-                layout.addStretch(1)
-
-                hook_hover = getattr(self.parent(), "hook_hover", None)
-                if hook_hover:
-                        hook_hover(self.bar, "trim_bar")
-                        hook_hover(self.len_slider, "trim_length_slider")
-                        hook_hover(self.seek_slider, "trim_seek_slider")
-                return frame
-
-        def _lay_out(self, buttons, clips_section=None):
-                """Put the view together: the modifiers, the trimming and, when there
-                is one, ``clips_section`` side by side, over the row of ``buttons``."""
-                sections = QHBoxLayout()
-                sections.setSpacing(4)
-                sections.addWidget(self._modifiers_section(), 2)
-                sections.addWidget(self._trim_section(), 4)
-                if clips_section is not None:
-                        sections.addWidget(clips_section, 3)
-                action_row = QHBoxLayout()
-                action_row.addStretch(1)
-                for button in buttons:
-                        action_row.addWidget(button)
+        def _lay_out(self, how, buttons, clips=None):
+                """Put the view together.  ``how`` tells how it is used, ``clips`` is the
+                layout that lists the clips (when there are clips) and ``buttons`` are
+                what ends the trimming."""
                 layout = QVBoxLayout(self)
                 layout.setContentsMargins(0, 0, 0, 0)
-                layout.addLayout(sections, 1)
-                layout.addLayout(action_row)
+                heading = QLabel(self._title, self)
+                heading.setStyleSheet("padding: 2px 4px; font-weight: bold;")
+                info = QLabel(how, self)
+                info.setWordWrap(True)
+                info.setContentsMargins(4, 0, 4, 2)
+                layout.addWidget(heading)
+                layout.addWidget(info)
+                if clips is not None:
+                        layout.addLayout(clips, 1)
+                else:
+                        layout.addStretch(1)
+
+                # Where the player was, and like it.
+                panel = QFrame(self)
+                panel.setFrameShape(QFrame.StyledPanel)
+                box = QVBoxLayout(panel)
+                box.setContentsMargins(6, 4, 6, 4)
+                box.setSpacing(4)
+
+                effects = QGridLayout()
+                for row, widgets in enumerate(((self.muffle_check, self.muffle_slider, self._muffle_label),
+                                               (self.echo_check, self.echo_slider, self._echo_label))):
+                        for column, widget in enumerate(widgets):
+                                effects.addWidget(widget, row, column)
+                effects.setColumnStretch(1, 1)
+                box.addLayout(effects)
+
+                # The sound the bar trims, and how much of it is kept.
+                self.trim_label = QLabel(panel)
+                self.kept_label = QLabel(panel)
+                names = QHBoxLayout()
+                names.addWidget(self.trim_label, 1)
+                names.addWidget(self.kept_label)
+                box.addLayout(names)
+                self.bar = CropBar(1, panel)
+                box.addWidget(self.bar)
+                box.addLayout(self._player_row())
+
+                ending = QHBoxLayout()
+                for button in buttons:
+                        ending.addWidget(button, 1)
+                box.addLayout(ending)
+                layout.addWidget(panel)
+
+                # A long name is cut short rather than making the window wider.
+                for label in (heading, self.trim_label):
+                        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                self._hook_hover(self.bar, "trim_bar")
+                self._hook_hover(self.seek_slider, "trim_seek_slider")
+
+        def _show_kept(self, name, length, total, rate):
+                """Tell which sound the bar trims and how much of it is kept."""
+                self.trim_label.setText(name)
+                self.kept_label.setText(f"{length / rate:.2f}s of {total / rate:.2f}s kept")
 
         def exec(self):
-                """Show the view in the main window, where its instructions and sounds
-                are, until the user is done.  Returns ``QDialog.Accepted`` when
-                ``result_wav`` is to be used."""
-                window = self.parent()
+                """Show the view in the main window, where its sounds are, until the user
+                is done.  Returns ``QDialog.Accepted`` when ``result_wav`` is to be used."""
                 self._result = QDialog.Rejected
-                window.show_trim_view(self)
+                self._window.show_trim_view(self)
                 self._loop = QEventLoop()
                 self._loop.exec()
                 self._loop = None
-                window.hide_trim_view(self)
                 return self._result
 
         def done(self, result):
                 self._cleanup_temp()
                 self._result = result
+                # The sounds are back at once: what ends the trimming may go on to change them.
+                hide = getattr(self._window, "hide_trim_view", None)
+                if hide:
+                        hide(self)
                 if self._loop is not None:
                         self._loop.quit()
 
@@ -805,51 +859,40 @@ class _TrimView(QWidget):
 
 
 class CropView(_TrimView):
-        """Pick which part of a replacement sound to use.
+        """Pick which part of a replacement sound (``name``) to use.
 
-        The bar shows the whole sound with the selected part over it.  The whole
-        sound is selected to begin with.
+        The bar shows the whole sound with the part that is kept over it.  All
+        of it is kept to begin with.
         """
 
-        def __init__(self, wav_bytes, sample_rate, total_samples, parent=None):
-                super().__init__(parent)
+        def __init__(self, wav_bytes, sample_rate, total_samples, parent=None, name="", title=""):
+                super().__init__(parent, title=title)
                 self.wav_bytes = wav_bytes
                 self.sample_rate = max(1, sample_rate)
                 self.total = max(1, total_samples)
-                self._start = 0
+                self._name = name
+                self._start, self._length = 0, self.total
 
                 use_btn = QPushButton("Use Selection")
                 use_btn.setDefault(True)
                 cancel_btn = QPushButton("Cancel")
-                self._lay_out((use_btn, cancel_btn))        # there are no clips: no such section
-
-                self.trim_label.setText(
-                        f"This sound is {self.total / self.sample_rate:.2f}s long. To use only part of it, "
-                        "shrink Length and drag the purple region along the bar. "
-                        "Play to hear the selection."
-                )
+                self._lay_out(
+                        "To use only part of this sound, drag the ends of the purple bar to cut it shorter, and "
+                        "its middle to move the part that is kept. Play to hear what will be used.",
+                        (use_btn, cancel_btn))     # there are no clips: no list of them
                 self.bar.set_total(self.total)
-                self.len_slider.setRange(1, self.total)
-                self.len_slider.setValue(self.total)
 
-                hook_hover = getattr(parent, "hook_hover", None)
-                if hook_hover:
-                        hook_hover(self.play_btn, "trim_play_pause")
-                        hook_hover(cancel_btn, "trim_cancel_button")
-                        hook_hover(use_btn, "trim_use_button")
+                self._hook_hover(self.play_btn, "trim_play_pause")
+                self._hook_hover(cancel_btn, "trim_cancel_button")
+                self._hook_hover(use_btn, "trim_use_button")
 
-                self.bar.startChanged.connect(self._on_bar_start)
-                self.len_slider.valueChanged.connect(self._update)
+                self.bar.selectionChanged.connect(self._select)
                 use_btn.clicked.connect(self._use_selection)
                 cancel_btn.clicked.connect(self.reject)
-                self._update()
+                self._select(0, self.total)
 
         def _selection(self):
-                length = self.len_slider.value()
-                start = self._start
-                if start + length > self.total:
-                        start = self.total - length
-                return max(0, start), length
+                return self._start, self._length
 
         def _trimmed_wav(self):
                 start, length = self._selection()
@@ -857,19 +900,13 @@ class CropView(_TrimView):
                         return self.wav_bytes
                 return rwav_converter.crop_wav_bytes(self.wav_bytes, start, length)
 
-        def _on_bar_start(self, start):
-                self._start = max(0, min(start, self.total - self.len_slider.value()))
-                self._selection_changed()
-
-        def _update(self):
-                # Keep the start within range when the length changes.
-                self._start = max(0, min(self._start, self.total - self.len_slider.value()))
-                self._selection_changed()
-
-        def _selection_changed(self):
-                start, length = self._selection()
+        def _select(self, start, length):
+                """Keep ``length`` samples of the sound, from ``start``."""
+                length = max(1, min(length, self.total))
+                start = max(0, min(start, self.total - length))
+                self._start, self._length = start, length
                 self.bar.set_selection(start, length)
-                self.len_label.setText(f"{length / self.sample_rate:.2f}s")
+                self._show_kept(self._name, length, self.total, self.sample_rate)
                 self._preview_changed(length / self.sample_rate)
 
         def _use_selection(self):
@@ -918,50 +955,48 @@ class ClipsView(_TrimView):
         start (they were left that way before "Add More Clips").
         """
 
-        def __init__(self, clips, parent=None, effects=None):
-                super().__init__(parent, effects)
+        def __init__(self, clips, parent=None, effects=None, title=""):
+                super().__init__(parent, effects, title)
                 self.keep_clips = False
                 self._clips = dict(enumerate(clips))    # by the number their list item holds
 
-                # The section on the right: the clips in the order they play.
-                clips_section, section = self._section("Clips")
-                info = QLabel(
-                        "The clips play in this order, joined into one sound. Click a clip to trim it. Drag it, "
-                        "or use Move Up and Move Down, to change the order.", clips_section)
-                info.setWordWrap(True)
-                section.addWidget(info)
-                self.clip_list = QListWidget(clips_section)
+                self.clip_list = QListWidget(self)
                 self.clip_list.setDragDropMode(QAbstractItemView.InternalMove)
                 self.clip_list.setDefaultDropAction(Qt.MoveAction)
                 for number in self._clips:
                         item = QListWidgetItem()
                         item.setData(Qt.UserRole, number)
                         self.clip_list.addItem(item)
-                section.addWidget(self.clip_list, 1)
                 self.up_btn = QPushButton("Move Up")
                 self.down_btn = QPushButton("Move Down")
                 self.remove_btn = QPushButton("Remove Clip")
-                list_buttons = QHBoxLayout()
+                side = QVBoxLayout()
                 for button in (self.up_btn, self.down_btn, self.remove_btn):
-                        list_buttons.addWidget(button)
-                section.addLayout(list_buttons)
+                        side.addWidget(button)
+                side.addStretch(1)
+                list_row = QHBoxLayout()
+                list_row.addWidget(self.clip_list, 1)
+                list_row.addLayout(side)
 
                 self.use_btn = QPushButton("Use Clips")
                 self.use_btn.setDefault(True)
                 more_btn = QPushButton("Add More Clips")
                 cancel_btn = QPushButton("Cancel")
-                self._lay_out((self.use_btn, more_btn, cancel_btn), clips_section)
+                self._lay_out(
+                        "The clips play in this order, joined into one sound. Drag a clip, or use Move Up and "
+                        "Move Down, to change the order. Click a clip to trim it: drag the ends of the purple bar "
+                        "to cut it shorter, and its middle to move the part that is kept. Play to hear all of "
+                        "the clips as they will be used.",
+                        (self.use_btn, more_btn, cancel_btn), list_row)
 
-                hook_hover = getattr(parent, "hook_hover", None)
-                if hook_hover:
-                        hook_hover(self.clip_list, "clips_list")
-                        hook_hover(self.up_btn, "clips_move_up")
-                        hook_hover(self.down_btn, "clips_move_down")
-                        hook_hover(self.remove_btn, "clips_remove")
-                        hook_hover(self.play_btn, "clips_play_pause")
-                        hook_hover(self.use_btn, "clips_use_button")
-                        hook_hover(more_btn, "clips_add_more_button")
-                        hook_hover(cancel_btn, "clips_cancel_button")
+                self._hook_hover(self.clip_list, "clips_list")
+                self._hook_hover(self.up_btn, "clips_move_up")
+                self._hook_hover(self.down_btn, "clips_move_down")
+                self._hook_hover(self.remove_btn, "clips_remove")
+                self._hook_hover(self.play_btn, "clips_play_pause")
+                self._hook_hover(self.use_btn, "clips_use_button")
+                self._hook_hover(more_btn, "clips_add_more_button")
+                self._hook_hover(cancel_btn, "clips_cancel_button")
 
                 # A clip dragged to another place: the list is read again once the drop is over.
                 self._reorder_timer = QTimer(self)
@@ -973,8 +1008,7 @@ class ClipsView(_TrimView):
                         signal.connect(lambda *_: self._reorder_timer.start())
 
                 self.clip_list.currentItemChanged.connect(lambda *_: self._show_clip())
-                self.bar.startChanged.connect(self._on_bar_start)
-                self.len_slider.valueChanged.connect(self._on_length)
+                self.bar.selectionChanged.connect(self._select)
                 self.up_btn.clicked.connect(lambda: self._move(-1))
                 self.down_btn.clicked.connect(lambda: self._move(1))
                 self.remove_btn.clicked.connect(self._remove)
@@ -1010,44 +1044,28 @@ class ClipsView(_TrimView):
                         widget.setEnabled(bool(clips))
 
         def _show_clip(self):
-                """Show the clip that is clicked in the bar and the length slider."""
+                """Show the clip that is clicked in the bar."""
                 clip = self._current()
                 row = self.clip_list.currentRow()
-                for widget in (self.bar, self.len_slider, self.remove_btn):
+                for widget in (self.bar, self.remove_btn):
                         widget.setEnabled(clip is not None)
                 self.up_btn.setEnabled(clip is not None and row > 0)
                 self.down_btn.setEnabled(clip is not None and row < self.clip_list.count() - 1)
                 if clip is None:
                         self.trim_label.setText("There are no clips left. Add More Clips takes you back to add some.")
-                        self.len_label.setText("")
+                        self.kept_label.setText("")
                         return
-                self.trim_label.setText(
-                        f"{os.path.basename(clip.path)} is {clip.total / clip.rate:.2f}s long. To use only part of "
-                        "it, shrink Length and drag the purple region along the bar. Play to hear all of the "
-                        "clips as they are trimmed.")
-                with QSignalBlocker(self.len_slider):
-                        self.len_slider.setRange(1, clip.total)
-                        self.len_slider.setValue(clip.length)
                 self.bar.set_total(clip.total)
                 self.bar.set_selection(clip.start, clip.length)
-                self.len_label.setText(f"{clip.seconds:.2f}s")
+                self._show_kept(os.path.basename(clip.path), clip.length, clip.total, clip.rate)
 
-        def _on_bar_start(self, start):
-                clip = self._current()
-                if clip is not None:
-                        clip.start = max(0, min(start, clip.total - clip.length))
-                        self._trimmed(clip)
-
-        def _on_length(self, length):
+        def _select(self, start, length):
+                """Keep ``length`` samples of the clip that is clicked, from ``start``."""
                 clip = self._current()
                 if clip is not None:
                         clip.length = max(1, min(length, clip.total))
-                        clip.start = max(0, min(clip.start, clip.total - clip.length))
-                        self._trimmed(clip)
-
-        def _trimmed(self, clip):
-                self.bar.set_selection(clip.start, clip.length)
-                self._list_changed()
+                        clip.start = max(0, min(start, clip.total - clip.length))
+                        self._list_changed()
 
         def _move(self, step):
                 row = self.clip_list.currentRow()
@@ -3077,6 +3095,9 @@ class WZSPI_MainWindow(QMainWindow):
                 self._row_group = QButtonGroup(self)
                 self._row_group.setExclusive(True)
                 self.selected_filename = None
+                # The sounds change: a replacement that is being trimmed is given up.
+                if self._trim_view is not None:
+                        self._trim_view.reject()
                 self._show_sound_bank(None)
                 self.media_player.stop()
                 self.media_player.setSource(QUrl())
@@ -3632,7 +3653,7 @@ class WZSPI_MainWindow(QMainWindow):
                         return None
                 # Let the user keep the whole sound or pick a slice of it.
                 self.media_player.pause()
-                view = CropView(*sound, self)
+                view = CropView(*sound, self, name=os.path.basename(file_path), title=self._trim_title())
                 return view.result_wav if self._run_trim_view(view) else None
 
         def _replacement_from_clips(self):
@@ -3658,7 +3679,7 @@ class WZSPI_MainWindow(QMainWindow):
                         return None
 
                 self.media_player.pause()
-                view = ClipsView(clips, self, self._bank_effects)
+                view = ClipsView(clips, self, self._bank_effects, self._trim_title())
                 accepted = self._run_trim_view(view)
                 if accepted and view.result_wav is not None:
                         return view.result_wav, [clip.path for clip in view.clips()]
@@ -3668,6 +3689,11 @@ class WZSPI_MainWindow(QMainWindow):
                 self._refresh_bank_clips()
                 return None
 
+        def _trim_title(self):
+                """What a replacement is trimmed for, as the list names the sound."""
+                rows = self._row_buttons.get(self.selected_filename)
+                return f"Replacing {rows[0].text() if rows else self.selected_filename}"
+
         def _run_trim_view(self, view):
                 """Let the user trim a replacement in ``view``; whether it is to be used."""
                 try:
@@ -3676,38 +3702,33 @@ class WZSPI_MainWindow(QMainWindow):
                         view.deleteLater()
 
         def show_trim_view(self, view):
-                """Show ``view`` where the instructions and the sounds are; those are
-                hidden, and no other project can be picked, until ``hide_trim_view``."""
-                ui = self.ui
+                """Show ``view`` where the list of sounds and the player under it are;
+                those are hidden until ``hide_trim_view``."""
+                layout = self.ui.verticalLayout_2
                 self._trim_view = view
-                self._trim_hidden = [widget for widget in (
-                        ui.stacked_pages, ui.frame, ui.frame_1_create_brwsd, ui.frame_4_create_wzsound_hd)
-                        if not widget.isHidden()]
+                widgets = [layout.itemAt(index).widget() for index in range(layout.count())]
+                self._trim_hidden = [widget for widget in widgets if widget is not None and not widget.isHidden()]
                 self.setUpdatesEnabled(False)
                 try:
                         for widget in self._trim_hidden:
                                 widget.hide()
-                        # As wide as the instructions and the sounds together were.  (The
-                        # sounds' column is a layout: empty, it would still be given its share.)
-                        ui.horizontal_2_main_content.setStretchFactor(ui.vertical_create, 0)
-                        ui.horizontal_2_main_content.addWidget(view, 4)
+                        layout.addWidget(view, 1)
                         view.show()
-                        self.update_project_buttons_state()
                 finally:
                         self.setUpdatesEnabled(True)
                 view.setFocus()
 
         def hide_trim_view(self, view):
-                """Take ``view`` away again: the instructions and the sounds are back."""
+                """Take ``view`` away again: the list of sounds and the player are back."""
+                if self._trim_view is not view:
+                        return
                 self._trim_view = None
                 self.setUpdatesEnabled(False)
                 try:
                         view.hide()
-                        self.ui.horizontal_2_main_content.removeWidget(view)
-                        self.ui.horizontal_2_main_content.setStretchFactor(self.ui.vertical_create, 2)
+                        self.ui.verticalLayout_2.removeWidget(view)
                         for widget in self._trim_hidden:
                                 widget.show()
-                        self.update_project_buttons_state()
                 finally:
                         self.setUpdatesEnabled(True)
                 self._trim_hidden = []
@@ -3851,10 +3872,9 @@ class WZSPI_MainWindow(QMainWindow):
                 has_sd, has_hd = self._has_wzsound("SD"), self._has_wzsound("HD")
 
                 # Projects need at least one uploaded WZSound, and so do the sounds to extract.
-                # While a replacement is trimmed the project stays the one it is for.
                 for button in (self.ui.button_create_project, self.ui.button_load_project, self.ui.button_convert_project,
                                self.ui.button_extract_instructions):
-                        button.setEnabled((has_sd or has_hd) and self._trim_view is None)
+                        button.setEnabled(has_sd or has_hd)
 
                 has_replacements = sd_patched = hd_patched = False
                 if self.project_name:

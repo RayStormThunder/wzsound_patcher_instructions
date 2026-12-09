@@ -1373,8 +1373,8 @@ def test_clips_are_joined_into_one_replacement():
                 view.clip_list.setCurrentRow(2)
                 view.up_btn.click()                                       # a, b, c
                 view.clip_list.setCurrentRow(1)
-                view.len_slider.setValue(400)                             # b: 400 of its 1600 samples...
-                view.bar.startChanged.emit(960)                           # ...from sample 960
+                view.bar.selectionChanged.emit(960, 400)                  # b: 400 of its 1600 samples, from sample 960
+                assert (view.trim_label.text(), view.kept_label.text()) == ("b.wav", "0.05s of 0.20s kept")
                 view.clip_list.setCurrentRow(0)
                 view.remove_btn.click()                                   # b, c
                 assert samples(view._preview_wav()) == (8000, 1, [2] * 400 + [3] * 2400)
@@ -1448,7 +1448,8 @@ def test_clips_are_joined_into_one_replacement():
             # ...and to a single sound trimmed in the other view, as much as the sliders
             # say; the echo follows the muffling and ends after the sound does.
             def crop_with_effects(view):
-                view.len_slider.setValue(1200)
+                view.bar.selectionChanged.emit(0, 1200)
+                assert (view.trim_label.text(), view.kept_label.text()) == ("c.wav", "0.15s of 0.30s kept")
                 view.muffle_check.click()
                 view.muffle_slider.setValue(30)
                 assert view.time_label.text() == "0.00s / 0.15s"
@@ -1475,12 +1476,42 @@ def test_clips_are_joined_into_one_replacement():
             assert used == rc.echo_wav_bytes(rc.muffle_wav_bytes(rc.crop_wav_bytes(sounds["c.wav"], 0, 1200), 0.3), 0.8)
             assert rc.wav_info(used) == (8000, 1, 1200 + 5 * 2000)
 
-            # Trimming is done inside the window: its sections take the place of the
-            # instructions and the sounds, which are back once it is done.
-            import traceback
-            from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+            # The bar that trims: either end of the kept part is dragged to cut the sound
+            # shorter, and its middle to move it.  Here a pixel is a sample.
+            from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, QTimer
+            from PySide6.QtGui import QMouseEvent
             from PySide6.QtTest import QTest
-            from PySide6.QtWidgets import QLabel
+            from PySide6.QtWidgets import QLabel, QListWidget
+
+            bar = gui.CropBar(1000)
+            bar.resize(1000, 44)
+            kept = []
+            bar.selectionChanged.connect(lambda start, length: kept.append((start, length)))
+
+            def mouse(kind, x, button=Qt.LeftButton):
+                at = QPointF(x, 20)
+                held = Qt.NoButton if kind == QEvent.MouseButtonRelease else button
+                app.sendEvent(bar, QMouseEvent(kind, at, bar.mapToGlobal(at), button, held, Qt.NoModifier))
+
+            def drag(start, end):
+                mouse(QEvent.MouseButtonPress, start)
+                mouse(QEvent.MouseMove, end)
+                mouse(QEvent.MouseButtonRelease, end)
+                return bar.start, bar.length
+
+            mouse(QEvent.MouseMove, 500, Qt.NoButton)       # only moving over it changes nothing
+            assert drag(4, 304) == (300, 700)               # its start, by the grip there
+            assert drag(996, 596) == (300, 300)             # its end
+            assert drag(450, 350) == (200, 300)             # all of it, by its middle
+            assert drag(800, 100) == (200, 300)             # the sound outside it holds nothing
+            assert drag(350, 2000) == (700, 300) and drag(850, -2000) == (0, 300)       # never past the sound
+            assert drag(2, 2000) == (299, 1) and drag(303, 2000) == (299, 701)          # nor to nothing
+            assert kept == [(300, 700), (300, 300), (200, 300), (700, 300), (0, 300), (299, 1), (299, 701)]
+            bar.deleteLater()
+
+            # Trimming is done inside the window: it takes the place of the list of
+            # sounds and of the player under it, which are back once it is done.
+            import traceback
 
             class Windows(QObject):
                 shown = []
@@ -1491,15 +1522,17 @@ def test_clips_are_joined_into_one_replacement():
                     return False
 
             ui = window.ui
-            usual = (ui.stacked_pages, ui.frame, ui.frame_1_create_brwsd, ui.frame_4_create_wzsound_hd)
-            project_buttons = (ui.button_create_project, ui.button_load_project, ui.button_convert_project)
-            state = lambda: ([widget.isVisible() for widget in usual], [button.isEnabled() for button in project_buttons])
+            around = (ui.stacked_pages, ui.frame, ui.frame_1_create_brwsd, ui.frame_4_create_wzsound_hd,
+                      ui.button_load_project)
+            usual = (window.count_label, ui.sound_effects_edit, window.sound_bank_bar, window.sound_bank_list,
+                     window.player_panel)
+            state = lambda: [widget.isVisible() for widget in usual]
             gui.ClipsView.exec = show_clips
             window.show()
             app.processEvents()
-            assert state() == ([True] * 4, [True] * 3)
+            assert state() == [True, True, False, False, True]
 
-            def trim(act):
+            def trim(act, *shown_before):
                 """Replace; once the view is shown, tell what is there and ``act`` on it."""
                 seen = {}
 
@@ -1510,12 +1543,12 @@ def test_clips_are_joined_into_one_replacement():
                         return
                     try:
                         app.processEvents()
-                        titles = [label for label in view.findChildren(QLabel)
-                                  if label.text() in ("Modifiers", "Trim", "Clips")]
-                        titles.sort(key=lambda label: label.mapTo(view, QPoint(0, 0)).x())
-                        seen.update(view=view, state=state(), sections=[label.text() for label in titles],
-                                    inside=view.isVisible() and not view.isWindow()
-                                    and ui.horizontal_2_main_content.indexOf(view) >= 0)
+                        seen.update(
+                            view=view, state=state(), around=all(widget.isVisibleTo(window) and widget.isEnabled()
+                                                                 for widget in around),
+                            inside=view.isVisible() and not view.isWindow() and ui.verticalLayout_2.indexOf(view) >= 0,
+                            texts=[label.text() for label in view.findChildren(QLabel)],
+                            clips=[lists.count() for lists in view.findChildren(QListWidget)])
                         act(view)
                     except Exception:
                         seen["error"] = traceback.format_exc()
@@ -1530,28 +1563,39 @@ def test_clips_are_joined_into_one_replacement():
                     app.removeEventFilter(watcher)
                 assert "error" not in seen, seen["error"]
                 assert not watcher.shown, watcher.shown                 # no window of its own
-                assert seen["inside"] and seen["state"] == ([False] * 4, [False] * 3), seen
-                assert window._trim_view is None and ui.horizontal_2_main_content.indexOf(seen["view"]) < 0
-                return seen["sections"]
+                assert seen["inside"] and seen["around"] and seen["state"] == [False] * 5, seen
+                assert window._trim_view is None and ui.verticalLayout_2.indexOf(seen["view"]) < 0
+                return seen
 
+            bank_state = [False, False, True, True, True]
             window.panel_test.click()
+            assert state() == bank_state
             for path in (b, a):
                 window._select_bank_sound(path)
                 window.panel_add_clip.click()
-            assert trim(lambda view: view.use_btn.click()) == ["Modifiers", "Trim", "Clips"]
-            assert state() == ([True] * 4, [True] * 3)
+            seen = trim(lambda view: view.use_btn.click())
+            assert seen["clips"] == [2] and seen["texts"][0] == "Replacing " + window._row_buttons[target][0].text()
+            assert state() == [True, True, False, False, True]         # used: the project's sounds again
             with open(replacement, "rb") as f:
                 used = f.read()
             assert samples(used) == (8000, 1, [2] * 1600 + [1] * 800)
             assert window.panel_test.text() == "Sound Bank"
 
-            # One sound: there is no section of clips.  Escape cancels, as Cancel does.
+            # One sound: there is no list of clips.  Escape cancels, as Cancel does.
             window.panel_test.click()
             window._select_bank_sound(c)
-            assert trim(lambda view: QTest.keyClick(view, Qt.Key_Escape)) == ["Modifiers", "Trim"]
-            assert state() == ([True] * 4, [True] * 3) and window.panel_test.text() == "Back"
+            seen = trim(lambda view: QTest.keyClick(view, Qt.Key_Escape))
+            assert seen["clips"] == [] and "c.wav" in seen["texts"]
+            assert state() == bank_state and window.panel_test.text() == "Back"
 
-            # Closing the window while a sound is trimmed cancels that.
+            # The sounds are set up again while one is trimmed: that gives the trimming up.
+            trim(lambda view: window.populate_sound_rows())
+            assert state() == [True, True, False, False, True] and window.panel_test.text() == "Sound Bank"
+
+            # So does closing the window.
+            window.select_sound(target)
+            window.panel_test.click()
+            window._select_bank_sound(c)
             trim(lambda view: window.close())
             with open(replacement, "rb") as f:
                 assert f.read() == used
