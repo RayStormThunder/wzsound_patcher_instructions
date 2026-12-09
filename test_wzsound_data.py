@@ -1072,8 +1072,8 @@ def test_replacing_with_a_sound_from_the_sound_bank():
             os.remove(os.path.join(bank, name))
 
         window = gui.WZSPI_MainWindow(root)
-        accept_crop = gui.CropDialog.exec
-        gui.CropDialog.exec = lambda dialog: dialog._use_selection() or dialog.result()
+        accept_crop = gui.CropView.exec
+        gui.CropView.exec = lambda view: view._use_selection() or view.result()
         try:
             window.audio_output.setVolume(0)
             window.settings["start_on_modified"] = False
@@ -1216,7 +1216,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
                 f.write('{"Audio_0200_0003.wav": "Scream.wav"}')
             assert uses() == {"Audio_0200_0003.wav": ["Scream.wav"]}
         finally:
-            gui.CropDialog.exec = accept_crop
+            gui.CropView.exec = accept_crop
             window.project_state_timer.stop()
             window.media_player.setSource(gui.QUrl())
             window.close()
@@ -1226,7 +1226,7 @@ def test_replacing_with_a_sound_from_the_sound_bank():
 
 def test_clips_are_joined_into_one_replacement():
     """Add Clip collects sounds of the sound bank; Replace then joins them, in
-    the order and trimmed the way the clips window leaves them."""
+    the order and trimmed the way the clips view leaves them."""
     import io
     import sys
     import wave
@@ -1276,6 +1276,7 @@ def test_clips_are_joined_into_one_replacement():
 
     peak = lambda data: max(abs(value) for value in samples(data)[2])
     numpy = rc._np
+    echoes = []
     for use_numpy in (True, False):
         rc._np = numpy if use_numpy else None
         try:
@@ -1284,7 +1285,8 @@ def test_clips_are_joined_into_one_replacement():
             # Nothing but low tones: it is as it was.
             assert 9900 < amplitude(rc.muffle_wav_bytes(tones((100, 10000))), 100) < 10100
             # A low and a high tone: the high one is gone and the low one louder.
-            muffled = rc.muffle_wav_bytes(tones((300, 4000), (2400, 4000)))
+            two_tones = tones((300, 4000), (2400, 4000))
+            muffled = rc.muffle_wav_bytes(two_tones)
             assert amplitude(muffled, 2400) < amplitude(muffled, 300) / 100
             if use_numpy:
                 # As loud as it was to the ear, which hears 2400 Hz far better than 300 Hz.
@@ -1294,8 +1296,32 @@ def test_clips_are_joined_into_one_replacement():
                 assert 32700 < peak(loud) <= 32767 and amplitude(loud, 2400) < 400
             else:
                 assert 7000 < peak(muffled) <= 8000                                       # the peak it had
+            # How much of it: all of it unless said; the less, the more of the high tone is left.
+            assert rc.muffle_wav_bytes(two_tones, 1.0) == muffled
+            half, hardly = rc.muffle_wav_bytes(two_tones, 0.5), rc.muffle_wav_bytes(two_tones, 0.0)
+            assert 0.5 < amplitude(half, 2400) / amplitude(half, 300) < 0.97
+            assert 0.97 < amplitude(hardly, 2400) / amplitude(hardly, 300) < 1.03
+
+            # Echo: the sound again every quarter of a second (2000 samples here), 0.3 times
+            # as loud each time at half of it, until that is too quiet to matter.
+            assert rc.echo_repeats(0.5) == (0.3, 3) and rc.echo_tail_seconds(0.5) == 0.75
+            rate, channels, values = samples(rc.echo_wav_bytes(wav([1000, -2000, 3000]), 0.5))
+            assert (rate, channels, len(values)) == (8000, 1, 3 + 3 * 2000)              # it goes past the end
+            assert [values[at:at + 3] for at in (0, 2000, 4000, 6000)] == [
+                [1000, -2000, 3000], [300, -600, 900], [90, -180, 270], [27, -54, 81]]
+            assert not any(values[3:2000] + values[2003:4000] + values[4003:6000])
+            assert samples(rc.echo_wav_bytes(stereo, 0.5))[:2] == (8000, 2)
+            assert rc.echo_wav_bytes(low, 0) == low                                     # none of it
+            # More of it is louder and longer.  Where the sound and its echo together
+            # would go past full scale, all of it is turned down instead.
+            long = rc.echo_wav_bytes(wav([30000] * 4000), 1.0)
+            values = samples(long)[2]
+            assert len(values) == 4000 + 7 * 2000 and peak(long) == 32767
+            assert values[0] == round(30000 * 32767 / 48000) and values[2000] == 32767
+            echoes.append(long)
         finally:
             rc._np = numpy
+    assert echoes[0] == echoes[1]
 
     app = QApplication.instance() or QApplication([])
     with tempfile.TemporaryDirectory() as root:
@@ -1317,7 +1343,7 @@ def test_clips_are_joined_into_one_replacement():
         a, b, c = (os.path.join(bank, name) for name in sounds)
 
         window = gui.WZSPI_MainWindow(root)
-        show_clips = gui.ClipsDialog.exec
+        show_clips = gui.ClipsView.exec
         try:
             window.audio_output.setVolume(0)
             window._open_project("Pack")
@@ -1340,25 +1366,33 @@ def test_clips_are_joined_into_one_replacement():
             assert window.panel_add_clip.text() == "Add Clip" and window.panel_replace.isEnabled()
             window.panel_add_clip.click()       # back in, now the last one: a, c, b
 
-            # The clips window: order, trimming and removing; "Add More Clips" keeps what was done.
-            def add_more(dialog):
-                assert [os.path.basename(clip.path) for clip in dialog.clips()] == ["a.wav", "c.wav", "b.wav"]
-                assert dialog.time_label.text() == "0.00s / 0.60s"         # 800 + 2400 + 1600 samples at 8000 Hz
-                dialog.clip_list.setCurrentRow(2)
-                dialog.up_btn.click()                                       # a, b, c
-                dialog.clip_list.setCurrentRow(1)
-                dialog.len_slider.setValue(400)                             # b: 400 of its 1600 samples...
-                dialog.bar.startChanged.emit(960)                           # ...from sample 960
-                dialog.clip_list.setCurrentRow(0)
-                dialog.remove_btn.click()                                   # b, c
-                assert samples(dialog._preview_wav()) == (8000, 1, [2] * 400 + [3] * 2400)
-                assert dialog.time_label.text() == "0.00s / 0.35s"
-                assert not dialog.muffle_check.isChecked()
-                dialog.muffle_check.click()                                 # kept with the clips
-                dialog._add_more()
-                return dialog.result()
+            # The clips view: order, trimming and removing; "Add More Clips" keeps what was done.
+            def add_more(view):
+                assert [os.path.basename(clip.path) for clip in view.clips()] == ["a.wav", "c.wav", "b.wav"]
+                assert view.time_label.text() == "0.00s / 0.60s"         # 800 + 2400 + 1600 samples at 8000 Hz
+                view.clip_list.setCurrentRow(2)
+                view.up_btn.click()                                       # a, b, c
+                view.clip_list.setCurrentRow(1)
+                view.len_slider.setValue(400)                             # b: 400 of its 1600 samples...
+                view.bar.startChanged.emit(960)                           # ...from sample 960
+                view.clip_list.setCurrentRow(0)
+                view.remove_btn.click()                                   # b, c
+                assert samples(view._preview_wav()) == (8000, 1, [2] * 400 + [3] * 2400)
+                assert view.time_label.text() == "0.00s / 0.35s"
+                # An effect's slider shows once it is ticked; an echo makes the sound longer.
+                assert not view.muffle_check.isChecked() and not view.echo_check.isChecked()
+                assert view.muffle_slider.isHidden() and view.echo_slider.isHidden()
+                view.muffle_check.click()
+                assert not view.muffle_slider.isHidden() and view.echo_slider.isHidden()
+                view.muffle_slider.setValue(40)
+                view.echo_check.click()
+                view.echo_slider.setValue(100)
+                assert (view._muffle_label.text(), view._echo_label.text()) == ("40%", "100%")
+                assert view.time_label.text() == "0.00s / 2.10s"         # seven repeats, 0.25s apart
+                view._add_more()                                          # kept with the clips
+                return view.result()
 
-            gui.ClipsDialog.exec = add_more
+            gui.ClipsView.exec = add_more
             window.panel_replace.click()
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
             assert [(os.path.basename(clip.path), clip.start, clip.length) for clip in window._bank_clips] == [
@@ -1366,11 +1400,13 @@ def test_clips_are_joined_into_one_replacement():
             assert clip_marks() == {"a.wav": "", "b.wav": "Clip 1", "c.wav": "Clip 2"}
 
             # Cancel drops the clips.
-            was_muffled = []
-            gui.ClipsDialog.exec = lambda dialog: (
-                was_muffled.append(dialog.muffle_check.isChecked()) or dialog.reject() or dialog.result())
+            effects = []
+            gui.ClipsView.exec = lambda view: (
+                effects.append((vars(view.effects()), view.muffle_slider.isHidden(), view.echo_slider.isHidden()))
+                or view.reject() or view.result())
             window.panel_replace.click()
-            assert was_muffled == [True] and not window._bank_muffle
+            assert effects == [({"muffle": True, "muffle_amount": 40, "echo": True, "echo_amount": 100}, False, False)]
+            assert window._bank_effects is None
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
 
@@ -1378,7 +1414,7 @@ def test_clips_are_joined_into_one_replacement():
             for path in (c, a):
                 window._select_bank_sound(path)
                 window.panel_add_clip.click()
-            gui.ClipsDialog.exec = lambda dialog: dialog._use_clips() or dialog.result()
+            gui.ClipsView.exec = lambda view: view._use_clips() or view.result()
             window.panel_replace.click()
             with open(replacement, "rb") as f:
                 assert samples(f.read()) == (8000, 1, [3] * 2400 + [1] * 800)
@@ -1389,45 +1425,138 @@ def test_clips_are_joined_into_one_replacement():
             assert window._bank_clips == []         # a new replacement starts without clips
 
             # Muffle applies to what is used: to all the clips joined...
-            def use_muffled(dialog):
-                assert not dialog.muffle_check.isChecked()
-                dialog.play_btn.click()                                     # plays what would be used
-                with open(dialog._temp, "rb") as f:
+            def use_muffled(view):
+                assert not view.muffle_check.isChecked()
+                view.play_btn.click()                                     # plays what would be used
+                with open(view._temp, "rb") as f:
                     assert samples(f.read())[2] == [1] * 800 + [2] * 1600
-                dialog.muffle_check.click()
-                assert dialog.player.playbackState() == gui.QMediaPlayer.StoppedState
-                dialog._use_clips()
-                return dialog.result()
+                view.muffle_check.click()
+                assert view.player.playbackState() == gui.QMediaPlayer.StoppedState
+                view._use_clips()
+                return view.result()
 
             for path in (a, b):
                 window._select_bank_sound(path)
                 window.panel_add_clip.click()
-            gui.ClipsDialog.exec = use_muffled
+            gui.ClipsView.exec = use_muffled
             window.panel_replace.click()
             joined = rc.join_wav_bytes([(sounds["a.wav"], 0, 800), (sounds["b.wav"], 0, 1600)])
             with open(replacement, "rb") as f:
                 muffled = f.read()
             assert muffled == rc.muffle_wav_bytes(joined) and muffled != joined
 
-            # ...and to a single sound trimmed in the other window.
-            def crop_muffled(dialog):
-                dialog.len_slider.setValue(1200)
-                dialog.muffle_check.click()
-                dialog._use_selection()
-                return dialog.result()
+            # ...and to a single sound trimmed in the other view, as much as the sliders
+            # say; the echo follows the muffling and ends after the sound does.
+            def crop_with_effects(view):
+                view.len_slider.setValue(1200)
+                view.muffle_check.click()
+                view.muffle_slider.setValue(30)
+                assert view.time_label.text() == "0.00s / 0.15s"
+                view.echo_check.click()
+                assert view.time_label.text() == "0.00s / 0.90s"         # at 50% to begin with
+                view.echo_check.click()
+                assert view.echo_slider.isHidden() and view.time_label.text() == "0.00s / 0.15s"
+                view.echo_check.click()
+                view.echo_slider.setValue(80)
+                assert view.time_label.text() == "0.00s / 1.40s"
+                view._use_selection()
+                return view.result()
 
-            show_crop = gui.CropDialog.exec
-            gui.CropDialog.exec = crop_muffled
+            show_crop = gui.CropView.exec
+            gui.CropView.exec = crop_with_effects
             try:
                 window.panel_test.click()
                 window._select_bank_sound(c)
                 window.panel_replace.click()
             finally:
-                gui.CropDialog.exec = show_crop
+                gui.CropView.exec = show_crop
             with open(replacement, "rb") as f:
-                assert f.read() == rc.muffle_wav_bytes(rc.crop_wav_bytes(sounds["c.wav"], 0, 1200))
+                used = f.read()
+            assert used == rc.echo_wav_bytes(rc.muffle_wav_bytes(rc.crop_wav_bytes(sounds["c.wav"], 0, 1200), 0.3), 0.8)
+            assert rc.wav_info(used) == (8000, 1, 1200 + 5 * 2000)
+
+            # Trimming is done inside the window: its sections take the place of the
+            # instructions and the sounds, which are back once it is done.
+            import traceback
+            from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+            from PySide6.QtTest import QTest
+            from PySide6.QtWidgets import QLabel
+
+            class Windows(QObject):
+                shown = []
+
+                def eventFilter(self, source, event):
+                    if event.type() == QEvent.Show and source.isWidgetType() and source.isWindow():
+                        self.shown.append(source)
+                    return False
+
+            ui = window.ui
+            usual = (ui.stacked_pages, ui.frame, ui.frame_1_create_brwsd, ui.frame_4_create_wzsound_hd)
+            project_buttons = (ui.button_create_project, ui.button_load_project, ui.button_convert_project)
+            state = lambda: ([widget.isVisible() for widget in usual], [button.isEnabled() for button in project_buttons])
+            gui.ClipsView.exec = show_clips
+            window.show()
+            app.processEvents()
+            assert state() == ([True] * 4, [True] * 3)
+
+            def trim(act):
+                """Replace; once the view is shown, tell what is there and ``act`` on it."""
+                seen = {}
+
+                def look():
+                    view = window._trim_view
+                    if view is None:
+                        QTimer.singleShot(0, look)
+                        return
+                    try:
+                        app.processEvents()
+                        titles = [label for label in view.findChildren(QLabel)
+                                  if label.text() in ("Modifiers", "Trim", "Clips")]
+                        titles.sort(key=lambda label: label.mapTo(view, QPoint(0, 0)).x())
+                        seen.update(view=view, state=state(), sections=[label.text() for label in titles],
+                                    inside=view.isVisible() and not view.isWindow()
+                                    and ui.horizontal_2_main_content.indexOf(view) >= 0)
+                        act(view)
+                    except Exception:
+                        seen["error"] = traceback.format_exc()
+                        view.reject()
+
+                watcher = Windows()
+                app.installEventFilter(watcher)
+                try:
+                    QTimer.singleShot(0, look)
+                    window.panel_replace.click()
+                finally:
+                    app.removeEventFilter(watcher)
+                assert "error" not in seen, seen["error"]
+                assert not watcher.shown, watcher.shown                 # no window of its own
+                assert seen["inside"] and seen["state"] == ([False] * 4, [False] * 3), seen
+                assert window._trim_view is None and ui.horizontal_2_main_content.indexOf(seen["view"]) < 0
+                return seen["sections"]
+
+            window.panel_test.click()
+            for path in (b, a):
+                window._select_bank_sound(path)
+                window.panel_add_clip.click()
+            assert trim(lambda view: view.use_btn.click()) == ["Modifiers", "Trim", "Clips"]
+            assert state() == ([True] * 4, [True] * 3)
+            with open(replacement, "rb") as f:
+                used = f.read()
+            assert samples(used) == (8000, 1, [2] * 1600 + [1] * 800)
+            assert window.panel_test.text() == "Sound Bank"
+
+            # One sound: there is no section of clips.  Escape cancels, as Cancel does.
+            window.panel_test.click()
+            window._select_bank_sound(c)
+            assert trim(lambda view: QTest.keyClick(view, Qt.Key_Escape)) == ["Modifiers", "Trim"]
+            assert state() == ([True] * 4, [True] * 3) and window.panel_test.text() == "Back"
+
+            # Closing the window while a sound is trimmed cancels that.
+            trim(lambda view: window.close())
+            with open(replacement, "rb") as f:
+                assert f.read() == used
         finally:
-            gui.ClipsDialog.exec = show_clips
+            gui.ClipsView.exec = show_clips
             window.project_state_timer.stop()
             window.media_player.setSource(gui.QUrl())
             window.close()

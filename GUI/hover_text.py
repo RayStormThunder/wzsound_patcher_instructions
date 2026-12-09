@@ -482,7 +482,7 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
-        # ----- "Trim Replacement Sound" window (opens after picking a WAV with Replace) -----
+        # ----- Trimming a replacement (shown in place of the instructions and the sounds after picking one) -----
         "trim_bar": """
                 <div style='font-size:14pt;'>Trim Bar<br></div>
                 <div>
@@ -533,18 +533,48 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Muffle<br></div>
                 <div>
                         Makes the sound effect sound as if it is heard under water, by removing everything but its low
-                        tones. The volume is then turned up so it stays about as loud as it was. Play to hear the
-                        result before you use it. If there are several clips, it applies to all of them. Your sound
-                        files are not changed: only the replacement is muffled.
+                        tones. The volume is then turned up so it stays about as loud as it was. While it is ticked, a
+                        slider under it sets how muffled the sound is. Play to hear the result before you use it. If
+                        there are several clips, it applies to all of them. Your sound files are not changed: only the
+                        replacement is muffled.
                 </div>
         """,
 
-        # ----- "Trim Replacement Sound" window when clips were added in the Sound Bank -----
+        "trim_muffle_slider": """
+                <div style='font-size:14pt;'>Muffle Amount<br></div>
+                <div>
+                        How muffled the sound effect is. At 100% only its low tones are left, as if it is heard under
+                        water. The lower you set it, the more of the high tones are kept, until at 1% the sound is
+                        nearly as it was.
+                </div>
+        """,
+
+        "trim_echo_checkbox": """
+                <div style='font-size:14pt;'>Echo<br></div>
+                <div>
+                        Adds an echo: the sound effect is heard again a quarter of a second later, quieter each time.
+                        The echo goes on after the sound effect has ended, so the replacement becomes longer. While it
+                        is ticked, a slider under it sets how strong the echo is. Play to hear the result before you
+                        use it. If there are several clips, the echo is added to all of them joined together. Your
+                        sound files are not changed: only the replacement gets the echo.
+                </div>
+        """,
+
+        "trim_echo_slider": """
+                <div style='font-size:14pt;'>Echo Amount<br></div>
+                <div>
+                        How strong the echo is. The higher you set it, the louder the echo is and the longer it goes
+                        on: from a single quiet repeat, a quarter of a second long, up to seven repeats that take a
+                        second and three quarters at 100%.
+                </div>
+        """,
+
+        # ----- Trimming a replacement when clips were added in the Sound Bank -----
         "clips_list": """
                 <div style='font-size:14pt;'>List of Clips<br></div>
                 <div>
                         The clips you added in the Sound Bank, in the order they will play. Click a clip to crop it with
-                        the Trim Bar and the Length Slider below. Drag a clip up or down to change the order.
+                        the Trim Bar and the Length Slider in the middle. Drag a clip up or down to change the order.
                 </div>
         """,
 

@@ -1091,16 +1091,38 @@ def join_wav_bytes(parts) -> bytes:
 
 
 # What "Muffle" lets through: a sound heard under water has little left above
-# a few hundred hertz.
+# a few hundred hertz.  That is all of the effect; with less of it more is let
+# through, up to ``MUFFLE_OPEN_HZ`` where hardly anything is taken away.
 MUFFLE_CUTOFF_HZ = 600.0
+MUFFLE_OPEN_HZ = 12000.0
 # Taking the high tones away makes a sound quieter, so it is turned up again:
 # never by more than this, and never past full scale.
 MUFFLE_MAX_GAIN = 16.0
 
 
-def _low_passed(samples, rate):
+def muffle_cutoff_hz(amount: float) -> float:
+    """The frequency above which "Muffle" takes the sound away, for an
+    ``amount`` of it from 0 (hardly any) to 1 (all of it)."""
+    amount = max(0.0, min(float(amount), 1.0))
+    return MUFFLE_CUTOFF_HZ * (MUFFLE_OPEN_HZ / MUFFLE_CUTOFF_HZ) ** (1.0 - amount)
+
+
+def _pcm_wav_bytes(sample_rate, channels) -> bytes:
+    """``channels`` (their samples as 16-bit values) as a WAV (bytes)."""
+    sound = RwavSound(
+        encoding=ENC_PCM16,
+        sample_rate=sample_rate,
+        num_samples=len(channels[0].samples) if channels else 0,
+        channels=channels,
+    )
+    buf = io.BytesIO()
+    _write_wav(sound, buf)
+    return buf.getvalue()
+
+
+def _low_passed(samples, rate, cutoff=MUFFLE_CUTOFF_HZ):
     """``samples`` through a steep low-pass filter (fourth-order Butterworth
-    response at ``MUFFLE_CUTOFF_HZ``).
+    response at ``cutoff`` hertz).
 
     Returns ``(filtered samples as floats, loudness before, loudness after)``.
     The loudness is the sound's energy weighted the way the ear hears (the A
@@ -1119,13 +1141,13 @@ def _low_passed(samples, rate):
         heard = (squared ** 2 / ((squared + 20.6 ** 2) * _np.sqrt((squared + 107.7 ** 2) * (squared + 737.9 ** 2))
                                  * (squared + 12194.0 ** 2))) ** 2
         before = float((_np.abs(spectrum) ** 2 * heard).sum())
-        spectrum /= _np.sqrt(1.0 + (frequencies / MUFFLE_CUTOFF_HZ) ** 8)
+        spectrum /= _np.sqrt(1.0 + (frequencies / cutoff) ** 8)
         after = float((_np.abs(spectrum) ** 2 * heard).sum())
         return _np.fft.irfft(spectrum, size)[:count], before, after
 
     # Without numpy: the same response from two second-order sections.
     values = [float(sample) for sample in samples]
-    omega = 2.0 * math.pi * min(MUFFLE_CUTOFF_HZ, rate * 0.45) / rate
+    omega = 2.0 * math.pi * min(cutoff, rate * 0.45) / rate
     for q in (0.54119610, 1.30656296):
         alpha = math.sin(omega) / (2.0 * q)
         a0 = 1.0 + alpha
@@ -1141,16 +1163,20 @@ def _low_passed(samples, rate):
     return values, None, None
 
 
-def muffle_wav_bytes(wav_bytes: bytes) -> bytes:
+def muffle_wav_bytes(wav_bytes: bytes, amount: float = 1.0) -> bytes:
     """Return the WAV (bytes) sounding as if heard under water: only its low
     frequencies are left.  Its length, sample rate and channels stay as they are.
+
+    ``amount`` is how much of the effect there is, from 0 (hardly any) to 1
+    (all of it): see ``muffle_cutoff_hz``.
 
     The result is turned up to be as loud as the sound was (as the ear hears
     it), as far as that goes without clipping; all channels by the same amount.
     Without numpy it is turned up to the peak the sound had.
     """
     sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
-    filtered = [_low_passed(chan.samples, sample_rate) for chan in channels]
+    cutoff = muffle_cutoff_hz(amount)
+    filtered = [_low_passed(chan.samples, sample_rate, cutoff) for chan in channels]
 
     peak = max((float(abs(values).max()) if _np is not None else max(map(abs, values)))
                for values, _before, _after in filtered if len(values)) if num_samples else 0.0
@@ -1167,15 +1193,73 @@ def muffle_wav_bytes(wav_bytes: bytes) -> bytes:
             chan.samples = _np.clip(_np.rint(values * gain), -32768, 32767).astype(_np.int64).tolist()
         else:
             chan.samples = [_clamp16(int(round(value * gain))) for value in values]
-    sound = RwavSound(
-        encoding=ENC_PCM16,
-        sample_rate=sample_rate,
-        num_samples=num_samples,
-        channels=channels,
-    )
-    buf = io.BytesIO()
-    _write_wav(sound, buf)
-    return buf.getvalue()
+    return _pcm_wav_bytes(sample_rate, channels)
+
+
+# "Echo" repeats the sound, each time this much later and quieter than before.
+ECHO_DELAY_SECONDS = 0.25
+# How loud a repeat is compared with the one before it, with all of the effect.
+ECHO_MAX_LEVEL = 0.6
+# The repeats end once they would be quieter than this, compared with the sound.
+ECHO_FLOOR = 0.02
+
+
+def echo_repeats(amount: float):
+    """``(level, count)`` for an ``amount`` of "Echo" from 0 (none) to 1 (all of
+    it): how loud each repeat is compared with the one before it, and how many
+    repeats there are.  More of it is both louder and longer."""
+    level = ECHO_MAX_LEVEL * max(0.0, min(float(amount), 1.0))
+    if level <= 0:
+        return 0.0, 0
+    count = 1
+    while level ** (count + 1) >= ECHO_FLOOR:
+        count += 1
+    return level, count
+
+
+def echo_tail_seconds(amount: float) -> float:
+    """How much longer "Echo" makes a sound: its repeats go on past its end."""
+    return echo_repeats(amount)[1] * ECHO_DELAY_SECONDS
+
+
+def echo_wav_bytes(wav_bytes: bytes, amount: float = 0.5) -> bytes:
+    """Return the WAV (bytes) with an echo: the sound again and again, later and
+    quieter each time (see ``echo_repeats``).  The result is longer than the
+    sound by ``echo_tail_seconds``; its sample rate and channels stay.
+
+    Where the sound and its repeats together would go past full scale, the
+    whole result is turned down instead of clipped; all channels alike.
+    """
+    sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+    level, count = echo_repeats(amount)
+    if not num_samples or not count:
+        return wav_bytes
+    delay = max(1, int(round(ECHO_DELAY_SECONDS * sample_rate)))
+    total = num_samples + count * delay
+
+    mixed = []
+    for chan in channels:
+        if _np is not None:
+            sound = _np.asarray(chan.samples, dtype=_np.float64)
+            values = _np.zeros(total)
+            for repeat in range(count + 1):
+                values[repeat * delay:repeat * delay + num_samples] += sound * level ** repeat
+        else:
+            values = [0.0] * total
+            for repeat in range(count + 1):
+                factor = level ** repeat
+                for index, sample in enumerate(chan.samples, repeat * delay):
+                    values[index] += sample * factor
+        mixed.append(values)
+
+    peak = max((float(_np.abs(values).max()) if _np is not None else max(map(abs, values))) for values in mixed)
+    scale = min(1.0, 32767.0 / peak) if peak else 1.0
+    for chan, values in zip(channels, mixed):
+        if _np is not None:
+            chan.samples = _np.clip(_np.rint(values * scale), -32768, 32767).astype(_np.int64).tolist()
+        else:
+            chan.samples = [_clamp16(int(round(value * scale))) for value in values]
+    return _pcm_wav_bytes(sample_rate, channels)
 
 
 # --------------------------------------------------------------------------- #
