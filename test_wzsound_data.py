@@ -1352,9 +1352,18 @@ def test_clips_are_joined_into_one_replacement():
                 [1000] * 5 + [750, 500, 250, 0] + [-3000] * 8)
             # A fade longer than a sound takes all of that sound: here it fades in and out at once.
             assert joined(fade(0, 100), (up, 0, 4), fade(100, 0)) == [160, 240, 240, 160]
-            assert rc.fade_plan([(9, 3), 8, (2, 1), 8, (20, 5)]) == (3, [3], 8)
-            assert rc.fade_plan([8, (6, 6), 4]) == (0, [4], 0)        # two sounds overlap by no more than the shorter
-            assert rc.fade_plan([8, 8]) == (0, [0], 0) and rc.fade_plan([(3, 3)]) == (0, [], 0)
+            # A fade may be longer than the shorter of its two sounds, up to all of both.  They
+            # overlap by no more than the shorter one, which is then inside the fade from its
+            # start to its end, while the longer one fades for as long as the fade is.
+            short = (down, 0, 4)
+            assert joined((up, 0, 8), fade(4, 0), short) == [1000] * 4 + [200, -600, -1400, -2200]
+            assert joined((up, 0, 8), fade(8, 0), short) == [889, 778, 667, 556, -156, -867, -1578, -2289]
+            assert joined((up, 0, 8), fade(8, 4), short) == joined((up, 0, 8), fade(8, 0), short)
+            assert joined(short, fade(4, 8), (up, 0, 8)) == [-2289, -1578, -867, -156, 556, 667, 778, 889]
+            # For each sound and the next: how long they overlap, the first fades out and the second fades in.
+            assert rc.fade_plan([(9, 3), 8, (2, 1), 8, (20, 5)]) == (3, [(3, 3, 3)], 8)
+            assert rc.fade_plan([8, (2, 4), 4]) == (0, [(4, 6, 4)], 0) and rc.fade_plan([8, (8, 4), 4]) == (0, [(4, 8, 4)], 0)
+            assert rc.fade_plan([8, 8]) == (0, [(0, 0, 0)], 0) and rc.fade_plan([(3, 3)]) == (0, [], 0)
         finally:
             rc._np = numpy
     assert echoes[0] == echoes[1]
@@ -1448,14 +1457,16 @@ def test_clips_are_joined_into_one_replacement():
                 view.fade_btn.click()                                     # b, fade, silence, c
                 fade = view.fade_bar
                 assert not fade.isHidden() and view.bar.isHidden()        # it has a bar of its own
-                # An eighth of a second into each to begin with, but together no more than the
-                # shorter of the two is long: b here, 0.05s.
-                assert view.clip_list.item(1).text() == "2.  Fade Between   (0.05s)"
-                assert (view.trim_label.text(), view.kept_label.text()) == ("Fade Between", "0.05s")
+                # An eighth of a second into each to begin with, but no further than each is long:
+                # here that is all of both, b (0.05s) and the silence (0.1s).
+                assert view.clip_list.item(1).text() == "2.  Fade Between   (0.15s)"
+                assert (view.trim_label.text(), view.kept_label.text()) == ("Fade Between", "0.15s")
                 # Its bar is the two clips side by side, each as long as it is and in its colour.
-                assert (fade.before, fade.after, fade.fade_out, fade.fade_in) == (50, 100, 16, 34)
+                assert (fade.before, fade.after, fade.fade_out, fade.fade_in) == (50, 100, 50, 100)
                 assert list(fade.colours) == [gui.CLIP_COLOURS[0], gui.SILENCE_COLOUR]
-                assert view.time_label.text() == "0.00s / 0.40s"         # shorter by what overlaps
+                # The two overlap by no more than the shorter one, b, which fades out from its start.
+                assert view.time_label.text() == "0.00s / 0.40s"
+                assert heard() == [(0, 0.05, 0, 0.05), (0.1, 0.4, 0, 0)]
                 fade.fadesChanged.emit(12, 8)                             # as its grips are dragged
                 assert view.clip_list.item(1).text() == "2.  Fade Between   (0.02s)"
                 assert view.time_label.text() == "0.00s / 0.43s"
@@ -1703,11 +1714,11 @@ def test_clips_are_joined_into_one_replacement():
             assert drag(655, 705, fades) == (200, 100)      # the grip on the right: where it ends
             # Neither is dragged past where the clips meet; there, each is taken hold of on its side.
             assert drag(395, 900, fades) == (0, 100) and drag(705, 100, fades) == (0, 0)
-            # The clips overlap for as long as the fade is: no more than the shorter one, 400.
-            assert drag(595, 0, fades) == (400, 0) and drag(605, 2000, fades) == (400, 0)
-            assert drag(195, 495, fades) == (100, 0) and drag(605, 2000, fades) == (100, 300)
-            assert drag(700, 300, fades) == (100, 300)      # between the grips nothing is held
-            assert set_to == [(200, 50), (200, 100), (0, 100), (0, 0), (400, 0), (100, 0), (100, 300)]
+            # Each is dragged as far as the end of its clip: the fade can be all of both.
+            assert drag(595, -2000, fades) == (600, 0) and drag(605, 2000, fades) == (600, 400)
+            assert drag(500, 300, fades) == (600, 400)      # between the grips nothing is held
+            assert drag(5, 505, fades) == (100, 400) and drag(995, 895, fades) == (100, 300)
+            assert set_to == [(200, 50), (200, 100), (0, 100), (0, 0), (600, 0), (600, 400), (100, 400), (100, 300)]
             # A fade at the top of the list has the clip after it only, and one grip (the bar
             # is that clip, so 2.5 pixels are a unit here).
             fades.set_fade(0, 400, 0, 100, (gui.SILENCE_COLOUR, gui.CLIP_COLOURS[0]))

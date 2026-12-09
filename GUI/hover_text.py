@@ -501,10 +501,13 @@ def get_hover_descriptions() -> dict[str, str]:
                         Between the two grips the clips fade into each other: the first clip gets quieter while the
                         second gets louder, both at the same time, which the slope from one grip to the other shows.
                         Drag the grip on the left to set where the fade begins and the grip on the right to set where
-                        it ends. Neither can be dragged past the line.<br><br>
+                        it ends. Each can be dragged all the way to the end of its clip, but not past the line.<br><br>
                         For as long as the fade is, the two clips are heard together: the second clip starts that
-                        long before the first one ends, so the sound gets shorter by the length of the fade. That is
-                        also why the fade can not be longer than the shorter of the two clips.<br><br>
+                        long before the first one ends, so the sound gets shorter by the length of the fade.<br><br>
+                        The fade can be longer than the shorter of the two clips. That clip is then heard only while
+                        the other one plays, fading from its start to its end, and the longer clip fades for as long
+                        as the fade is, up to all of it. The sound then does not get any shorter than the longer
+                        clip.<br><br>
                         A Fade In, at the top of the list, shows only the clip after it: it gets louder up to the grip.
                         A Fade Out, at the bottom of the list, shows only the clip before it: it gets quieter from the
                         grip on. Those two do not change how long the sound is.
@@ -587,7 +590,7 @@ def get_hover_descriptions() -> dict[str, str]:
                         clips next to it how to fade, and the list names it by what it does where it is.<br><br>
                         <b>Fade Between</b> two clips: the clip before it gets quieter while the clip after it gets
                         louder, both at the same time. For that long the two are heard together, so the sound gets
-                        shorter by the length of the fade.<br>
+                        shorter by the length of the fade (but never shorter than the longer of the two clips).<br>
                         <b>Fade In</b>, at the top of the list: the first clip starts silent and gets louder.<br>
                         <b>Fade Out</b>, at the bottom of the list: the last clip gets quieter until it is silent.<br><br>
                         Move it with Move Up and Move Down or by dragging it. Click the Fade in the list to see it in

@@ -1081,13 +1081,18 @@ def fade_plan(entries):
     ``entries`` holds, in their order, the length of each sound and, for each
     fade, a pair ``(before, after)``: how far it reaches into the sound ahead
     of it and into the sound after it (all in one unit).  Between two sounds
-    the two together are for how long those overlap, the first fading out
-    while the second fades in.  Ahead of the first sound only ``after``
-    counts: for that long it fades in; after the last sound only ``before``:
-    for that long it fades out.  Fades next to each other add up.
+    the two together are how long the fade is: for that long the first fades
+    out while the second fades in, and for that long they overlap.  A sound
+    neither fades nor overlaps for longer than it is, so a fade longer than
+    the shorter of the two has all of that one inside it, while the longer
+    one goes on fading for as long as the fade is.  Ahead of the first sound
+    only ``after`` counts: for that long it fades in; after the last sound
+    only ``before``: for that long it fades out.  Fades next to each other
+    add up.
 
-    Returns ``(fade in, [the overlap of each sound and the next], fade out)``.
-    None is longer than a sound it fades.
+    Returns ``(fade in, joins, fade out)``, ``joins`` holding for each sound
+    and the next ``(how long they overlap, for how long the first fades out,
+    for how long the second fades in)``.
     """
     lengths = [entry for entry in entries if not isinstance(entry, tuple)]
     if not lengths:
@@ -1101,26 +1106,28 @@ def fade_plan(entries):
             after[sounds] += max(0, entry[1])
         else:
             sounds += 1
-    overlaps = [min(before[index] + after[index], lengths[index - 1], lengths[index])
-                for index in range(1, len(lengths))]
-    return min(after[0], lengths[0]), overlaps, min(before[-1], lengths[-1])
+    joins = []
+    for index in range(1, len(lengths)):
+        fade = before[index] + after[index]
+        falling, rising = min(fade, lengths[index - 1]), min(fade, lengths[index])
+        joins.append((min(falling, rising), falling, rising))
+    return min(after[0], lengths[0]), joins, min(before[-1], lengths[-1])
 
 
-def _crossfaded(pieces, fade_in, overlaps, fade_out):
+def _crossfaded(pieces, fade_in, joins, fade_out):
     """The samples of ``pieces`` one after another, as ``fade_plan`` tells (in
     samples): the first one fading in, each overlapping the next and the last
     one fading out.  Where two overlap, one fades out as the other fades in.
     A piece shorter than its two fades together is still fading in when it
     starts to fade out."""
-    if not (fade_in or fade_out or any(overlaps)):
+    if not (fade_in or fade_out or any(any(join) for join in joins)):
         return [sample for piece in pieces for sample in piece]
-    total = sum(len(piece) for piece in pieces) - sum(overlaps)
+    total = sum(len(piece) for piece in pieces) - sum(overlap for overlap, _falling, _rising in joins)
     mixed = _np.zeros(total) if _np is not None else [0.0] * total
     position = 0
     for index, piece in enumerate(pieces):
-        rising = overlaps[index - 1] if index else fade_in
-        overlap = overlaps[index] if index < len(overlaps) else 0
-        falling = overlap if index < len(overlaps) else fade_out
+        rising = joins[index - 1][2] if index else fade_in
+        overlap, falling, _rising = joins[index] if index < len(joins) else (0, fade_out, 0)
         count = len(piece)
         if _np is not None:
             values = _np.array(piece, dtype=_np.float64)
@@ -1155,8 +1162,9 @@ def join_wav_bytes(parts) -> bytes:
     A part ``(FADE, before, after)`` is no sound: it makes the sounds on
     either side of it fade, reaching that many seconds into the one ahead of
     it and into the one after it (see ``fade_plan``).  Two sounds with a fade
-    between them overlap for as long as it reaches both ways together, which
-    makes the result that much shorter.
+    between them overlap for as long as it reaches both ways together (never
+    for longer than the shorter of them is), which makes the result that much
+    shorter.
     """
     sounds = []     # (sample rate, the samples of each channel); (None, seconds) for silence; (FADE, (before, after))
     for wav_bytes, start, length in parts:
@@ -1189,14 +1197,15 @@ def join_wav_bytes(parts) -> bytes:
             pieces.append([_resampled(channels[min(index, len(channels) - 1)], sample_rate, rate)
                            for index in range(count)])
         entries.append(len(pieces[-1][0]))
-    fade_in, overlaps, fade_out = fade_plan(entries)
+    fade_in, joins, fade_out = fade_plan(entries)
     # Whole samples, rounded down (a hair is added for seconds that are not exact).
     whole = lambda samples: int(samples + 1e-6)
 
     joined = [ChannelData() for _ in range(count)]
     for index, chan in enumerate(joined):
         chan.samples = _crossfaded([piece[index] for piece in pieces],
-                                   whole(fade_in), [whole(overlap) for overlap in overlaps], whole(fade_out))
+                                   whole(fade_in), [tuple(whole(part) for part in join) for join in joins],
+                                   whole(fade_out))
     return _pcm_wav_bytes(rate, joined)
 
 

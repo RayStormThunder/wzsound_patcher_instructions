@@ -587,9 +587,9 @@ class FadeBar(QWidget):
         clips fade into each other, the first getting quieter while the second
         gets louder, which is drawn as one slope from the first grip to the
         second.  (For that long they are heard together, the end of the first
-        over the start of the second: they overlap.)  Neither grip is dragged
-        past the line, and the two are no further apart than the shorter clip
-        is long.
+        over the start of the second: they overlap, though never for longer
+        than the shorter clip is.)  Neither grip is dragged past the line; each
+        can be dragged to the far end of its clip.
 
         A fade that has no clip ahead of it shows the clip after it only, which
         fades in up to its grip; one that has no clip after it shows the clip
@@ -618,11 +618,6 @@ class FadeBar(QWidget):
                 self.fade_out, self.fade_in = min(max(0, fade_out), self.before), min(max(0, fade_in), self.after)
                 self.colours = colours
                 self.update()
-
-        def _longest(self):
-                """How far apart the grips can be: clips that fade into each other
-                overlap for that long, and neither can overlap by more than itself."""
-                return min(self.before, self.after) if self.before and self.after else max(self.before, self.after)
 
         def _places(self):
                 """In pixels: where the clips meet, where the fade begins and where it ends."""
@@ -717,9 +712,9 @@ class FadeBar(QWidget):
                 away = (x - self._drag_dx - self._places()[0]) * scale      # from where the clips meet
                 fade_out, fade_in = self.fade_out, self.fade_in
                 if self._drag == "out":
-                        fade_out = max(0, min(int(round(-away)), self.before, self._longest() - fade_in))
+                        fade_out = max(0, min(int(round(-away)), self.before))
                 else:
-                        fade_in = max(0, min(int(round(away)), self.after, self._longest() - fade_out))
+                        fade_in = max(0, min(int(round(away)), self.after))
                 if (fade_out, fade_in) != (self.fade_out, self.fade_in):
                         self.fade_out, self.fade_in = fade_out, fade_in
                         self.update()
@@ -1335,16 +1330,10 @@ class ClipsView(_TrimView):
         def _fades(self, fade):
                 """``(lengths, reach)`` for the fade ``fade``, in its milliseconds: how
                 long the clips on its sides are (0 for one that is not there) and how
-                far it reaches into each.  Between two clips, which overlap for the two
-                together, that is no more than the shorter clip is long."""
+                far it reaches into each: no further than that clip is long."""
                 lengths = [int(round(clip.seconds * Clip.TIMED_RATE)) if clip is not None else 0
                            for clip in self._faded(fade)]
-                fade_out, fade_in = min(fade.fade_out, lengths[0]), min(fade.fade_in, lengths[1])
-                longest = min(lengths)
-                if longest and fade_out + fade_in > longest:
-                        fade_out = fade_out * longest // (fade_out + fade_in)
-                        fade_in = longest - fade_out
-                return lengths, [fade_out, fade_in]
+                return lengths, [min(fade.fade_out, lengths[0]), min(fade.fade_in, lengths[1])]
 
         def _colour(self, clip):
                 """The colour ``clip`` has in the seek bar and in the bars that trim: its
@@ -1379,18 +1368,17 @@ class ClipsView(_TrimView):
                 """What would be used changed."""
                 clips = self.clips()
                 heard = [clip for clip in clips if not clip.is_fade]
-                fade_in, overlaps, fade_out = rwav_converter.fade_plan(
+                fade_in, joins, fade_out = rwav_converter.fade_plan(
                         [(clip.fade_out / clip.rate, clip.fade_in / clip.rate) if clip.is_fade else clip.seconds
                          for clip in clips])
                 # When each sound among them is heard, for the seek bar to show.
                 spans = []
                 starts = 0.0
                 for index, clip in enumerate(heard):
-                        last = index == len(heard) - 1
+                        overlap, falling, _rising = (0, fade_out, 0) if index == len(heard) - 1 else joins[index]
                         if clip.is_sound:
-                                spans.append((starts, starts + clip.seconds, overlaps[index - 1] if index else fade_in,
-                                              fade_out if last else overlaps[index]))
-                        starts += clip.seconds - (0 if last else overlaps[index])       # clips that fade into each other overlap
+                                spans.append((starts, starts + clip.seconds, joins[index - 1][2] if index else fade_in, falling))
+                        starts += clip.seconds - overlap        # clips that fade into each other overlap
                 self.seek_slider.set_clip_spans(spans)
                 self._preview_changed(starts)
                 for widget in (self.play_btn, self.seek_slider, self.use_btn):
