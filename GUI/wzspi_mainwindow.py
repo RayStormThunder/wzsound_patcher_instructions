@@ -16,7 +16,7 @@ import yaml
 import shutil
 import subprocess
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout, QToolTip
 from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag
 from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPoint, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker, QMimeData
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
@@ -68,6 +68,8 @@ except ImportError:
 
 # Widget property naming the widget's entry in hover_text.py.
 HOVER_KEY = "hover_key"
+# The property of a row of the project's sounds that names its sound (the WAV's file name).
+SOUND_FILE_KEY = "sound_file"
 
 # Settings stored in ProgramData/settings.json.
 SETTINGS_DEFAULTS = {
@@ -1994,6 +1996,10 @@ class WZSPI_MainWindow(QMainWindow):
                         if event.key() in (Qt.Key_Up, Qt.Key_Down):
                                 self._step_sound_row(source, 1 if event.key() == Qt.Key_Down else -1)
                         return True
+                elif kind == QEvent.ToolTip and source.property(SOUND_FILE_KEY):
+                        # Asked for when it is shown: what a sound is made of changes.
+                        QToolTip.showText(event.globalPos(), self._replacement_tip(source.property(SOUND_FILE_KEY)), source)
+                        return True
                 elif kind == QEvent.Enter:
                         key = source.property(HOVER_KEY)
                         description = self.hover_descriptions.get(key)
@@ -3238,7 +3244,7 @@ class WZSPI_MainWindow(QMainWindow):
                 has_mod = os.path.isfile(mod_path)
                 btn = QPushButton(row["compact_name"])
                 self.hook_hover(btn, "sound_row_button")
-                btn.setToolTip(row["display_name"])
+                btn.setProperty(SOUND_FILE_KEY, filename)       # for what it tells when hovered (see ``eventFilter``)
                 btn.setCheckable(True)
                 btn.setIcon(self._status_icon(has_mod))
                 btn.setStyleSheet("QPushButton { text-align: left; padding: 3px 6px; }")
@@ -3250,6 +3256,26 @@ class WZSPI_MainWindow(QMainWindow):
                         "keys": self._manifest[filename],
                 })
                 return btn
+
+        def _replacement_tip(self, filename):
+                """What a sound of the project tells when it is hovered: the sounds of the
+                sound bank it was replaced with, in the order they play."""
+                meta = self._row_meta.get(filename)
+                if meta is None or not os.path.isfile(meta["mod_path"]):
+                        return "Sound not replaced"
+                recipe = wp.load_sound_bank_recipes(self._project_dir()).get(filename)
+                if not recipe:
+                        return "Replaced with a sound that is not from the Sound Bank"
+                used = []
+                for clip in recipe["clips"]:
+                        if "sound" in clip:
+                                used.append(clip["sound"])
+                        else:
+                                try:
+                                        used.append(f"Silence ({float(clip['silence']):.2f}s)")
+                                except (TypeError, ValueError):
+                                        used.append("Silence")
+                return "Replaced with:\n" + "\n".join(used)
 
         def _set_group_header(self, record):
                 arrow = "\u25BC" if record["header"].isChecked() else "\u25B6"

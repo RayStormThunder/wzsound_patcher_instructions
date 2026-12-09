@@ -332,7 +332,8 @@ def get_hover_descriptions() -> dict[str, str]:
                         This is one of the sound effects you can modify. These are requested by the Instructions you
                         included in this project. The Red/Green dot on the left tells you whether it has been modified yet.
                         Red means not modified and Green means modified. Each one is named with its Index number and
-                        position in the index, along with its name if it has one.
+                        position in the index, along with its name if it has one. Keep the mouse still over one to see
+                        which sound effects of the Sound Bank it was replaced with.
                 </div>
         """,
 

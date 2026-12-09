@@ -932,23 +932,6 @@ def add_to_sound_bank(project_dir, paths):
     return added, errors
 
 
-def sound_display_name(version, keys) -> str:
-    """Human label for a row, built from the representative stable key."""
-    if not keys:
-        return "Unknown"
-    key = keys[0]
-    if key.get("kind") == "demo":
-        base = f"{key.get('demo_name')}  /  rwsd {key.get('rank')}  /  audio {key.get('rwav_audio_number')}"
-    else:
-        base = f"Index {key.get('wzprogram_index')}  /  audio {key.get('rwav_audio_number')}"
-    name = None
-    for _sid, entry in wd.resolve_key_ids(version, key):
-        if entry.get("sound_name"):
-            name = entry["sound_name"]
-            break
-    return f"{base}  —  {name}" if name else base
-
-
 def sound_compact_name(version, keys) -> str:
     """Short label: ``Index 0: 0 - NAME`` (or demo variant)."""
     if not keys:
@@ -973,7 +956,6 @@ def rows(manifest, version):
         keys = manifest[filename]
         result.append({
             "filename": filename,
-            "display_name": sound_display_name(version, keys),
             "compact_name": sound_compact_name(version, keys),
         })
     return result

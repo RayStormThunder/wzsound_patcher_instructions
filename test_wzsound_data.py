@@ -1375,6 +1375,7 @@ def test_clips_are_joined_into_one_replacement():
             window.panel_test.click()
             replacement = os.path.join(project, wp.MODIFIED_DIR, target)
             clip_marks = lambda: {os.path.basename(row.path): row.clip_text() for row in window._bank_rows}
+            assert window._replacement_tip(target) == "Sound not replaced"
 
             # Add Clip adds the sound that is picked; on a sound that is a clip it removes it.
             for path in (a, b, c):
@@ -1490,6 +1491,8 @@ def test_clips_are_joined_into_one_replacement():
             assert wp.sound_bank_recipe(project, target) == ([
                 {"path": c, "start": 400, "length": 1600, "total": 2400}, {"silence": 0.25},
                 {"path": a, "start": 0, "length": 800, "total": 800}], echo_only)
+            # Hovered, the sound tells what it was replaced with.
+            assert window._replacement_tip(target) == "Replaced with:\nc.wav\nSilence (0.25s)\na.wav"
 
             # The sound bank opened on that sound again: its clips are back, kept as they
             # were and with the effects.  Replace adds the sound that is picked to them.
@@ -1572,6 +1575,7 @@ def test_clips_are_joined_into_one_replacement():
 
             # A sound that was not made on the sound bank has nothing to bring back.
             wp.set_sound_bank_use(project, target)
+            assert window._replacement_tip(target) == "Replaced with a sound that is not from the Sound Bank"
             window.panel_test.click()
             assert window._bank_clips == [] and not window.panel_replace.isEnabled()
             window.panel_test.click()       # Back
@@ -1688,6 +1692,12 @@ def test_clips_are_joined_into_one_replacement():
                 used = f.read()
             assert samples(used) == (8000, 1, [2] * 1600 + [1] * 800)
             assert window.panel_test.text() == "Replace"
+            # The row of the sound shows that as its tooltip, made up when it is asked for.
+            from PySide6.QtGui import QHelpEvent
+            row = window._row_buttons[target][0]
+            app.sendEvent(row, QHelpEvent(QEvent.ToolTip, QPoint(5, 5), row.mapToGlobal(QPoint(5, 5))))
+            assert gui.QToolTip.text() == "Replaced with:\nb.wav\na.wav" and not row.toolTip()
+            gui.QToolTip.hideText()
 
             # Opened again, the sound bank has those clips back and the sound that is picked
             # joins them.  Escape cancels, as Cancel does.
