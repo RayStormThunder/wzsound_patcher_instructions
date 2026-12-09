@@ -483,15 +483,31 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Trim Bar<br></div>
                 <div>
                         This UI element shows two things. There is a gray bar which is the base uploaded audio file. There
-                        is then a purple bar on top which you can shorten by dragging either of its ends, and then move
+                        is then a colored bar on top which you can shorten by dragging either of its ends, and then move
                         across the gray bar by dragging its middle, to select the portion of the audio you want to use.
-                        When a Silence is selected in the List of Clips, the purple bar is how long that silence is:
-                        drag its end to make it longer or shorter, up to five seconds.<br><br>
-                        When a Fade is selected, the gray bar is the clip it fades (the shorter one for a Fade Between
-                        two clips) and the purple part is how much of that clip fades. Its shape shows what happens to
-                        the volume: rising for a Fade In, falling for a Fade Out, and one falling while the other rises
-                        for a Fade Between. Drag its end to make the fade longer or shorter. A Fade Out sits at the end
-                        of the bar, where it happens, so there you drag its start.
+                        The color is the one the clip has in the Seek Slider: purple for the first clip, yellow for the
+                        second, purple again for the third, and so on.<br><br>
+                        When a Silence is selected in the List of Clips, the bar is gray and shows how long that silence
+                        is: drag its end to make it longer or shorter, up to five seconds.
+                </div>
+        """,
+
+        "trim_fade_bar": """
+                <div style='font-size:14pt;'>Fade Bar<br></div>
+                <div>
+                        Shows the Fade that is selected in the List of Clips, and lets you set it. The bar is the clip
+                        before the Fade followed by the clip after it, each in its own color and as long as it is. The
+                        white line is where the two clips meet.<br><br>
+                        Between the two grips the clips fade into each other: the first clip gets quieter while the
+                        second gets louder, both at the same time, which the slope from one grip to the other shows.
+                        Drag the grip on the left to set where the fade begins and the grip on the right to set where
+                        it ends. Neither can be dragged past the line.<br><br>
+                        For as long as the fade is, the two clips are heard together: the second clip starts that
+                        long before the first one ends, so the sound gets shorter by the length of the fade. That is
+                        also why the fade can not be longer than the shorter of the two clips.<br><br>
+                        A Fade In, at the top of the list, shows only the clip after it: it gets louder up to the grip.
+                        A Fade Out, at the bottom of the list, shows only the clip before it: it gets quieter from the
+                        grip on. Those two do not change how long the sound is.
                 </div>
         """,
 
@@ -500,8 +516,9 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         Allows you to move to where in the sound effect you want to listen, along with telling you how long
                         the sound effect is. Its colours show which clip you hear when: the first clip is purple, the
-                        second yellow, the third purple again, and so on. Where two clips fade into each other the
-                        colours blend, and a Silence or the end of an Echo has no colour.
+                        second yellow, the third purple again, and so on. Where a clip fades its colour fades too, so
+                        where two clips fade into each other you see one colour turn into the other. A Silence or the
+                        end of an Echo has no colour.
                 </div>
         """,
 
@@ -568,13 +585,14 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         Adds a Fade to the list, right after the selected clip. A Fade is not a sound: it tells the
                         clips next to it how to fade, and the list names it by what it does where it is.<br><br>
-                        <b>Fade Between</b> two clips: the first gets quieter while the second gets louder, and they
-                        overlap for as long as the Fade is, so the replacement gets that much shorter.<br>
+                        <b>Fade Between</b> two clips: the clip before it gets quieter while the clip after it gets
+                        louder, both at the same time. For that long the two are heard together, so the sound gets
+                        shorter by the length of the fade.<br>
                         <b>Fade In</b>, at the top of the list: the first clip starts silent and gets louder.<br>
                         <b>Fade Out</b>, at the bottom of the list: the last clip gets quieter until it is silent.<br><br>
-                        Move it with Move Up and Move Down or by dragging it. Click the Fade in the list and drag the
-                        end of the purple part of the Trim Bar to change how long it is. A Fade is never longer than
-                        the clip it fades. Without a Fade between them, one clip simply follows the other.
+                        Move it with Move Up and Move Down or by dragging it. Click the Fade in the list to see it in
+                        the Fade Bar, and drag the grips there to change where it begins and ends. Without a Fade
+                        between them, one clip simply follows the other.
                 </div>
         """,
 

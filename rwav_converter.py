@@ -1078,28 +1078,32 @@ SILENCE_SAMPLE_RATE = 32000
 def fade_plan(entries):
     """What the fades among sounds that play one after another come to.
 
-    ``entries`` is ``[(length, is a fade)]`` in the order they are in, all
-    lengths in one unit.  A fade before the first sound is how long that one
-    fades in, a fade after the last sound how long that one fades out, and a
-    fade between two sounds how much they overlap, the first fading out while
-    the second fades in.  Fades next to each other count as one, as long as
-    they are together.
+    ``entries`` holds, in their order, the length of each sound and, for each
+    fade, a pair ``(before, after)``: how far it reaches into the sound ahead
+    of it and into the sound after it (all in one unit).  Between two sounds
+    the two together are for how long those overlap, the first fading out
+    while the second fades in.  Ahead of the first sound only ``after``
+    counts: for that long it fades in; after the last sound only ``before``:
+    for that long it fades out.  Fades next to each other add up.
 
     Returns ``(fade in, [the overlap of each sound and the next], fade out)``.
-    None is longer than a sound it fades: such a fade takes all of that sound.
+    None is longer than a sound it fades.
     """
-    lengths = [length for length, is_fade in entries if not is_fade]
+    lengths = [entry for entry in entries if not isinstance(entry, tuple)]
     if not lengths:
         return 0, [], 0
-    fades = [0] * (len(lengths) + 1)        # ahead of each sound, and after the last one
+    before = [0] * (len(lengths) + 1)       # of the fades ahead of each sound, and after the last one
+    after = [0] * (len(lengths) + 1)
     sounds = 0
-    for length, is_fade in entries:
-        if is_fade:
-            fades[sounds] += max(0, length)
+    for entry in entries:
+        if isinstance(entry, tuple):
+            before[sounds] += max(0, entry[0])
+            after[sounds] += max(0, entry[1])
         else:
             sounds += 1
-    overlaps = [min(fade, before, after) for fade, before, after in zip(fades[1:-1], lengths, lengths[1:])]
-    return min(fades[0], lengths[0]), overlaps, min(fades[-1], lengths[-1])
+    overlaps = [min(before[index] + after[index], lengths[index - 1], lengths[index])
+                for index in range(1, len(lengths))]
+    return min(after[0], lengths[0]), overlaps, min(before[-1], lengths[-1])
 
 
 def _crossfaded(pieces, fade_in, overlaps, fade_out):
@@ -1148,15 +1152,19 @@ def join_wav_bytes(parts) -> bytes:
     anything: a part with a lower rate is resampled and one with fewer
     channels has its last channel repeated.
 
-    A part whose WAV is ``FADE`` is no sound: it makes the sounds on either
-    side of it fade for ``length`` seconds (see ``fade_plan``).  Two sounds
-    with a fade between them overlap by that long, which makes the result that
-    much shorter.
+    A part ``(FADE, before, after)`` is no sound: it makes the sounds on
+    either side of it fade, reaching that many seconds into the one ahead of
+    it and into the one after it (see ``fade_plan``).  Two sounds with a fade
+    between them overlap for as long as it reaches both ways together, which
+    makes the result that much shorter.
     """
-    sounds = []     # (sample rate, the samples of each channel); (None, seconds) for silence; (FADE, seconds)
+    sounds = []     # (sample rate, the samples of each channel); (None, seconds) for silence; (FADE, (before, after))
     for wav_bytes, start, length in parts:
-        if wav_bytes is None or wav_bytes is FADE:
-            sounds.append((wav_bytes, max(0.0, float(length))))
+        if wav_bytes is FADE:
+            sounds.append((FADE, (max(0.0, float(start)), max(0.0, float(length)))))
+            continue
+        if wav_bytes is None:
+            sounds.append((None, max(0.0, float(length))))
             continue
         sample_rate, num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
         start = max(0, min(start, num_samples))
@@ -1173,14 +1181,14 @@ def join_wav_bytes(parts) -> bytes:
     entries = []    # for ``fade_plan``, in samples
     for sample_rate, channels in sounds:
         if sample_rate is FADE:
-            entries.append((channels * rate, True))
+            entries.append((channels[0] * rate, channels[1] * rate))
             continue
         if sample_rate is None:
             pieces.append([[0] * int(round(channels * rate))] * count)
         else:
             pieces.append([_resampled(channels[min(index, len(channels) - 1)], sample_rate, rate)
                            for index in range(count)])
-        entries.append((len(pieces[-1][0]), False))
+        entries.append(len(pieces[-1][0]))
     fade_in, overlaps, fade_out = fade_plan(entries)
     # Whole samples, rounded down (a hair is added for seconds that are not exact).
     whole = lambda samples: int(samples + 1e-6)

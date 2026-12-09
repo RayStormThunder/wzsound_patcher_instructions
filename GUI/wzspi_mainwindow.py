@@ -420,16 +420,32 @@ class SettingsDialog(QDialog):
                 self.check_reduce_hd.blockSignals(False)
 
 
-class CropBar(QWidget):
-        """The whole sound as a grey bar, with the part of it that is kept in purple.
+# The colours of the clips that a replacement is put together from, in turn:
+# of the first sound, of the second, of the third (the first again) and so on.
+# The seek bar shows them while they play and the bars that trim them have them.
+CLIP_COLOURS = ((137, 80, 186), (232, 190, 64))
+# A silence among them has no colour.
+SILENCE_COLOUR = (150, 150, 150)
 
-        The purple part is cut shorter by dragging either of its ends, where a
-        grip is drawn, and moved along the sound by dragging its middle.  When
-        one of its ends is ``fixed`` ("start" or "end") only the other end is
-        dragged: that is how the length of a silence or of a fade is set.  A
-        fade is drawn as what it does to the loudness: rising for a fade in
-        (``fade`` is "in"), falling for a fade out ("out"), and one falling
-        while the next rises for a fade between two clips ("between").
+
+def paint_grip(painter, x, height, colour, held):
+        """Paint a grip to take hold of, ``CropBar.GRIP`` wide from ``x``, on a bar
+        that is ``height`` high and of ``colour``."""
+        painter.setBrush(QColor(255, 255, 255) if held else colour.lighter(165))
+        painter.drawRoundedRect(QRectF(x, 2, CropBar.GRIP, height - 4), 5, 5)
+        painter.setBrush(colour.darker(170))
+        for groove in (-2.5, 1.0):
+                painter.drawRect(QRectF(x + CropBar.GRIP / 2 + groove, height / 2 - 7, 1.5, 14))
+
+
+class CropBar(QWidget):
+        """The whole sound as a grey bar, with the part of it that is kept in the
+        colour of the clip.
+
+        The kept part is cut shorter by dragging either of its ends, where a
+        grip is drawn, and moved along the sound by dragging its middle.  With
+        ``fixed_start`` it always starts where the bar does and only its end is
+        dragged: that is how the length of a silence is set.
         """
 
         selectionChanged = Signal(int, int)     # where the kept part starts and how long it is, in samples
@@ -441,19 +457,19 @@ class CropBar(QWidget):
                 self.total = max(1, total_samples)
                 self.start = 0
                 self.length = self.total
-                self.fixed = None
-                self.fade = None
+                self.fixed_start = False
+                self.colour = CLIP_COLOURS[0]
                 self._drag = None       # what the mouse holds: "left", "right" (an end) or "move"
                 self._drag_dx = 0.0     # from what it holds to the mouse, in pixels
                 self._hover = None      # what the mouse is over, in the same words
                 self.setMinimumHeight(44)
                 self.setMouseTracking(True)
 
-        def set_total(self, total_samples, fixed=None, fade=None):
+        def set_total(self, total_samples, fixed_start=False, colour=CLIP_COLOURS[0]):
                 """Show another sound; follow with ``set_selection``."""
                 self.total = max(1, total_samples)
-                self.fixed = fixed
-                self.fade = fade
+                self.fixed_start = fixed_start
+                self.colour = colour
 
         def set_selection(self, start, length):
                 self.start = start
@@ -471,17 +487,17 @@ class CropBar(QWidget):
                 or "right"), the part itself ("move") or nothing (``None``)."""
                 left, right = self._edges()
                 grip = self._grip(left, right)
-                if self.fixed != "start" and left - self.REACH <= x <= left + grip:
+                if not self.fixed_start and left - self.REACH <= x <= left + grip:
                         return "left"
-                if self.fixed != "end" and right - grip <= x <= right + self.REACH:
+                if right - grip <= x <= right + self.REACH:
                         return "right"
-                if not self.fixed and left < x < right:
+                if not self.fixed_start and left < x < right:
                         return "move"
                 return None
 
         def _grip(self, left, right):
                 """How wide the grip at an end of the kept part is, in pixels."""
-                return min(self.GRIP, (right - left) / (1 if self.fixed else 3))
+                return min(self.GRIP, (right - left) / (1 if self.fixed_start else 3))
 
         def _point_out(self, part):
                 """Show, by the cursor and the colour, what the mouse is over or holds."""
@@ -506,41 +522,18 @@ class CropBar(QWidget):
                 # The part of it that is kept.
                 left, right = self._edges()
                 held = self._drag or self._hover
-                kept = QColor(137, 80, 186) if usable else QColor(88, 76, 100)
-                part = QRectF(left, 2, right - left, height - 4)
-                if self.fade:
-                        # The loudness over the time of the fade, on a dark ground.
-                        painter.setBrush(kept.darker(230))
-                        painter.drawRoundedRect(part, 5, 5)
-                        rounded = QPainterPath()
-                        rounded.addRoundedRect(part, 5, 5)
-                        painter.setClipPath(rounded)
-                        falling = QPolygonF([part.topLeft(), part.bottomRight(), part.bottomLeft()])
-                        rising = QPolygonF([part.bottomLeft(), part.topRight(), part.bottomRight()])
-                        if self.fade != "in":
-                                painter.setBrush(kept)
-                                painter.drawPolygon(falling)
-                        if self.fade != "out":
-                                light = kept.lighter(140)
-                                light.setAlpha(255 if self.fade == "in" else 190)
-                                painter.setBrush(light if self.fade == "between" else kept)
-                                painter.drawPolygon(rising)
-                        painter.setClipping(False)
-                else:
-                        painter.setBrush(kept.lighter(115) if held == "move" else kept)
-                        painter.drawRoundedRect(part, 5, 5)
+                kept = QColor(*self.colour) if usable else QColor(88, 84, 92)
+                painter.setBrush(kept.lighter(115) if held == "move" else kept)
+                painter.drawRoundedRect(QRectF(left, 2, right - left, height - 4), 5, 5)
                 # Its ends: a grip each, to take hold of.
                 grip = self._grip(left, right)
                 if usable and grip >= 2:
-                        for part, x in (("left", left), ("right", right - grip)):
-                                if self.fixed == {"left": "start", "right": "end"}[part]:
-                                        continue
-                                painter.setBrush(QColor(255, 255, 255) if held == part else QColor(214, 192, 238))
-                                painter.drawRoundedRect(QRectF(x, 2, grip, height - 4), 5, 5)
+                        for part, x in (("left", left), ("right", right - grip))[self.fixed_start:]:
                                 if grip >= 8:
-                                        painter.setBrush(QColor(96, 56, 132))
-                                        for groove in (-2.5, 1.0):
-                                                painter.drawRect(QRectF(x + grip / 2 + groove, height / 2 - 7, 1.5, 14))
+                                        paint_grip(painter, x, height, kept, held == part)
+                                else:
+                                        painter.setBrush(QColor(255, 255, 255) if held == part else kept.lighter(165))
+                                        painter.drawRoundedRect(QRectF(x, 2, grip, height - 4), 5, 5)
                 painter.end()
 
         def mousePressEvent(self, event):
@@ -585,6 +578,163 @@ class CropBar(QWidget):
                         self._point_out(None)
 
 
+class FadeBar(QWidget):
+        """What a fade does, to see and to set.
+
+        The bar is the clip ahead of the fade followed by the clip after it,
+        each as long as it is and in its colour.  A line marks where the two
+        meet.  On each side of the line is a grip: between the two grips the
+        clips fade into each other, the first getting quieter while the second
+        gets louder, which is drawn as one slope from the first grip to the
+        second.  (For that long they are heard together, the end of the first
+        over the start of the second: they overlap.)  Neither grip is dragged
+        past the line, and the two are no further apart than the shorter clip
+        is long.
+
+        A fade that has no clip ahead of it shows the clip after it only, which
+        fades in up to its grip; one that has no clip after it shows the clip
+        ahead of it, which fades out from its grip.
+        """
+
+        fadesChanged = Signal(int, int)         # how far the fade reaches into the first clip and into the second
+        REACH = 5       # how far outside a grip it can still be taken hold of, in pixels
+
+        def __init__(self, parent=None):
+                super().__init__(parent)
+                self.before = self.after = 0            # how long the two clips are (0: there is no such clip)
+                self.fade_out = self.fade_in = 0        # how far the fade reaches into each, in the unit of those
+                self.colours = (SILENCE_COLOUR, SILENCE_COLOUR)
+                self._drag = None       # the grip the mouse holds: "out" or "in"
+                self._drag_dx = 0.0     # from where that grip points to the mouse, in pixels
+                self._hover = None      # the grip the mouse is over
+                self.setMinimumHeight(44)
+                self.setMouseTracking(True)
+
+        def set_fade(self, before, after, fade_out, fade_in, colours):
+                """Show a fade: between clips ``before`` and ``after`` long and of
+                ``colours``, reaching ``fade_out`` into the first and ``fade_in``
+                into the second."""
+                self.before, self.after = max(0, before), max(0, after)
+                self.fade_out, self.fade_in = min(max(0, fade_out), self.before), min(max(0, fade_in), self.after)
+                self.colours = colours
+                self.update()
+
+        def _longest(self):
+                """How far apart the grips can be: clips that fade into each other
+                overlap for that long, and neither can overlap by more than itself."""
+                return min(self.before, self.after) if self.before and self.after else max(self.before, self.after)
+
+        def _places(self):
+                """In pixels: where the clips meet, where the fade begins and where it ends."""
+                scale = self.width() / max(1, self.before + self.after)
+                meet = self.before * scale
+                return meet, meet - self.fade_out * scale, meet + self.fade_in * scale
+
+        def _grips(self):
+                """Where each grip is drawn: ``{"out" or "in": its left edge}``.  A grip
+                lies outside the fade, so the two never cover each other."""
+                _meet, fades_from, faded_at = self._places()
+                grips = {}
+                if self.before:
+                        grips["out"] = max(0.0, fades_from - CropBar.GRIP)
+                if self.after:
+                        grips["in"] = min(self.width() - CropBar.GRIP, faded_at)
+                return grips
+
+        def _part_at(self, x):
+                """The grip a press at ``x`` takes hold of: "out", "in" or ``None``."""
+                meet = self._places()[0]
+                near = [part for part, left in self._grips().items()
+                        if left - self.REACH <= x <= left + CropBar.GRIP + self.REACH]
+                if len(near) == 2:
+                        return "out" if x < meet else "in"      # the side of the line it is on tells
+                return near[0] if near else None
+
+        def _point_out(self, part):
+                self._hover = part
+                if part:
+                        self.setCursor(Qt.SizeHorCursor)
+                else:
+                        self.unsetCursor()
+                self.update()
+
+        def paintEvent(self, event):
+                painter = QPainter(self)
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                width, height = self.width(), self.height()
+                top, bottom = 2.0, height - 2.0
+                usable = self.isEnabled()
+                colours = [QColor(*colour) if usable else QColor(88, 84, 92) for colour in self.colours]
+                meet, fades_from, faded_at = self._places()
+
+                # How loud each clip is over the time of the two, on a dark ground.
+                ground = QPainterPath()
+                ground.addRoundedRect(QRectF(0, top, width, bottom - top), 5, 5)
+                painter.setBrush(QColor(52, 52, 52))
+                painter.drawPath(ground)
+                painter.setClipPath(ground)
+                # Between the grips one slope: the clip ahead above it, getting less, and
+                # the clip after under it, getting more.  A clip alone fades to or from nothing.
+                if self.before:
+                        slope = ([QPointF(faded_at, top), QPointF(fades_from, bottom)] if self.after
+                                 else [QPointF(fades_from, top), QPointF(width, bottom)])
+                        painter.setBrush(colours[0])
+                        painter.drawPolygon(QPolygonF([QPointF(0, top), *slope, QPointF(0, bottom)]))
+                if self.after:
+                        painter.setBrush(colours[1])
+                        painter.drawPolygon(QPolygonF([QPointF(fades_from, bottom), QPointF(faded_at, top),
+                                                       QPointF(width, top), QPointF(width, bottom)]))
+                painter.setClipping(False)
+                if self.before and self.after:
+                        # Where the two clips meet.
+                        painter.setBrush(QColor(255, 255, 255))
+                        painter.drawRect(QRectF(meet - 1, 0, 2, height))
+                if usable:
+                        held = self._drag or self._hover
+                        for part, left in self._grips().items():
+                                paint_grip(painter, left, height, colours[part == "in"], held == part)
+                painter.end()
+
+        def mousePressEvent(self, event):
+                x = event.position().x()
+                part = self._part_at(x)
+                if event.button() != Qt.LeftButton or part is None:
+                        return
+                _meet, fades_from, faded_at = self._places()
+                self._drag = part
+                self._drag_dx = x - (fades_from if part == "out" else faded_at)
+                self._point_out(part)
+
+        def mouseMoveEvent(self, event):
+                x = event.position().x()
+                if self._drag is None:
+                        part = self._part_at(x)
+                        if part != self._hover:
+                                self._point_out(part)
+                        return
+                scale = max(1, self.before + self.after) / max(1, self.width())
+                away = (x - self._drag_dx - self._places()[0]) * scale      # from where the clips meet
+                fade_out, fade_in = self.fade_out, self.fade_in
+                if self._drag == "out":
+                        fade_out = max(0, min(int(round(-away)), self.before, self._longest() - fade_in))
+                else:
+                        fade_in = max(0, min(int(round(away)), self.after, self._longest() - fade_out))
+                if (fade_out, fade_in) != (self.fade_out, self.fade_in):
+                        self.fade_out, self.fade_in = fade_out, fade_in
+                        self.update()
+                        self.fadesChanged.emit(fade_out, fade_in)
+
+        def mouseReleaseEvent(self, event):
+                if self._drag is not None:
+                        self._drag = None
+                        self._point_out(self._part_at(event.position().x()))
+
+        def leaveEvent(self, event):
+                if self._drag is None and self._hover is not None:
+                        self._point_out(None)
+
+
 def playback_icon(button, playing):
         """The play triangle, or the two pause bars, drawn alike in ``button``'s text colour."""
         button.ensurePolished()
@@ -607,11 +757,10 @@ def playback_icon(button, playing):
 
 class ClipSeekBar(QSlider):
         """The seek bar of the player that plays clips put together.  Its groove
-        shows which clip is heard when: the first one in purple, the next one in
-        yellow, and so on in turn.  Where a clip fades its colour does, so two
-        clips that fade into each other blend; a silence has no colour."""
+        shows which clip is heard when, by their colours (``CLIP_COLOURS``): the
+        first one in purple, the next one in yellow, and so on in turn.  Where a
+        clip fades its colour does; a silence has no colour."""
 
-        COLOURS = ((137, 80, 186), (232, 190, 64))
         THICKNESS = 6
 
         def __init__(self, parent=None):
@@ -656,7 +805,7 @@ class ClipSeekBar(QSlider):
                                 x1 = left + end / self.seconds * span
                                 shown = QRectF(track.left() if start <= 0 else x0, top, 0, self.THICKNESS)
                                 shown.setRight(track.right() if end >= self.seconds else x1)
-                                colour = QColor(*self.COLOURS[number % len(self.COLOURS)])
+                                colour = QColor(*CLIP_COLOURS[number % len(CLIP_COLOURS)])
                                 clear = QColor(colour)
                                 clear.setAlpha(0)
                                 rise = min(1.0, fade_in / (end - start))
@@ -801,6 +950,10 @@ class _TrimView(QWidget):
                 box.addLayout(names)
                 self.bar = CropBar(1, panel)
                 box.addWidget(self.bar)
+                # In its place while a fade is clicked.
+                self.fade_bar = FadeBar(panel)
+                self.fade_bar.hide()
+                box.addWidget(self.fade_bar)
                 box.addLayout(self._player_row())
 
                 ending = QHBoxLayout()
@@ -813,6 +966,7 @@ class _TrimView(QWidget):
                 for label in (heading, self.trim_label):
                         label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 self._hook_hover(self.bar, "trim_bar")
+                self._hook_hover(self.fade_bar, "trim_fade_bar")
                 self._hook_hover(self.seek_slider, "trim_seek_slider")
 
         def _show_kept(self, name, length, total, rate):
@@ -968,18 +1122,21 @@ class _TrimView(QWidget):
 class Clip:
         """An entry of the list a replacement is put together from: a sound of the
         sound bank (the file, and the part of it to use, in samples), a silence
-        or a fade.  The last two have no file (``path`` is ``None``) and their
-        length is in milliseconds.  A fade is no sound: it tells how the sounds
-        next to it fade (see ``rwav_converter.fade_plan``)."""
+        or a fade.  The last two have no file (``path`` is ``None``) and are
+        measured in milliseconds.  A fade is no sound: it tells how far it reaches
+        into the clip ahead of it (``fade_out``) and into the clip after it
+        (``fade_in``).  Between two clips they fade into each other for the two
+        together (see ``rwav_converter.fade_plan``)."""
 
         TIMED_RATE = 1000           # a silence and a fade are measured in milliseconds
         SILENCE_LONGEST = 5000
         SILENCE_LENGTH = 500        # to begin with
-        FADE_LENGTH = 250
+        FADE_LENGTH = 125           # into each of the clips on its sides
 
         def __init__(self, path, kept=None):
                 self.path = path
                 self.is_fade = False
+                self.fade_out = self.fade_in = 0
                 self.wav = None         # the sound as a 16-bit WAV, once it was read
                 self.rate = 1
                 self.total = 1
@@ -988,23 +1145,22 @@ class Clip:
                 self._kept = kept       # ``(start, length, total)`` to go back to once it is read
 
         @classmethod
-        def _timed(cls, seconds, longest):
+        def of_silence(cls, seconds=SILENCE_LENGTH / TIMED_RATE):
+                """A silence: of the length silences have to begin with, unless told."""
                 clip = cls(None)
-                clip.rate, clip.total = cls.TIMED_RATE, longest
-                clip.length = max(1, min(int(round(float(seconds) * cls.TIMED_RATE)), longest))
+                clip.rate, clip.total = cls.TIMED_RATE, cls.SILENCE_LONGEST
+                clip.length = max(1, min(int(round(float(seconds) * cls.TIMED_RATE)), clip.total))
                 return clip
 
         @classmethod
-        def of_silence(cls, seconds=SILENCE_LENGTH / TIMED_RATE):
-                """A silence: of the length silences have to begin with, unless told."""
-                return cls._timed(seconds, cls.SILENCE_LONGEST)
-
-        @classmethod
-        def of_fade(cls, seconds=FADE_LENGTH / TIMED_RATE):
-                """A fade: of the length fades have to begin with, unless told.  It can be
-                as long as the clips it fades are (see ``ClipsView._fade_limit``)."""
-                clip = cls._timed(seconds, sys.maxsize)
+        def of_fade(cls, fade_out=FADE_LENGTH / TIMED_RATE, fade_in=FADE_LENGTH / TIMED_RATE):
+                """A fade: reaching as far into the clips on its sides as fades do to
+                begin with, unless told (in seconds)."""
+                clip = cls(None)
                 clip.is_fade = True
+                clip.rate = cls.TIMED_RATE
+                clip.fade_out, clip.fade_in = (max(0, int(round(float(seconds) * cls.TIMED_RATE)))
+                                               for seconds in (fade_out, fade_in))
                 return clip
 
         @property
@@ -1028,26 +1184,35 @@ class Clip:
 
         @property
         def seconds(self):
-                return self.length / self.rate
+                """How long it is as it is used; a fade is no sound and has no length of its own."""
+                return 0.0 if self.is_fade else self.length / self.rate
 
         def part(self):
                 """What of it is used, the way ``rwav_converter.join_wav_bytes`` is told."""
                 if self.is_sound:
                         return self.wav, self.start, self.length
-                return (rwav_converter.FADE if self.is_fade else None), 0, self.seconds
+                if self.is_fade:
+                        return rwav_converter.FADE, self.fade_out / self.rate, self.fade_in / self.rate
+                return None, 0, self.seconds
 
         def record(self):
                 """What a replacement keeps of it, to have it again (see ``from_record``
                 and ``wav_project.set_sound_bank_use``)."""
                 if self.is_sound:
                         return {"path": self.path, "start": self.start, "length": self.length, "total": self.total}
-                return {"fade" if self.is_fade else "silence": self.seconds}
+                if self.is_fade:
+                        return {"fade": {"out": self.fade_out / self.rate, "in": self.fade_in / self.rate}}
+                return {"silence": self.seconds}
 
         @classmethod
         def from_record(cls, record):
                 """The entry that ``record`` was kept of."""
                 if "fade" in record:
-                        return cls.of_fade(record["fade"])
+                        fade = record["fade"]
+                        if isinstance(fade, dict):
+                                return cls.of_fade(fade.get("out", 0), fade.get("in", 0))
+                        # Kept while a fade had one length, for which the clips on its sides overlapped.
+                        return cls.of_fade(float(fade) / 2, float(fade) / 2)
                 if "silence" in record:
                         return cls.of_silence(record["silence"])
                 kept = tuple(record.get(name) for name in ("start", "length", "total"))
@@ -1059,11 +1224,12 @@ class ClipsView(_TrimView):
 
         The list holds the clips in the order they play, and the silences and
         fades added between them; the one that is clicked is trimmed with the
-        bar (a silence or a fade is made longer or shorter).  Play plays all of
-        them, in order and as trimmed.  A fade is no sound: at the top of the
-        list the first clip fades in for as long as it is, at the bottom the
-        last clip fades out, and between two clips they overlap for that long,
-        one fading out while the other fades in.
+        bar (a silence is made longer or shorter) or, a fade, set with the bar
+        for fades.  Play plays all of them, in order and as trimmed.  A fade
+        is no sound: between two clips they fade into each other, overlapping
+        for as long as it reaches into the two; at the top of the list the
+        first clip fades in and at the bottom the last one fades out.  The
+        clips have a colour each, in turn, which the bars and the seek bar show.
 
         When the view is not accepted, ``keep_clips`` tells whether the clips
         are to be kept ("Add Clips", which goes back to the sound bank for more)
@@ -1123,6 +1289,7 @@ class ClipsView(_TrimView):
 
                 self.clip_list.currentItemChanged.connect(lambda *_: self._show_clip())
                 self.bar.selectionChanged.connect(self._select)
+                self.fade_bar.fadesChanged.connect(self._set_fades)
                 self.up_btn.clicked.connect(lambda: self._move(-1))
                 self.down_btn.clicked.connect(lambda: self._move(1))
                 self.silence_btn.clicked.connect(lambda: self._add(Clip.of_silence()))
@@ -1158,24 +1325,34 @@ class ClipsView(_TrimView):
                 return "in" if after and not before else "out" if before and not after else "between"
 
         def _faded(self, fade):
-                """The clips the fade ``fade`` of the list fades: ``(the one before it,
+                """The clips the fade ``fade`` of the list fades: ``(the one ahead of it,
                 the one after it)``, each ``None`` when there is no such clip."""
                 clips = self.clips()
                 row = clips.index(fade)
                 return (next((clip for clip in reversed(clips[:row]) if not clip.is_fade), None),
                         next((clip for clip in clips[row + 1:] if not clip.is_fade), None))
 
-        def _fade_limit(self, fade):
-                """How long the fade ``fade`` can be, in its milliseconds: as long as
-                the shorter of the clips it fades.  Longer, it would do no more."""
-                seconds = [clip.seconds for clip in self._faded(fade) if clip is not None]
-                return max(1, int(round(min(seconds) * Clip.TIMED_RATE))) if seconds else Clip.SILENCE_LONGEST
+        def _fades(self, fade):
+                """``(lengths, reach)`` for the fade ``fade``, in its milliseconds: how
+                long the clips on its sides are (0 for one that is not there) and how
+                far it reaches into each.  Between two clips, which overlap for the two
+                together, that is no more than the shorter clip is long."""
+                lengths = [int(round(clip.seconds * Clip.TIMED_RATE)) if clip is not None else 0
+                           for clip in self._faded(fade)]
+                fade_out, fade_in = min(fade.fade_out, lengths[0]), min(fade.fade_in, lengths[1])
+                longest = min(lengths)
+                if longest and fade_out + fade_in > longest:
+                        fade_out = fade_out * longest // (fade_out + fade_in)
+                        fade_in = longest - fade_out
+                return lengths, [fade_out, fade_in]
 
-        def _used_seconds(self, clip):
-                """How long ``clip`` is as it is used: a fade no longer than what it fades."""
-                if clip.is_fade:
-                        return min(clip.length, self._fade_limit(clip)) / clip.rate
-                return clip.seconds
+        def _colour(self, clip):
+                """The colour ``clip`` has in the seek bar and in the bars that trim: its
+                turn among the sounds of the list tells; a silence has none."""
+                if clip is None or not clip.is_sound:
+                        return SILENCE_COLOUR
+                sounds = [other for other in self.clips() if other.is_sound]
+                return CLIP_COLOURS[sounds.index(clip) % len(CLIP_COLOURS)]
 
         def _name(self, clip):
                 """What the list calls ``clip``: a fade by what it does."""
@@ -1183,10 +1360,18 @@ class ClipsView(_TrimView):
                         return clip.name
                 return {"in": "Fade In", "out": "Fade Out", "between": "Fade Between"}[self._fade_kind(clip)]
 
+        def _how_long(self, clip):
+                """How long ``clip`` is, as the list tells it: a fade for how long it fades."""
+                if not clip.is_fade:
+                        return f"{clip.seconds:.2f}s"
+                kind = self._fade_kind(clip)
+                fade_out, fade_in = (fade / clip.rate for fade in self._fades(clip)[1])
+                return f"{fade_in if kind == 'in' else fade_out if kind == 'out' else fade_out + fade_in:.2f}s"
+
         def _list_changed(self):
                 """The clips or their order changed."""
                 for row, clip in enumerate(self.clips()):
-                        self.clip_list.item(row).setText(f"{row + 1}.  {self._name(clip)}   ({self._used_seconds(clip):.2f}s)")
+                        self.clip_list.item(row).setText(f"{row + 1}.  {self._name(clip)}   ({self._how_long(clip)})")
                 self._show_clip()
                 self._changed()
 
@@ -1194,7 +1379,9 @@ class ClipsView(_TrimView):
                 """What would be used changed."""
                 clips = self.clips()
                 heard = [clip for clip in clips if not clip.is_fade]
-                fade_in, overlaps, fade_out = rwav_converter.fade_plan([(clip.seconds, clip.is_fade) for clip in clips])
+                fade_in, overlaps, fade_out = rwav_converter.fade_plan(
+                        [(clip.fade_out / clip.rate, clip.fade_in / clip.rate) if clip.is_fade else clip.seconds
+                         for clip in clips])
                 # When each sound among them is heard, for the seek bar to show.
                 spans = []
                 starts = 0.0
@@ -1210,9 +1397,12 @@ class ClipsView(_TrimView):
                         widget.setEnabled(bool(heard))
 
         def _show_clip(self):
-                """Show the clip that is clicked in the bar."""
+                """Show the clip that is clicked in the bar; a fade in the bar for fades."""
                 clip = self._current()
                 row = self.clip_list.currentRow()
+                is_fade = clip is not None and clip.is_fade
+                self.bar.setVisible(not is_fade)
+                self.fade_bar.setVisible(is_fade)
                 for widget in (self.bar, self.remove_btn):
                         widget.setEnabled(clip is not None)
                 self.up_btn.setEnabled(clip is not None and row > 0)
@@ -1220,34 +1410,36 @@ class ClipsView(_TrimView):
                 if clip is None:
                         self.trim_label.setText("There are no clips left. Add Clips takes you back to add some.")
                         self.kept_label.setText("")
-                        return
-                if clip.is_sound:
-                        self.bar.set_total(clip.total)
+                elif clip.is_sound:
+                        self.bar.set_total(clip.total, colour=self._colour(clip))
                         self.bar.set_selection(clip.start, clip.length)
                         self._show_kept(clip.name, clip.length, clip.total, clip.rate)
-                        return
-                # A silence and a fade have no part to pick: the bar sets how long they are.
-                if clip.is_fade:
-                        # The bar is the clip it fades (the shorter one of two), the part how
-                        # much of that fades: at its end for a fade out, where that happens.
-                        kind, limit = self._fade_kind(clip), self._fade_limit(clip)
-                        length = min(clip.length, limit)
-                        self.bar.set_total(limit, fixed="end" if kind == "out" else "start", fade=kind)
-                        self.bar.set_selection(limit - length if kind == "out" else 0, length)
                 else:
-                        self.bar.set_total(clip.total, fixed="start")
-                        self.bar.set_selection(0, clip.length)
-                self.trim_label.setText(self._name(clip))
-                self.kept_label.setText(f"{self._used_seconds(clip):.2f}s long")
+                        if is_fade:
+                                lengths, fades = self._fades(clip)
+                                self.fade_bar.set_fade(*lengths, *fades, [self._colour(faded) for faded in self._faded(clip)])
+                        else:
+                                # A silence has no part to pick: the bar sets how long it is.
+                                self.bar.set_total(clip.total, fixed_start=True, colour=SILENCE_COLOUR)
+                                self.bar.set_selection(0, clip.length)
+                        self.trim_label.setText(self._name(clip))
+                        self.kept_label.setText(self._how_long(clip) + ("" if is_fade else " long"))
 
         def _select(self, start, length):
                 """Keep ``length`` samples of the clip that is clicked, from ``start``; a
-                silence or a fade is made that long."""
+                silence is made that long."""
                 clip = self._current()
-                if clip is not None:
-                        longest = self._fade_limit(clip) if clip.is_fade else clip.total
-                        clip.length = max(1, min(length, longest))
+                if clip is not None and not clip.is_fade:
+                        clip.length = max(1, min(length, clip.total))
                         clip.start = max(0, min(start, clip.total - clip.length)) if clip.is_sound else 0
+                        self._list_changed()
+
+        def _set_fades(self, fade_out, fade_in):
+                """The fade that is clicked fades the clip ahead of it out for ``fade_out``
+                and the clip after it in for ``fade_in`` (its milliseconds)."""
+                clip = self._current()
+                if clip is not None and clip.is_fade:
+                        clip.fade_out, clip.fade_in = fade_out, fade_in
                         self._list_changed()
 
         def _add(self, clip):
@@ -3603,7 +3795,7 @@ class WZSPI_MainWindow(QMainWindow):
                                 clips, self._bank_clips = self._bank_clips, []
                                 for clip in clips:
                                         if self._bank_clips:
-                                                self._bank_clips.append(Clip.of_fade(seconds))
+                                                self._bank_clips.append(Clip.of_fade(seconds / 2, seconds / 2))
                                         self._bank_clips.append(clip)
 
         def _leave_sound_bank(self):

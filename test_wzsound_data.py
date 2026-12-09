@@ -1332,25 +1332,29 @@ def test_clips_are_joined_into_one_replacement():
             assert values[0] == round(30000 * 32767 / 48000) and values[2000] == 32767
             echoes.append(long)
 
-            # Fading: a fade among the parts is no sound; it tells how the sounds next to it fade.
+            # Fading: a fade among the parts is no sound.  It tells how far it reaches into
+            # the sound ahead of it and into the sound after it.
             up, down = wav([1000] * 8), wav([-3000] * 8)
-            fade = lambda count: (rc.FADE, 0, count / 8000)
+            fade = lambda before, after: (rc.FADE, before / 8000, after / 8000)
             joined = lambda *parts: samples(rc.join_wav_bytes(list(parts)))[2]
-            # Ahead of the first sound that one fades in, after the last sound that one fades out.
-            assert joined(fade(3), (up, 0, 8)) == [250, 500, 750] + [1000] * 5
-            assert joined((up, 0, 8), fade(3)) == [1000] * 5 + [750, 500, 250]
-            # Between two sounds they overlap for that long, one fading out as the other
-            # fades in; without it one follows the other.
-            assert joined((up, 0, 8), fade(3), (down, 0, 8)) == [1000] * 5 + [0, -1000, -2000] + [-3000] * 5
+            # Ahead of the first sound that one fades in, as far as the fade reaches into
+            # it; after the last sound that one fades out.
+            assert joined(fade(9, 3), (up, 0, 8)) == [250, 500, 750] + [1000] * 5
+            assert joined((up, 0, 8), fade(3, 9)) == [1000] * 5 + [750, 500, 250]
+            # Between two sounds they overlap for as long as it reaches both ways together,
+            # one fading out as the other fades in; without a fade one follows the other.
+            assert joined((up, 0, 8), fade(2, 1), (down, 0, 8)) == [1000] * 5 + [0, -1000, -2000] + [-3000] * 5
+            assert joined((up, 0, 8), fade(0, 3), (down, 0, 8)) == joined((up, 0, 8), fade(2, 1), (down, 0, 8))
             assert joined((up, 0, 8), (down, 0, 8)) == [1000] * 8 + [-3000] * 8
-            # Fades next to each other count as one; a silence fades like a sound.
-            assert joined((up, 0, 8), fade(1), fade(2), (down, 0, 8)) == joined((up, 0, 8), fade(3), (down, 0, 8))
-            assert joined((up, 0, 8), fade(3), (None, 0, 4 / 8000), (down, 0, 8)) == (
+            # Fades next to each other add up; a silence fades like a sound.
+            assert joined((up, 0, 8), fade(1, 0), fade(1, 1), (down, 0, 8)) == joined((up, 0, 8), fade(2, 1), (down, 0, 8))
+            assert joined((up, 0, 8), fade(2, 1), (None, 0, 4 / 8000), (down, 0, 8)) == (
                 [1000] * 5 + [750, 500, 250, 0] + [-3000] * 8)
             # A fade longer than a sound takes all of that sound: here it fades in and out at once.
-            assert joined(fade(100), (up, 0, 4), fade(100)) == [160, 240, 240, 160]
-            assert rc.fade_plan([(3, True), (8, False), (3, True), (8, False), (20, True)]) == (3, [3], 8)
-            assert rc.fade_plan([(8, False), (8, False)]) == (0, [0], 0) and rc.fade_plan([(3, True)]) == (0, [], 0)
+            assert joined(fade(0, 100), (up, 0, 4), fade(100, 0)) == [160, 240, 240, 160]
+            assert rc.fade_plan([(9, 3), 8, (2, 1), 8, (20, 5)]) == (3, [3], 8)
+            assert rc.fade_plan([8, (6, 6), 4]) == (0, [4], 0)        # two sounds overlap by no more than the shorter
+            assert rc.fade_plan([8, 8]) == (0, [0], 0) and rc.fade_plan([(3, 3)]) == (0, [], 0)
         finally:
             rc._np = numpy
     assert echoes[0] == echoes[1]
@@ -1415,7 +1419,7 @@ def test_clips_are_joined_into_one_replacement():
                 # Add Silence puts a silence after the clip that is clicked; the bar sets how long it is.
                 view.silence_btn.click()                                  # b, silence, c
                 assert [clip.name for clip in view.clips()] == ["b.wav", "Silence", "c.wav"]
-                assert view.clip_list.currentRow() == 1 and view.bar.fixed == "start"
+                assert view.clip_list.currentRow() == 1 and view.bar.fixed_start
                 assert (view.trim_label.text(), view.kept_label.text()) == ("Silence", "0.50s long")
                 view.bar.selectionChanged.emit(0, 100)                    # a tenth of a second
                 assert view.clip_list.item(1).text() == "2.  Silence   (0.10s)"
@@ -1426,47 +1430,61 @@ def test_clips_are_joined_into_one_replacement():
                 heard = lambda: [tuple(round(value, 3) for value in span) for span in view.seek_slider.clip_spans]
                 assert heard() == [(0, 0.05, 0, 0), (0.15, 0.45, 0, 0)] and round(view.seek_slider.seconds, 3) == 0.45
                 view.clip_list.setCurrentRow(0)
-                assert view.bar.fixed is None                             # a sound again
+                assert not view.bar.fixed_start                           # a sound again
                 # The effects are a slider each, with none of it to begin with.
                 assert vars(view.effects()) == {"muffle": 0, "echo": 0}
                 assert [slider.minimum() for slider in (view.muffle_slider, view.echo_slider)] == [0, 0]
                 assert not view.findChildren(gui.QCheckBox)
-                # Add Fade puts a fade after the clip that is clicked.  It is no sound: between
-                # two clips they overlap for as long as it is, one fading out as the other fades in.
+                # The bar that trims has the colour its clip has in the seek bar: the first
+                # sound purple, the second yellow; a silence has none.
+                assert view.bar.colour == gui.CLIP_COLOURS[0]
+                view.clip_list.setCurrentRow(2)
+                assert view.bar.colour == gui.CLIP_COLOURS[1]
+                view.clip_list.setCurrentRow(1)
+                assert view.bar.colour == gui.SILENCE_COLOUR
+                view.clip_list.setCurrentRow(0)
+                # Add Fade puts a fade after the clip that is clicked.  It is no sound: between two
+                # clips they fade into each other, overlapping for as far as it reaches into both.
                 view.fade_btn.click()                                     # b, fade, silence, c
-                # It is a quarter of a second to begin with, but no longer than the shorter
-                # of the clips it fades: b here, 0.05s.  The bar is that clip.
+                fade = view.fade_bar
+                assert not fade.isHidden() and view.bar.isHidden()        # it has a bar of its own
+                # An eighth of a second into each to begin with, but together no more than the
+                # shorter of the two is long: b here, 0.05s.
                 assert view.clip_list.item(1).text() == "2.  Fade Between   (0.05s)"
-                assert (view.trim_label.text(), view.kept_label.text()) == ("Fade Between", "0.05s long")
-                assert (view.bar.fixed, view.bar.fade, view.bar.total) == ("start", "between", 50)
-                assert view.time_label.text() == "0.00s / 0.40s"
-                view.bar.selectionChanged.emit(0, 20)                     # its length is set as a silence's is
+                assert (view.trim_label.text(), view.kept_label.text()) == ("Fade Between", "0.05s")
+                # Its bar is the two clips side by side, each as long as it is and in its colour.
+                assert (fade.before, fade.after, fade.fade_out, fade.fade_in) == (50, 100, 16, 34)
+                assert list(fade.colours) == [gui.CLIP_COLOURS[0], gui.SILENCE_COLOUR]
+                assert view.time_label.text() == "0.00s / 0.40s"         # shorter by what overlaps
+                fade.fadesChanged.emit(12, 8)                             # as its grips are dragged
+                assert view.clip_list.item(1).text() == "2.  Fade Between   (0.02s)"
                 assert view.time_label.text() == "0.00s / 0.43s"
                 assert heard() == [(0, 0.05, 0, 0.02), (0.13, 0.43, 0, 0)]
-                # At the bottom of the list the last clip fades out: the fade is at the end
-                # of the bar, which is that clip.  At the top the first clip fades in.
+                # At the bottom of the list the last clip fades out, as far as the fade reaches
+                # into it; at the top the first clip fades in.
                 for _ in range(2):
                     view.down_btn.click()                                 # b, silence, c, fade
-                assert view.clip_list.item(3).text() == "4.  Fade Out   (0.02s)" and view.bar.fade == "out"
-                assert (view.bar.fixed, view.bar.start, view.bar.length, view.bar.total) == ("end", 280, 20, 300)
-                assert heard() == [(0, 0.05, 0, 0), (0.15, 0.45, 0, 0.02)]
+                assert view.clip_list.item(3).text() == "4.  Fade Out   (0.01s)"
+                assert (fade.before, fade.after, fade.fade_out, fade.colours[0]) == (300, 0, 12, gui.CLIP_COLOURS[1])
+                assert heard() == [(0, 0.05, 0, 0), (0.15, 0.45, 0, 0.012)]
                 for _ in range(3):
                     view.up_btn.click()                                   # fade, b, silence, c
-                assert view.clip_list.item(0).text() == "1.  Fade In   (0.02s)" and view.bar.fade == "in"
-                assert (view.bar.fixed, view.bar.start, view.bar.length, view.bar.total) == ("start", 0, 20, 50)
+                assert view.clip_list.item(0).text() == "1.  Fade In   (0.01s)"
+                assert (fade.before, fade.after, fade.fade_in, fade.colours[1]) == (0, 50, 8, gui.CLIP_COLOURS[0])
                 assert view.time_label.text() == "0.00s / 0.45s"         # nothing overlaps
                 faded = view._preview_wav()
                 assert faded == rc.join_wav_bytes(
-                    [(rc.FADE, 0, 0.02), (sounds["b.wav"], 960, 400), (None, 0, 0.1), (sounds["c.wav"], 0, 2400)])
-                assert samples(faded)[2][:3] == [0, 0, 0] and samples(faded)[2][159:161] == [2, 2]
+                    [(rc.FADE, 0.012, 0.008), (sounds["b.wav"], 960, 400), (None, 0, 0.1), (sounds["c.wav"], 0, 2400)])
+                assert rc.wav_info(faded)[2] == 3600 and samples(faded)[2][:3] == [0, 0, 0]
+                assert samples(faded)[2][63:65] == [2, 2]
                 view.clip_list.setCurrentRow(1)
-                assert view.bar.fixed is None and view.bar.fade is None   # a sound again
+                assert fade.isHidden() and not view.bar.isHidden() and not view.bar.fixed_start   # a sound again
                 # An echo makes the sound longer.
                 view.muffle_slider.setValue(40)
                 view.echo_slider.setValue(100)
                 assert (view._muffle_label.text(), view._echo_label.text()) == ("40%", "100%")
                 assert view.time_label.text() == "0.00s / 2.20s"         # seven repeats, 0.25s apart
-                assert heard() == [(0, 0.05, 0.02, 0), (0.15, 0.45, 0, 0)] and round(view.seek_slider.seconds, 3) == 2.2
+                assert heard() == [(0, 0.05, 0.008, 0), (0.15, 0.45, 0, 0)] and round(view.seek_slider.seconds, 3) == 2.2
                 assert view.more_btn.text() == "Add Clips"
                 view.more_btn.click()                                     # back for more: kept with the clips
                 return view.result()
@@ -1474,8 +1492,9 @@ def test_clips_are_joined_into_one_replacement():
             gui.ClipsView.exec = add_more
             window.panel_replace.click()
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
-            assert [(clip.name, clip.start, clip.length) for clip in window._bank_clips] == [
-                ("Fade", 0, 20), ("b.wav", 960, 400), ("Silence", 0, 100), ("c.wav", 0, 2400)]
+            assert [clip.name for clip in window._bank_clips] == ["Fade", "b.wav", "Silence", "c.wav"]
+            assert [(clip.start, clip.length) for clip in window._bank_clips[1:]] == [(960, 400), (0, 100), (0, 2400)]
+            assert (window._bank_clips[0].fade_out, window._bank_clips[0].fade_in) == (12, 8)
             assert clip_marks() == {"a.wav": "", "b.wav": "Clip 1", "c.wav": "Clip 2"}      # the sounds among them
             # Taking a sound out of the clips on the sound bank leaves the fade and the silence where they are.
             window._select_bank_sound(b)
@@ -1515,14 +1534,14 @@ def test_clips_are_joined_into_one_replacement():
             window.panel_replace.click()
             with open(replacement, "rb") as f:
                 assert f.read() == rc.echo_wav_bytes(rc.join_wav_bytes(
-                    [(sounds["c.wav"], 400, 1600), (None, 0, 0.25), (sounds["a.wav"], 0, 800), (rc.FADE, 0, 0.25)]), 0.3)
+                    [(sounds["c.wav"], 400, 1600), (None, 0, 0.25), (sounds["a.wav"], 0, 800), (rc.FADE, 0.125, 0.125)]), 0.3)
             assert window.panel_test.text() == "Replace" and window.count_label.text() == "1/2 replaced"
             assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
             echo_only = {"muffle": 0, "echo": 30}
             assert wp.sound_bank_recipe(project, target) == ([
                 {"path": c, "start": 400, "length": 1600, "total": 2400}, {"silence": 0.25},
-                {"path": a, "start": 0, "length": 800, "total": 800}, {"fade": 0.25}], echo_only)
+                {"path": a, "start": 0, "length": 800, "total": 800}, {"fade": {"out": 0.125, "in": 0.125}}], echo_only)
             # Hovered, the sound tells what it was replaced with (a fade is no sound).
             assert window._replacement_tip(target) == "Replaced with:\nc.wav\nSilence (0.25s)\na.wav"
 
@@ -1535,8 +1554,10 @@ def test_clips_are_joined_into_one_replacement():
             assert window.panel_add_clip.text() == "Add Clip"
 
             def made_again(view):
-                assert [(clip.name, clip.start, clip.length) for clip in view.clips()] == [
-                    ("c.wav", 400, 1600), ("Silence", 0, 250), ("a.wav", 0, 800), ("Fade", 0, 250), ("b.wav", 0, 1600)]
+                assert [clip.name for clip in view.clips()] == ["c.wav", "Silence", "a.wav", "Fade", "b.wav"]
+                assert [(clip.start, clip.length) for clip in view.clips() if not clip.is_fade] == [
+                    (400, 1600), (0, 250), (0, 800), (0, 1600)]
+                assert (view.clips()[3].fade_out, view.clips()[3].fade_in) == (125, 125)
                 assert vars(view.effects()) == echo_only and view._echo_label.text() == "30%"
                 view.reject()
                 return view.result()
@@ -1552,8 +1573,11 @@ def test_clips_are_joined_into_one_replacement():
                 f.write('{"%s": {"clips": [{"sound": "b.wav"}, {"silence": 0.1}, {"sound": "a.wav"}], '
                         '"effects": {"fade_seconds": 0.3, "muffle": 35, "echo": 0}}}' % target)
             window.panel_test.click()
-            assert [(clip.name, clip.is_fade and clip.seconds) for clip in window._bank_clips] == [
-                ("b.wav", False), ("Fade", 0.3), ("Silence", False), ("Fade", 0.3), ("a.wav", False)]
+            assert [(clip.name, clip.is_fade and (clip.fade_out, clip.fade_in)) for clip in window._bank_clips] == [
+                ("b.wav", False), ("Fade", (150, 150)), ("Silence", False), ("Fade", (150, 150)), ("a.wav", False)]
+            # A fade kept while it had one length, for which its clips overlapped: it still does.
+            kept = gui.Clip.from_record({"fade": 0.25})
+            assert (kept.fade_out, kept.fade_in) == (125, 125)
             assert vars(window._bank_effects) == {"muffle": 35, "echo": 0}
             # Before that the slider was in percent of half a second, and had a checkbox.
             assert gui.Effects.fade_seconds_of({"fade": 50}) == 0.25
@@ -1641,16 +1665,16 @@ def test_clips_are_joined_into_one_replacement():
             kept = []
             bar.selectionChanged.connect(lambda start, length: kept.append((start, length)))
 
-            def mouse(kind, x, button=Qt.LeftButton):
+            def mouse(kind, x, button=Qt.LeftButton, on=None):
                 at = QPointF(x, 20)
                 held = Qt.NoButton if kind == QEvent.MouseButtonRelease else button
-                app.sendEvent(bar, QMouseEvent(kind, at, bar.mapToGlobal(at), button, held, Qt.NoModifier))
+                app.sendEvent(on or bar, QMouseEvent(kind, at, (on or bar).mapToGlobal(at), button, held, Qt.NoModifier))
 
-            def drag(start, end):
-                mouse(QEvent.MouseButtonPress, start)
-                mouse(QEvent.MouseMove, end)
-                mouse(QEvent.MouseButtonRelease, end)
-                return bar.start, bar.length
+            def drag(start, end, on=None):
+                mouse(QEvent.MouseButtonPress, start, on=on)
+                mouse(QEvent.MouseMove, end, on=on)
+                mouse(QEvent.MouseButtonRelease, end, on=on)
+                return (bar.start, bar.length) if on is None else (on.fade_out, on.fade_in)
 
             mouse(QEvent.MouseMove, 500, Qt.NoButton)       # only moving over it changes nothing
             assert drag(4, 304) == (300, 700)               # its start, by the grip there
@@ -1661,16 +1685,34 @@ def test_clips_are_joined_into_one_replacement():
             assert drag(2, 2000) == (299, 1) and drag(303, 2000) == (299, 701)          # nor to nothing
             assert kept == [(300, 700), (300, 300), (200, 300), (700, 300), (0, 300), (299, 1), (299, 701)]
             # A silence starts where the bar does: only its end is dragged.
-            bar.set_total(1000, fixed="start")
+            bar.set_total(1000, fixed_start=True)
             bar.set_selection(0, 400)
             assert drag(2, 300) == (0, 400) and drag(200, 600) == (0, 400)
             assert drag(398, 148) == (0, 150) and drag(149, 5000) == (0, 1000)
-            # A fade out ends where the bar does: only its start is dragged.
-            bar.set_total(1000, fixed="end")
-            bar.set_selection(600, 400)
-            assert drag(998, 700) == (600, 400) and drag(800, 700) == (600, 400)
-            assert drag(602, 302) == (300, 700) and drag(301, -5000) == (0, 1000)
             bar.deleteLater()
+
+            # The bar for a fade: the clip ahead of it and the clip after it side by side, with
+            # a grip on each side of where they meet.  Here a pixel is a unit: the clips
+            # meet at 600 and fade into each other from 500 to 650.
+            fades = gui.FadeBar()
+            fades.resize(1000, 44)
+            fades.set_fade(600, 400, 100, 50, gui.CLIP_COLOURS)
+            set_to = []
+            fades.fadesChanged.connect(lambda out, into: set_to.append((out, into)))
+            assert drag(495, 395, fades) == (200, 50)       # the grip on the left: where the fade begins
+            assert drag(655, 705, fades) == (200, 100)      # the grip on the right: where it ends
+            # Neither is dragged past where the clips meet; there, each is taken hold of on its side.
+            assert drag(395, 900, fades) == (0, 100) and drag(705, 100, fades) == (0, 0)
+            # The clips overlap for as long as the fade is: no more than the shorter one, 400.
+            assert drag(595, 0, fades) == (400, 0) and drag(605, 2000, fades) == (400, 0)
+            assert drag(195, 495, fades) == (100, 0) and drag(605, 2000, fades) == (100, 300)
+            assert drag(700, 300, fades) == (100, 300)      # between the grips nothing is held
+            assert set_to == [(200, 50), (200, 100), (0, 100), (0, 0), (400, 0), (100, 0), (100, 300)]
+            # A fade at the top of the list has the clip after it only, and one grip (the bar
+            # is that clip, so 2.5 pixels are a unit here).
+            fades.set_fade(0, 400, 0, 100, (gui.SILENCE_COLOUR, gui.CLIP_COLOURS[0]))
+            assert list(fades._grips()) == ["in"] and drag(255, 505, fades) == (0, 200)
+            fades.deleteLater()
 
             # Trimming is done inside the window: it takes the place of the list of
             # sounds and of the player under it, which are back once it is done.
@@ -1742,7 +1784,7 @@ def test_clips_are_joined_into_one_replacement():
             seen = trim(lambda view: view.use_btn.click())
             # The seek bar shows which clip is heard when: b for two thirds of it in purple,
             # then a in yellow.
-            assert seen["colours"] == (gui.ClipSeekBar.COLOURS[0], gui.ClipSeekBar.COLOURS[1]), seen["colours"]
+            assert seen["colours"] == gui.CLIP_COLOURS, seen["colours"]
             # Under what it is for come the clips and the effects: nothing explains it there.
             assert seen["clips"] == [2] and seen["texts"] == [
                 "Replacing " + window._row_buttons[target][0].text(), "Muffle", "0%", "Echo", "0%",
