@@ -1421,6 +1421,10 @@ def test_clips_are_joined_into_one_replacement():
                 assert view.clip_list.item(1).text() == "2.  Silence   (0.10s)"
                 assert samples(view._preview_wav()) == (8000, 1, [2] * 400 + [0] * 800 + [3] * 2400)
                 assert view.time_label.text() == "0.00s / 0.45s"
+                # The seek bar knows when each sound is heard (from, to, fading in for, fading
+                # out for), to colour itself by; the silence between them has no colour.
+                heard = lambda: [tuple(round(value, 3) for value in span) for span in view.seek_slider.clip_spans]
+                assert heard() == [(0, 0.05, 0, 0), (0.15, 0.45, 0, 0)] and round(view.seek_slider.seconds, 3) == 0.45
                 view.clip_list.setCurrentRow(0)
                 assert view.bar.fixed is None                             # a sound again
                 # The effects are a slider each, with none of it to begin with.
@@ -1438,12 +1442,14 @@ def test_clips_are_joined_into_one_replacement():
                 assert view.time_label.text() == "0.00s / 0.40s"
                 view.bar.selectionChanged.emit(0, 20)                     # its length is set as a silence's is
                 assert view.time_label.text() == "0.00s / 0.43s"
+                assert heard() == [(0, 0.05, 0, 0.02), (0.13, 0.43, 0, 0)]
                 # At the bottom of the list the last clip fades out: the fade is at the end
                 # of the bar, which is that clip.  At the top the first clip fades in.
                 for _ in range(2):
                     view.down_btn.click()                                 # b, silence, c, fade
                 assert view.clip_list.item(3).text() == "4.  Fade Out   (0.02s)" and view.bar.fade == "out"
                 assert (view.bar.fixed, view.bar.start, view.bar.length, view.bar.total) == ("end", 280, 20, 300)
+                assert heard() == [(0, 0.05, 0, 0), (0.15, 0.45, 0, 0.02)]
                 for _ in range(3):
                     view.up_btn.click()                                   # fade, b, silence, c
                 assert view.clip_list.item(0).text() == "1.  Fade In   (0.02s)" and view.bar.fade == "in"
@@ -1460,6 +1466,7 @@ def test_clips_are_joined_into_one_replacement():
                 view.echo_slider.setValue(100)
                 assert (view._muffle_label.text(), view._echo_label.text()) == ("40%", "100%")
                 assert view.time_label.text() == "0.00s / 2.20s"         # seven repeats, 0.25s apart
+                assert heard() == [(0, 0.05, 0.02, 0), (0.15, 0.45, 0, 0)] and round(view.seek_slider.seconds, 3) == 2.2
                 assert view.more_btn.text() == "Add Clips"
                 view.more_btn.click()                                     # back for more: kept with the clips
                 return view.result()
@@ -1699,9 +1706,12 @@ def test_clips_are_joined_into_one_replacement():
                         return
                     try:
                         app.processEvents()
+                        # The colour of the seek bar's groove at 30% and at 85% of its length.
+                        bar = view.seek_slider.grab().toImage()
+                        colour = lambda share: bar.pixelColor(int(bar.width() * share), bar.height() // 2).getRgb()[:3]
                         seen.update(
-                            view=view, state=state(), around=all(widget.isVisibleTo(window) and widget.isEnabled()
-                                                                 for widget in around),
+                            view=view, state=state(), colours=(colour(0.3), colour(0.85)),
+                            around=all(widget.isVisibleTo(window) and widget.isEnabled() for widget in around),
                             inside=view.isVisible() and not view.isWindow() and ui.verticalLayout_2.indexOf(view) >= 0,
                             texts=[label.text() for label in view.findChildren(QLabel)],
                             clips=[lists.count() for lists in view.findChildren(QListWidget)])
@@ -1730,6 +1740,9 @@ def test_clips_are_joined_into_one_replacement():
                 window._select_bank_sound(path)
                 window.panel_add_clip.click()
             seen = trim(lambda view: view.use_btn.click())
+            # The seek bar shows which clip is heard when: b for two thirds of it in purple,
+            # then a in yellow.
+            assert seen["colours"] == (gui.ClipSeekBar.COLOURS[0], gui.ClipSeekBar.COLOURS[1]), seen["colours"]
             # Under what it is for come the clips and the effects: nothing explains it there.
             assert seen["clips"] == [2] and seen["texts"] == [
                 "Replacing " + window._row_buttons[target][0].text(), "Muffle", "0%", "Echo", "0%",

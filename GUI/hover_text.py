@@ -499,7 +499,9 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Seek Slider<br></div>
                 <div>
                         Allows you to move to where in the sound effect you want to listen, along with telling you how long
-                        the sound effect is.
+                        the sound effect is. Its colours show which clip you hear when: the first clip is purple, the
+                        second yellow, the third purple again, and so on. Where two clips fade into each other the
+                        colours blend, and a Silence or the end of an Echo has no colour.
                 </div>
         """,
 

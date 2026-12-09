@@ -16,8 +16,8 @@ import yaml
 import shutil
 import subprocess
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout, QToolTip
-from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag, QPainterPath
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout, QToolTip, QStyle, QStyleOptionSlider
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag, QPainterPath, QLinearGradient
 from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPoint, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker, QMimeData
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
@@ -605,6 +605,77 @@ def playback_icon(button, playing):
         return QIcon(pix)
 
 
+class ClipSeekBar(QSlider):
+        """The seek bar of the player that plays clips put together.  Its groove
+        shows which clip is heard when: the first one in purple, the next one in
+        yellow, and so on in turn.  Where a clip fades its colour does, so two
+        clips that fade into each other blend; a silence has no colour."""
+
+        COLOURS = ((137, 80, 186), (232, 190, 64))
+        THICKNESS = 6
+
+        def __init__(self, parent=None):
+                super().__init__(Qt.Horizontal, parent)
+                self.clip_spans = []        # (start, end, fade in, fade out) of each clip, in seconds
+                self.seconds = 0.0          # how long all of what is played is
+
+        def set_clip_spans(self, spans):
+                self.clip_spans = spans
+                self.update()
+
+        def set_seconds(self, seconds):
+                self.seconds = seconds
+                self.update()
+
+        def paintEvent(self, event):
+                option = QStyleOptionSlider()
+                self.initStyleOption(option)
+                style = self.style()
+                groove = style.subControlRect(QStyle.CC_Slider, option, QStyle.SC_SliderGroove, self)
+                handle = style.subControlRect(QStyle.CC_Slider, option, QStyle.SC_SliderHandle, self)
+                # Time lies along what the middle of the handle travels.
+                left = groove.left() + handle.width() / 2
+                span = max(1.0, groove.width() - handle.width())
+                top = groove.center().y() - self.THICKNESS / 2 + 0.5
+
+                painter = QPainter(self)
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setPen(Qt.NoPen)
+                track = QRectF(groove.left(), top, groove.width(), self.THICKNESS)
+                painter.setBrush(QColor(110, 110, 110) if self.isEnabled() else QColor(70, 70, 70))
+                painter.drawRoundedRect(track, self.THICKNESS / 2, self.THICKNESS / 2)
+                if self.isEnabled() and self.seconds > 0:
+                        rounded = QPainterPath()
+                        rounded.addRoundedRect(track, self.THICKNESS / 2, self.THICKNESS / 2)
+                        painter.setClipPath(rounded)
+                        for number, (start, end, fade_in, fade_out) in enumerate(self.clip_spans):
+                                if end <= start:
+                                        continue
+                                # The ends of the bar belong to the first and the last thing heard.
+                                x0 = left + start / self.seconds * span
+                                x1 = left + end / self.seconds * span
+                                shown = QRectF(track.left() if start <= 0 else x0, top, 0, self.THICKNESS)
+                                shown.setRight(track.right() if end >= self.seconds else x1)
+                                colour = QColor(*self.COLOURS[number % len(self.COLOURS)])
+                                clear = QColor(colour)
+                                clear.setAlpha(0)
+                                rise = min(1.0, fade_in / (end - start))
+                                fall = max(0.0, 1.0 - fade_out / (end - start))
+                                if rise > fall:
+                                        rise = fall = (rise + fall) / 2
+                                shade = QLinearGradient(x0, 0, x1, 0)
+                                shade.setColorAt(0, clear if fade_in else colour)
+                                shade.setColorAt(rise, colour)
+                                shade.setColorAt(fall, colour)
+                                shade.setColorAt(1, clear if fade_out else colour)
+                                painter.setBrush(shade)
+                                painter.drawRect(shown)
+                        painter.setClipping(False)
+                option.subControls = QStyle.SC_SliderHandle
+                style.drawComplexControl(QStyle.CC_Slider, option, painter, self)
+                painter.end()
+
+
 class Effects:
         """How much of each effect there is where a replacement is trimmed, as its
         slider says, in percent: "Muffle" and "Echo".  At 0 there is none of it."""
@@ -797,7 +868,7 @@ class _TrimView(QWidget):
                 self._play_icon = playback_icon(self.play_btn, playing=False)
                 self._pause_icon = playback_icon(self.play_btn, playing=True)
                 self.play_btn.setIcon(self._play_icon)
-                self.seek_slider = QSlider(Qt.Horizontal)
+                self.seek_slider = ClipSeekBar()
                 self.seek_slider.setRange(0, 0)
                 self.time_label = QLabel("0.00s / 0.00s")
                 row.addWidget(self.play_btn)
@@ -841,6 +912,7 @@ class _TrimView(QWidget):
                 self.player.stop()
                 self._preview_stale = True
                 self.seek_slider.setValue(0)
+                self.seek_slider.set_seconds(seconds)
                 self.time_label.setText(f"0.00s / {seconds:.2f}s")
 
         @staticmethod
@@ -1121,9 +1193,19 @@ class ClipsView(_TrimView):
         def _changed(self):
                 """What would be used changed."""
                 clips = self.clips()
-                heard = [clip.seconds for clip in clips if not clip.is_fade]
-                _fade_in, overlaps, _fade_out = rwav_converter.fade_plan([(clip.seconds, clip.is_fade) for clip in clips])
-                self._preview_changed(sum(heard) - sum(overlaps))       # clips that fade into each other overlap
+                heard = [clip for clip in clips if not clip.is_fade]
+                fade_in, overlaps, fade_out = rwav_converter.fade_plan([(clip.seconds, clip.is_fade) for clip in clips])
+                # When each sound among them is heard, for the seek bar to show.
+                spans = []
+                starts = 0.0
+                for index, clip in enumerate(heard):
+                        last = index == len(heard) - 1
+                        if clip.is_sound:
+                                spans.append((starts, starts + clip.seconds, overlaps[index - 1] if index else fade_in,
+                                              fade_out if last else overlaps[index]))
+                        starts += clip.seconds - (0 if last else overlaps[index])       # clips that fade into each other overlap
+                self.seek_slider.set_clip_spans(spans)
+                self._preview_changed(starts)
                 for widget in (self.play_btn, self.seek_slider, self.use_btn):
                         widget.setEnabled(bool(heard))
 
