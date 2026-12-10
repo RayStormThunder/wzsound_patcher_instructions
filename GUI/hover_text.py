@@ -81,6 +81,22 @@ def get_hover_descriptions() -> dict[str, str]:
                 </div>
         """,
 
+        "settings_default_level": """
+                <div style='font-size:14pt;'>Default DB<br></div>
+                <div>
+                        Chooses which volume option a replacement starts on where you edit its clips: Normal DB, Match
+                        AVG DB or Match Peak DB. Those three are described where you pick them, between the Original
+                        Sound and the Replacement Sound. A replacement that you made with a volume option keeps the
+                        one it was made with.<br><br>
+                        Changing this also changes the replacements of the open project that never had a volume option
+                        picked for them: the ones made before there were volume options, and the ones that did not
+                        come from the Sound Bank. They are made again right away, as loud as the new option says, each
+                        from the way it was made. Pick Normal DB to get them back exactly as they were made.<br><br>
+                        Replacements that have their own volume option are not changed, and neither are other
+                        projects.
+                </div>
+        """,
+
         "settings_close_button": """
         """,
 

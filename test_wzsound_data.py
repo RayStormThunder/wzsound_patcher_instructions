@@ -319,11 +319,20 @@ def test_setup_again_keeps_replacements_of_renamed_sounds():
         for name in old:
             with open(os.path.join(modified, name), "wb") as f:
                 f.write(name.encode())
+        # What the first one was made as, kept while the default volume has it louder.
+        normal = os.path.join(root, wp.NORMAL_LEVEL_DIR)
+        os.makedirs(normal)
+        with open(os.path.join(normal, "Audio_0200_0003.wav"), "wb") as f:
+            f.write(b"as made")
+        wp._save_levelled(root, {"Audio_0200_0003.wav": "digest"})
 
         assert wp.carry_replacements("SD", old, new, root) == 1
         assert sorted(os.listdir(modified)) == ["Audio_0005_0000.wav", "Audio_0005_0001.wav"]
         with open(os.path.join(modified, "Audio_0005_0000.wav"), "rb") as f:
             assert f.read() == b"Audio_0200_0003.wav"
+        # That goes along with it.
+        assert sorted(os.listdir(normal)) == ["Audio_0005_0000.wav", wp._LEVELLED_NAME]
+        assert wp._load_levelled(root) == {"Audio_0005_0000.wav": "digest"}
 
         # A replacement already stored under the new name is not overwritten.
         with open(os.path.join(modified, "Audio_0200_0003.wav"), "wb") as f:
@@ -924,6 +933,164 @@ def test_load_offers_the_project_opened_last():
             f.write("{not json")
         assert window._recent_projects() == [] and window._projects_by_last_use() == ["Pack_V2", "Pack", "Other"]
         print("LOAD PROJECT TESTS PASSED")
+
+
+def test_default_volume_of_replacements():
+    """The setting "Default DB": where the volume of a replacement is chosen it starts
+    as that says, and the replacements that never had one chosen are made as loud as
+    it says when it changes, and are back as they were made with "Normal DB".  Also:
+    a widget the mouse is no longer over is told so."""
+    import io
+    import json
+    import sys
+    import wave
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUI"))
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QCursor, QEnterEvent
+    from PySide6.QtWidgets import QApplication
+    import wav_project as wp
+    import wzspi_mainwindow as gui
+
+    def wav(values, rate=8000):
+        out = io.BytesIO()
+        with wave.open(out, "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(rate)
+            handle.writeframes(struct.pack(f"<{len(values)}h", *values))
+        return out.getvalue()
+
+    def heard(path):
+        with wave.open(path) as handle:
+            count = handle.getnframes()
+            return list(struct.unpack(f"<{count}h", handle.readframes(count)))
+
+    def read(path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def write(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    app = QApplication.instance() or QApplication([])
+    with tempfile.TemporaryDirectory() as root:
+        build_fixture(root)     # A at Index 5 audio 0; B at Index 5 audio 1
+        project = os.path.join(root, "Projects", "Pack")
+        in_bank = os.path.join(project, "SoundBank", "a.wav")
+        made_as = wav([100] * 30 + [50] * 70)
+        a_name, b_name = "Audio_0005_0000.wav", "Audio_0005_0001.wav"
+        a, b = (os.path.join(project, wp.MODIFIED_DIR, name) for name in (a_name, b_name))
+        normal_dir = os.path.join(project, wp.NORMAL_LEVEL_DIR)
+        for path, data in {
+            os.path.join(root, "Instructions", "Mine.yaml"): b"Index_0005:\n  - 0 - 1\n",
+            os.path.join(project, "instructions.yaml"): b"- Mine\n",
+            os.path.join(root, "ProgramData", "WZSoundSD", "WZSound.brsar"): b"",
+            # The original of A is 400 all through; that of B cannot be had.
+            os.path.join(root, "Indexes", "Index_0005", "Audio_0000.wav"): wav([400, -400] * 25),
+            in_bank: wav([3] * 100), a: made_as, b: made_as,
+        }.items():
+            write(path, data)
+
+        window = gui.WZSPI_MainWindow(root)
+        show_clips, warn = gui.ClipsView.exec, gui.QMessageBox.warning
+        warned = []
+        gui.QMessageBox.warning = staticmethod(lambda _parent, _title, text, *more: warned.append(text))
+        try:
+            window.audio_output.setVolume(0)
+            window._open_project("Pack")
+            assert window.settings["default_level"] == "normal"
+            # Neither replacement ever had a volume chosen for it.
+            assert set(wp.default_level_followers(project)) == {a_name, b_name}
+
+            # Another default: they are made as loud as their original at once, and what
+            # they were made as is kept.  B, whose original cannot be had, is left.
+            window.set_default_level("peak")
+            assert heard(a) == [400] * 30 + [200] * 70 and read(os.path.join(normal_dir, a_name)) == made_as
+            assert read(b) == made_as and len(warned) == 1 and b_name in warned[0] and a_name not in warned[0]
+            with open(os.path.join(root, "ProgramData", "settings.json")) as f:
+                assert json.load(f)["default_level"] == "peak"
+            # Yet another: made from what it was made as, not from what the last one left.
+            window.set_default_level("average")
+            assert heard(a) == [580] * 30 + [290] * 70 and read(os.path.join(normal_dir, a_name)) == made_as
+            # Changed by something else in the meantime: that is what it is made from now.
+            other = wav([10] * 50)
+            write(a, other)
+            window.set_default_level("peak")
+            assert heard(a) == [400] * 50 and read(os.path.join(normal_dir, a_name)) == other
+            # "Normal DB": as they were made, and nothing is kept any more.
+            window.set_default_level("normal")
+            assert read(a) == other and read(b) == made_as and not os.path.exists(normal_dir)
+            assert len(warned) == 3     # no original is needed to leave a sound as it is
+
+            # A replacement that has a volume of its own keeps it, whatever the default.
+            window.set_default_level("peak")
+            assert heard(a) == [400] * 50
+            write(a, made_as)
+            its_own = {"muffle": 0, "echo": 0, "level": "normal"}
+            wp.set_sound_bank_use(project, a_name, [{"path": in_bank, "start": 0, "length": 100, "total": 100}], its_own)
+            assert set(wp.default_level_followers(project)) == {b_name}
+            window.set_default_level("average")
+            assert read(a) == made_as and not os.path.exists(os.path.join(normal_dir, a_name))
+
+            # Where the volume is chosen, a replacement starts with its own and one that
+            # never had one with the default.
+            starts = []
+            gui.ClipsView.exec = lambda view: starts.append(
+                [name for name, button in view.level_buttons.items() if button.isChecked()]) or view.reject()
+            window.select_sound(a_name)
+            window.panel_test.click()
+            window.panel_replace.click()
+            window.panel_test.click()       # Back
+            wp.set_sound_bank_use(project, a_name, [{"path": in_bank, "start": 0, "length": 100, "total": 100}],
+                                  {"muffle": 0, "echo": 0})
+            window.panel_test.click()
+            window.panel_replace.click()
+            window.panel_test.click()       # Back
+            assert starts == [["normal"], ["average"]]
+
+            # The setting is one of the three, in the settings; choosing one there sets it.
+            dialog = gui.SettingsDialog(window)
+            choice = dialog.combo_default_level
+            assert [choice.itemText(index) for index in range(choice.count())] == ["Normal DB", "Match AVG DB", "Match Peak DB"]
+            assert choice.currentData() == "average"
+            choice.setCurrentIndex(2)
+            assert window.settings["default_level"] == "peak" and heard(a) == [400] * 30 + [200] * 70
+            dialog.deleteLater()
+            # One that is not one of the three is not taken from the file.
+            with open(os.path.join(root, "ProgramData", "settings.json"), "w") as f:
+                json.dump({"default_level": "loudest", "start_expanded": 0}, f)
+            loaded = window._load_settings()
+            assert loaded["default_level"] == "normal" and loaded["start_expanded"] is False
+
+            # A widget that still takes the mouse to be over it when it is not is told that
+            # the mouse has left; one the mouse is over is left alone.
+            window.show()
+            app.processEvents()
+            left, over = window.ui.button_load_project, window.ui.button_create_project
+            QCursor.setPos(over.mapToGlobal(over.rect().center()))
+            at = app.widgetAt(QCursor.pos())
+            assert at is over
+            enter = lambda button: app.sendEvent(button, QEnterEvent(QPointF(1, 1), QPointF(1, 1), QPointF(1, 1)))
+            enter(left), enter(over)
+            assert left.underMouse() and over.underMouse()
+            assert window._clear_stale_hover(at) >= 1
+            assert not left.underMouse() and over.underMouse()
+            # That is looked into once the mouse is over something else.
+            enter(left)
+            window._hover_at, window._hover_ticks = left, 0
+            window._check_hover()
+            assert not left.underMouse() and over.underMouse() and window._hover_at is over
+        finally:
+            gui.ClipsView.exec, gui.QMessageBox.warning = show_clips, warn
+            window.project_state_timer.stop()
+            window.media_player.setSource(gui.QUrl())
+            window.close()
+            app.processEvents()
+        print("DEFAULT VOLUME TESTS PASSED")
 
 
 def test_project_sounds_follow_its_instructions():
@@ -1764,7 +1931,7 @@ def test_clips_are_joined_into_one_replacement():
             # A fade kept while it had one length, for which its clips overlapped: it still does.
             kept = gui.Clip.from_record({"fade": 0.25})
             assert (kept.fade_out, kept.fade_in) == (125, 125)
-            assert vars(window._bank_effects) == {"muffle": 35, "echo": 0, "level": "normal"}      # as it is: nothing else was kept
+            assert vars(window._bank_effects) == {"muffle": 35, "echo": 0, "level": None}      # none was chosen for it
             # Before that the slider was in percent of half a second, and had a checkbox.
             assert gui.Effects.fade_seconds_of({"fade": 50}) == 0.25
             assert gui.Effects.fade_seconds_of({"fade": True, "fade_amount": 16}) == 0.08
@@ -1780,9 +1947,9 @@ def test_clips_are_joined_into_one_replacement():
             assert clip_marks() == {"a.wav": "Clip 2", "b.wav": "Clip 1", "c.wav": ""}
             # One made while an effect had a checkbox next to its slider: none of an effect that was not ticked.
             assert vars(gui.Effects.from_record({"muffle": False, "muffle_amount": 100, "echo": True, "echo_amount": 30})) == {
-                "muffle": 0, "echo": 30, "level": "normal"}
+                "muffle": 0, "echo": 30, "level": None}
             assert gui.Effects.from_record({"level": "peak"}).level == "peak"
-            assert gui.Effects.from_record({"level": "loudest"}).level == "normal"
+            assert gui.Effects.from_record({"level": "loudest"}).level is None
 
             # Muffle applies to what is used: to all the clips joined...
             def use_muffled(view):
@@ -2087,3 +2254,4 @@ if __name__ == "__main__":
     test_instruction_sounds_are_extracted_to_folders()
     test_replacing_with_a_sound_from_the_sound_bank()
     test_clips_are_joined_into_one_replacement()
+    test_default_volume_of_replacements()

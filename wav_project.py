@@ -30,6 +30,11 @@ import rwav_converter
 import wzsound_data as wd
 
 MODIFIED_DIR = "ModifiedWavs"
+# The replacements whose volume follows the default (see ``apply_default_level``),
+# as they were made, for as long as that default makes them louder or quieter;
+# with them, what each was made into (``_LEVELLED_NAME``).
+NORMAL_LEVEL_DIR = "ModifiedWavsNormal"
+_LEVELLED_NAME = "_made.json"
 INDEX_DIR = "Indexes"
 INDEX_HD_SUBDIR = "Index_HD"
 DEMO_DIR = "Demo"
@@ -1068,6 +1073,147 @@ def replaced_sounds(project_dir, manifest=None):
     return {filename: keys for filename, keys in manifest.items() if filename in present}
 
 
+def follows_default_level(recipe):
+    """Whether a replacement has no volume of its own, so that it is as loud as
+    the default says: ``recipe`` is how it was made (see
+    ``load_sound_bank_recipes``; ``None`` for one that was not made on the
+    sound bank).  It has one once it is made where the volume can be chosen."""
+    effects = (recipe or {}).get("effects")
+    return not (isinstance(effects, dict) and effects.get("level") in rwav_converter.LEVELS)
+
+
+def default_level_followers(project_dir):
+    """``{filename: keys}`` of the replacements of a project that have no
+    volume of their own (see ``follows_default_level``)."""
+    recipes = load_sound_bank_recipes(project_dir)
+    return {filename: keys for filename, keys in replaced_sounds(project_dir).items()
+            if follows_default_level(recipes.get(filename))}
+
+
+def _wav_digest(data):
+    return hashlib.blake2b(data, digest_size=16).hexdigest()
+
+
+def _load_levelled(project_dir):
+    """``{filename: the digest of its WAV}`` for the replacements that were made
+    louder or quieter by the default: what each was made into."""
+    try:
+        with open(os.path.join(project_dir, NORMAL_LEVEL_DIR, _LEVELLED_NAME), "r", encoding="utf-8") as handle:
+            stored = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return {name: digest for name, digest in stored.items() if isinstance(digest, str)} if isinstance(stored, dict) else {}
+
+
+def _save_levelled(project_dir, made):
+    folder = os.path.join(project_dir, NORMAL_LEVEL_DIR)
+    path = os.path.join(folder, _LEVELLED_NAME)
+    if made:
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(made, handle, indent=2, sort_keys=True)
+        return
+    # Nothing is kept any more: the note goes, and the folder if nothing else is in it.
+    for remove, leftover in ((os.remove, path), (os.rmdir, folder)):
+        try:
+            remove(leftover)
+        except OSError:
+            pass
+
+
+def apply_default_level(working_directory, version, project_dir, level, progress=None, cancel=None):
+    """Make the replacements of a project that have no volume of their own as
+    loud as ``level`` says (one of ``rwav_converter.LEVELS``): as they were
+    made, or as loud as the sound each replaces, on average or at its peak.
+
+    Such a replacement is made from what it was made as, however often the
+    default changes: while it is louder or quieter than that, the WAV it was
+    made as is kept in ``NORMAL_LEVEL_DIR``, and it is back as it was once the
+    default leaves it as it is again.  A replacement that was changed since by
+    something else (it is not what it was made into here) is what it is made
+    from, from then on.  One whose original cannot be had stays as it is.
+
+    ``progress(done, total)`` counts replacements; ``cancel`` is the flag
+    ``{"cancelled": bool}``.  Returns ``{"followers": how many have no volume
+    of their own, "own": how many have, "changed": how many were written,
+    "no_original": [...], "failed": [...]}``.
+    """
+    replaced = replaced_sounds(project_dir)
+    followers = default_level_followers(project_dir)
+    modified_dir = os.path.join(project_dir, MODIFIED_DIR)
+    normal_dir = os.path.join(project_dir, NORMAL_LEVEL_DIR)
+    made = _load_levelled(project_dir)
+    summary = {"followers": len(followers), "own": len(replaced) - len(followers), "changed": 0,
+               "no_original": [], "failed": []}
+
+    def read(path):
+        with open(path, "rb") as handle:
+            return handle.read()
+
+    def write(path, data):
+        with open(path, "wb") as handle:
+            handle.write(data)
+
+    def forget(filename):
+        """Nothing is kept of ``filename`` any more."""
+        if made.pop(filename, None) is not None:
+            _save_levelled(project_dir, made)
+        try:
+            os.remove(os.path.join(normal_dir, filename))
+        except OSError:
+            pass
+
+    for done, filename in enumerate(sorted(followers)):
+        if cancel and cancel.get("cancelled"):
+            break
+        if progress:
+            progress(done, len(followers))
+        path, kept = os.path.join(modified_dir, filename), os.path.join(normal_dir, filename)
+        try:
+            current = read(path)
+            # What it was made as: kept, as long as it still is what it was made into here.
+            kept_is_its = made.get(filename) == _wav_digest(current) and os.path.isfile(kept)
+            base = read(kept) if kept_is_its else current
+            wanted = base
+            if level != rwav_converter.LEVEL_NORMAL:
+                original = extract_original_wav(working_directory, version, followers[filename])
+                if original is None:
+                    summary["no_original"].append(filename)
+                    continue
+                wanted = rwav_converter.match_level_wav_bytes(base, read(original), level)
+            if wanted == base:
+                if current != base:
+                    write(path, base)
+                forget(filename)
+            else:
+                # What it was made as is kept before it is made into something else, and
+                # what that is is noted before it is written: whatever goes wrong in
+                # between, it is never taken for what it was made as.
+                if not kept_is_its:
+                    os.makedirs(normal_dir, exist_ok=True)
+                    write(kept, base)
+                if made.get(filename) != _wav_digest(wanted):
+                    made[filename] = _wav_digest(wanted)
+                    _save_levelled(project_dir, made)
+                if wanted != current:
+                    write(path, wanted)
+            summary["changed"] += wanted != current
+        except Exception:
+            summary["failed"].append(filename)
+
+    # A replacement that has a volume of its own now, or is gone, has nothing kept.
+    try:
+        kept_files = set(os.listdir(normal_dir)) - {_LEVELLED_NAME}
+    except OSError:
+        kept_files = set()
+    for filename in (set(made) | kept_files) - set(followers):
+        forget(filename)
+    _save_levelled(project_dir, made)
+    if progress:
+        progress(len(followers), len(followers))
+    return summary
+
+
 def carry_replacements(version, old_manifest, new_manifest, project_dir):
     """Keep replacements attached after the project's sounds were built again.
 
@@ -1101,6 +1247,14 @@ def carry_replacements(version, old_manifest, new_manifest, project_dir):
         if any(filename in recipes for filename in renamed):
             _save_sound_bank_recipes(project_dir, {renamed.get(filename, filename): recipe
                                                    for filename, recipe in recipes.items()})
+        # So does what it was made as, when the default volume made it louder or quieter.
+        made = _load_levelled(project_dir)
+        if any(filename in made for filename in renamed):
+            normal_dir = os.path.join(project_dir, NORMAL_LEVEL_DIR)
+            for filename, target in renamed.items():
+                if filename in made and os.path.isfile(os.path.join(normal_dir, filename)):
+                    os.replace(os.path.join(normal_dir, filename), os.path.join(normal_dir, target))
+            _save_levelled(project_dir, {renamed.get(filename, filename): digest for filename, digest in made.items()})
     return len(renamed)
 
 

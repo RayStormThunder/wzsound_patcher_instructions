@@ -1374,6 +1374,7 @@ def echo_wav_bytes(wav_bytes: bytes, amount: float = 0.5) -> bytes:
 LEVEL_NORMAL = "normal"
 LEVEL_AVERAGE = "average"
 LEVEL_PEAK = "peak"
+LEVELS = (LEVEL_NORMAL, LEVEL_AVERAGE, LEVEL_PEAK)
 # A sound may have to be turned up further than its peaks have room for before
 # it is as loud on average as another.  Those peaks are then held under full
 # scale by a limiter: the volume comes down ahead of each of them, over this

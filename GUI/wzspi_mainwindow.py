@@ -16,8 +16,8 @@ import yaml
 import shutil
 import subprocess
 
-from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout, QToolTip, QStyle, QStyleOptionSlider
-from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag, QPainterPath, QLinearGradient
+from PySide6.QtWidgets import QDialog, QFileDialog, QApplication, QMainWindow, QMessageBox, QInputDialog, QPushButton, QVBoxLayout, QHBoxLayout, QWidget, QLineEdit, QLabel, QListWidget, QListWidgetItem, QSlider, QRadioButton, QButtonGroup, QFrame, QAbstractItemView, QCheckBox, QScrollArea, QSizePolicy, QGridLayout, QToolTip, QStyle, QStyleOptionSlider, QComboBox
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPalette, QPolygonF, QFontInfo, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QDrag, QPainterPath, QLinearGradient, QCursor, QHoverEvent
 from PySide6.QtCore import QTimer, Signal, QEvent, Qt, QUrl, QPoint, QPointF, QRectF, QEventLoop, QThread, QSignalBlocker, QMimeData
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioDecoder, QAudioFormat
 
@@ -78,6 +78,8 @@ SETTINGS_DEFAULTS = {
         "auto_play_on_click": False,
         "start_on_modified": True,
         "start_expanded": True,
+        # How loud a replacement is made when it does not say itself: one of ``LEVELS``.
+        "default_level": rwav_converter.LEVEL_NORMAL,
 }
 
 def is_valid_filename(name):
@@ -403,6 +405,21 @@ class SettingsDialog(QDialog):
                          lambda on: window._set_setting("start_on_modified", on))
                 checkbox("Start Expanded", settings["start_expanded"], "settings_start_expanded",
                          lambda on: window._set_setting("start_expanded", on))
+
+                # How loud a replacement is made to begin with, and those that do not say themselves.
+                level_label = QLabel("Default DB")
+                self.combo_default_level = QComboBox()
+                for level, name, _hover_key in LEVELS:
+                        self.combo_default_level.addItem(name, level)
+                self.combo_default_level.setCurrentIndex(self.combo_default_level.findData(settings["default_level"]))
+                self.combo_default_level.currentIndexChanged.connect(
+                        lambda index: window.set_default_level(self.combo_default_level.itemData(index)))
+                level_row = QHBoxLayout()
+                level_row.addWidget(level_label)
+                level_row.addWidget(self.combo_default_level, 1)
+                layout.addLayout(level_row)
+                for widget in (level_label, self.combo_default_level):
+                        window.hook_hover(widget, "settings_default_level")
 
                 close_button = QPushButton("Close")
                 close_button.clicked.connect(self.accept)
@@ -833,9 +850,10 @@ class Effects:
         """How the effects are set where a replacement is trimmed.  ``muffle`` and
         ``echo`` are how much of "Muffle" and "Echo" there is, as its slider says,
         in percent: at 0 there is none of it.  ``level`` is how loud the
-        replacement is made compared with the sound it replaces: one of ``LEVELS``."""
+        replacement is made compared with the sound it replaces: one of ``LEVELS``,
+        or ``None`` when that was never chosen for it (the setting tells then)."""
 
-        def __init__(self, muffle=0, echo=0, level=rwav_converter.LEVEL_NORMAL):
+        def __init__(self, muffle=0, echo=0, level=None):
                 self.muffle = muffle
                 self.echo = echo
                 self.level = level
@@ -844,8 +862,8 @@ class Effects:
         def from_record(cls, record):
                 """The effects that ``record`` (``vars`` of them) was kept of."""
                 level = record.get("level")
-                if level not in [kept for kept, _name, _hover_key in LEVELS]:
-                        level = rwav_converter.LEVEL_NORMAL     # kept before there was such a thing, or not one of them
+                if level not in rwav_converter.LEVELS:
+                        level = None        # kept before there was such a thing, or not one of them
                 return cls(cls._percent(record, "muffle"), cls._percent(record, "echo"), level)
 
         @staticmethod
@@ -881,7 +899,8 @@ class _TrimView(QWidget):
         row that plays it and the buttons that end the trimming.  Only one of
         the two plays at a time.  Between the two panels is how loud the
         replacement is made, one of three (``LEVELS``): as it is, or as loud as
-        the original on average or at its peak.
+        the original on average or at its peak.  A replacement that never had
+        one starts with the one the settings name ("Default DB").
 
         The replacement is played as it would be used (``_preview_wav``), from
         a temporary file.  ``result_wav`` holds the chosen audio once the view
@@ -926,7 +945,8 @@ class _TrimView(QWidget):
                 # How loud what would be used is made: as it is, or as loud as the original,
                 # which takes having that one.
                 normal = rwav_converter.LEVEL_NORMAL
-                wanted = effects.level if self._original_wav is not None else normal
+                default = (getattr(parent, "settings", None) or {}).get("default_level", normal)
+                wanted = (effects.level or default) if self._original_wav is not None else normal
                 self.level_buttons = {}     # by what they are kept as
                 self._level_group = QButtonGroup(self)
                 for level, name, hover_key in LEVELS:
@@ -2183,6 +2203,13 @@ class WZSPI_MainWindow(QMainWindow):
                 self.project_state_timer.timeout.connect(self.update_project_buttons_state)
                 self.project_state_timer.start(250)
 
+                # A widget is not always told that the mouse has left it (see ``_clear_stale_hover``).
+                self._hover_at = None       # what the mouse was over when that was last looked into
+                self._hover_ticks = 0
+                self.hover_timer = QTimer(self)
+                self.hover_timer.timeout.connect(self._check_hover)
+                self.hover_timer.start(100)
+
 
                 for instruction_list in (self.ui.list_options, self.ui.list_project):
                         instruction_list.setStyleSheet("""
@@ -2222,6 +2249,45 @@ class WZSPI_MainWindow(QMainWindow):
                 for name, widget in self.ui.__dict__.items():
                         if isinstance(widget, QWidget) and name in self.hover_descriptions:
                                 self.hook_hover(widget, name)
+
+        def _check_hover(self):
+                """Called ten times a second: once the mouse is over something else, and
+                every second anyway, what still looks as if the mouse were over it is
+                told that it is not (see ``_clear_stale_hover``)."""
+                at = QApplication.widgetAt(QCursor.pos())
+                self._hover_ticks += 1
+                if at is not self._hover_at or self._hover_ticks >= 10:
+                        self._hover_at = at
+                        self._hover_ticks = 0
+                        self._clear_stale_hover(at)
+
+        @staticmethod
+        def _clear_stale_hover(at):
+                """Tell every widget that takes the mouse to be over it, while it is over
+                ``at`` and that is neither it nor inside it, that the mouse has left.
+
+                Qt tells a widget so when the mouse moves off it, but now and then it does
+                not (a widget that is taken away from under the mouse, or dropped on, is
+                not always told), and the widget goes on looking as if the mouse were over
+                it: a button stays lit.  Returns how many were told.
+                """
+                # While a button is held the mouse belongs to what it was pressed on, and
+                # under a menu or a dropdown's list nothing is told that the mouse is over it.
+                if QApplication.mouseButtons() != Qt.NoButton or QApplication.activePopupWidget() is not None:
+                        return 0
+                told = 0
+                away = QPointF(-1, -1)
+                for widget in QApplication.allWidgets():
+                        if not widget.testAttribute(Qt.WA_UnderMouse):
+                                continue
+                        if at is not None and widget.isVisible() and (widget is at or widget.isAncestorOf(at)):
+                                continue
+                        QApplication.sendEvent(widget, QEvent(QEvent.Leave))
+                        if widget.testAttribute(Qt.WA_Hover):
+                                QApplication.sendEvent(widget, QHoverEvent(QEvent.HoverLeave, away, away, away))
+                        widget.update()
+                        told += 1
+                return told
 
         def hook_hover(self, widget, key):
                 """Show ``hover_descriptions[key]`` while the mouse is over ``widget``."""
@@ -3026,7 +3092,11 @@ class WZSPI_MainWindow(QMainWindow):
                 try:
                         with open(self._settings_path(), "r", encoding="utf-8") as f:
                                 stored = json.load(f)
-                        settings.update({k: bool(v) for k, v in stored.items() if k in SETTINGS_DEFAULTS})
+                        for name, value in stored.items():
+                                if isinstance(SETTINGS_DEFAULTS.get(name), bool):
+                                        settings[name] = bool(value)
+                                elif name == "default_level" and value in rwav_converter.LEVELS:
+                                        settings[name] = value
                 except (OSError, ValueError, AttributeError):
                         pass
 
@@ -3065,6 +3135,50 @@ class WZSPI_MainWindow(QMainWindow):
 
         def open_settings(self):
                 SettingsDialog(self).exec()
+
+        def set_default_level(self, level):
+                """Keep ``level`` (one of ``rwav_converter.LEVELS``) as how loud a
+                replacement is made when it does not say itself, and make the
+                replacements of the open project that do not say as loud as that."""
+                if level not in rwav_converter.LEVELS or level == self.settings["default_level"]:
+                        return
+                self.settings["default_level"] = level
+                self._save_settings(self.settings)
+                self._apply_default_level()
+
+        def _apply_default_level(self):
+                """Make the replacements of the open project that have no volume of their
+                own as loud as the setting says (see ``wav_project.apply_default_level``)."""
+                if not self.project_name:
+                        return
+                project_dir = self._project_dir()
+                if not wp.default_level_followers(project_dir):
+                        return
+                version, level = self._project_version(), self.settings["default_level"]
+                # The player may have one of them open: it is let go of before they are written.
+                self.media_player.stop()
+                self.media_player.setSource(QUrl())
+                try:
+                        summary, _cancelled = self._run_task(
+                                "Default DB", "Setting the volume of the replacements...",
+                                lambda run: wp.apply_default_level(self.working_directory, version, project_dir, level,
+                                                                   run.update, run.cancel))
+                except Exception as e:
+                        QMessageBox.critical(QApplication.activeModalWidget() or self, "Error",
+                                             f"Could not set the volume of the replacements:\n{e}")
+                        return
+                finally:
+                        self._load_media(autoplay=False)
+                name = next(name for kept, name, _hover_key in LEVELS if kept == level)
+                print(f"{name}: {summary['changed']} of {summary['followers']} replacements without a setting of their own "
+                      f"changed ({summary['own']} have their own)")
+                left = summary["no_original"] + summary["failed"]
+                if left:
+                        names = "\n".join(left[:15]) + (f"\n... and {len(left) - 15} more" if len(left) > 15 else "")
+                        QMessageBox.warning(
+                                QApplication.activeModalWidget() or self, "Default DB",
+                                f"{len(left)} replacement(s) were left as they are, because the original sound "
+                                f"could not be read or the replacement could not be written:\n{names}")
 
         def _run_hd_reduction(self):
                 """Reduce whatever HD files still need it (WZSound and/or demos).
@@ -4327,6 +4441,7 @@ class WZSPI_MainWindow(QMainWindow):
                 self._trim_hidden = []
 
         def closeEvent(self, event):
+                self.hover_timer.stop()
                 # Closing the window while a replacement is trimmed cancels that.
                 if self._trim_view is not None:
                         self._trim_view.reject()
