@@ -18,8 +18,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFrame,
     QGridLayout, QHBoxLayout, QLabel, QLayout,
     QListWidget, QListWidgetItem, QMainWindow, QPushButton,
-    QSizePolicy, QStackedWidget, QStatusBar, QTextBrowser,
-    QTextEdit, QVBoxLayout, QWidget)
+    QScrollArea, QSizePolicy, QStackedWidget, QStatusBar,
+    QTextBrowser, QVBoxLayout, QWidget)
 
 class Ui_WZSPI_MainWindow(object):
     def setupUi(self, WZSPI_MainWindow):
@@ -49,6 +49,15 @@ class Ui_WZSPI_MainWindow(object):
 
         self.horizontal_1_project_buttons.addWidget(self.button_convert_project)
 
+        self.button_settings = QPushButton(self.centralwidget)
+        self.button_settings.setObjectName(u"button_settings")
+        self.button_settings.setMaximumSize(QSize(40, 16777215))
+        font = QFont()
+        font.setPointSize(13)
+        self.button_settings.setFont(font)
+
+        self.horizontal_1_project_buttons.addWidget(self.button_settings)
+
         self.horizontal_1_project_buttons.setStretch(0, 1)
         self.horizontal_1_project_buttons.setStretch(1, 1)
         self.horizontal_1_project_buttons.setStretch(2, 1)
@@ -60,8 +69,7 @@ class Ui_WZSPI_MainWindow(object):
         self.horizontal_2_main_content.setObjectName(u"horizontal_2_main_content")
         self.description_text = QTextBrowser(self.centralwidget)
         self.description_text.setObjectName(u"description_text")
-        self.description_text.setMinimumSize(QSize(300, 0))
-        self.description_text.setMaximumSize(QSize(300, 16777215))
+        self.description_text.setMinimumSize(QSize(200, 0))
         self.description_text.setReadOnly(True)
 
         self.horizontal_2_main_content.addWidget(self.description_text)
@@ -76,7 +84,7 @@ class Ui_WZSPI_MainWindow(object):
         self.vertical_pick.setObjectName(u"vertical_pick")
         self.frame_pick = QFrame(self.page_1_pick_instructions)
         self.frame_pick.setObjectName(u"frame_pick")
-        sizePolicy = QSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
+        sizePolicy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         sizePolicy.setHorizontalStretch(0)
         sizePolicy.setVerticalStretch(0)
         sizePolicy.setHeightForWidth(self.frame_pick.sizePolicy().hasHeightForWidth())
@@ -96,6 +104,16 @@ class Ui_WZSPI_MainWindow(object):
         self.button_edit_instructions.setObjectName(u"button_edit_instructions")
 
         self.horizontal_instructions_buttons.addWidget(self.button_edit_instructions)
+
+        self.button_explore_sounds = QPushButton(self.frame_pick)
+        self.button_explore_sounds.setObjectName(u"button_explore_sounds")
+
+        self.horizontal_instructions_buttons.addWidget(self.button_explore_sounds)
+
+        self.button_extract_instructions = QPushButton(self.frame_pick)
+        self.button_extract_instructions.setObjectName(u"button_extract_instructions")
+
+        self.horizontal_instructions_buttons.addWidget(self.button_extract_instructions)
 
 
         self.verticalLayout_6.addLayout(self.horizontal_instructions_buttons)
@@ -211,14 +229,13 @@ class Ui_WZSPI_MainWindow(object):
 
         self.horizontal_changes_buttons.addWidget(self.button_cancel_changes)
 
+        self.button_back = QPushButton(self.frame_edit)
+        self.button_back.setObjectName(u"button_back")
+
+        self.horizontal_changes_buttons.addWidget(self.button_back)
+
 
         self.verticalLayout_12.addLayout(self.horizontal_changes_buttons)
-
-        self.text_yaml_edit = QTextEdit(self.frame_edit)
-        self.text_yaml_edit.setObjectName(u"text_yaml_edit")
-        self.text_yaml_edit.setTabStopDistance(10.000000000000000)
-
-        self.verticalLayout_12.addWidget(self.text_yaml_edit)
 
 
         self.vertical_edit.addWidget(self.frame_edit)
@@ -245,10 +262,20 @@ class Ui_WZSPI_MainWindow(object):
 
         self.horizontalLayout.addWidget(self.button_upload_sd_cutscene)
 
+        self.button_upload_sd_cutscene_folder = QPushButton(self.frame)
+        self.button_upload_sd_cutscene_folder.setObjectName(u"button_upload_sd_cutscene_folder")
+
+        self.horizontalLayout.addWidget(self.button_upload_sd_cutscene_folder)
+
         self.button_upload_hd_cutscene = QPushButton(self.frame)
         self.button_upload_hd_cutscene.setObjectName(u"button_upload_hd_cutscene")
 
         self.horizontalLayout.addWidget(self.button_upload_hd_cutscene)
+
+        self.button_upload_hd_cutscene_folder = QPushButton(self.frame)
+        self.button_upload_hd_cutscene_folder.setObjectName(u"button_upload_hd_cutscene_folder")
+
+        self.horizontalLayout.addWidget(self.button_upload_hd_cutscene_folder)
 
 
         self.verticalLayout_4.addLayout(self.horizontalLayout)
@@ -269,61 +296,18 @@ class Ui_WZSPI_MainWindow(object):
         self.frame_1_create_brwsd.setFrameShadow(QFrame.Shadow.Raised)
         self.verticalLayout_2 = QVBoxLayout(self.frame_1_create_brwsd)
         self.verticalLayout_2.setObjectName(u"verticalLayout_2")
-        self.buttons_brwsd = QHBoxLayout()
-        self.buttons_brwsd.setObjectName(u"buttons_brwsd")
-        self.button_create_brwsd = QPushButton(self.frame_1_create_brwsd)
-        self.button_create_brwsd.setObjectName(u"button_create_brwsd")
+        self.sound_effects_edit = QScrollArea(self.frame_1_create_brwsd)
+        self.sound_effects_edit.setObjectName(u"sound_effects_edit")
+        self.sound_effects_edit.setWidgetResizable(True)
+        self.scrollAreaWidgetContents = QWidget()
+        self.scrollAreaWidgetContents.setObjectName(u"scrollAreaWidgetContents")
+        self.scrollAreaWidgetContents.setGeometry(QRect(0, 0, 235, 570))
+        self.sound_effects_edit.setWidget(self.scrollAreaWidgetContents)
 
-        self.buttons_brwsd.addWidget(self.button_create_brwsd)
-
-        self.button_load_brwsd_folder = QPushButton(self.frame_1_create_brwsd)
-        self.button_load_brwsd_folder.setObjectName(u"button_load_brwsd_folder")
-
-        self.buttons_brwsd.addWidget(self.button_load_brwsd_folder)
-
-
-        self.verticalLayout_2.addLayout(self.buttons_brwsd)
-
-        self.label_description_brwsd = QTextEdit(self.frame_1_create_brwsd)
-        self.label_description_brwsd.setObjectName(u"label_description_brwsd")
-        self.label_description_brwsd.setFrameShape(QFrame.Shape.NoFrame)
-        self.label_description_brwsd.setReadOnly(True)
-
-        self.verticalLayout_2.addWidget(self.label_description_brwsd)
+        self.verticalLayout_2.addWidget(self.sound_effects_edit)
 
 
         self.vertical_create.addWidget(self.frame_1_create_brwsd)
-
-        self.frame_2_create_wzsound = QFrame(self.centralwidget)
-        self.frame_2_create_wzsound.setObjectName(u"frame_2_create_wzsound")
-        self.frame_2_create_wzsound.setFrameShape(QFrame.Shape.StyledPanel)
-        self.frame_2_create_wzsound.setFrameShadow(QFrame.Shadow.Raised)
-        self.verticalLayout_3 = QVBoxLayout(self.frame_2_create_wzsound)
-        self.verticalLayout_3.setObjectName(u"verticalLayout_3")
-        self.button_instructions = QHBoxLayout()
-        self.button_instructions.setObjectName(u"button_instructions")
-        self.button_create_wzsound = QPushButton(self.frame_2_create_wzsound)
-        self.button_create_wzsound.setObjectName(u"button_create_wzsound")
-
-        self.button_instructions.addWidget(self.button_create_wzsound)
-
-        self.button_load_instructions_folder = QPushButton(self.frame_2_create_wzsound)
-        self.button_load_instructions_folder.setObjectName(u"button_load_instructions_folder")
-
-        self.button_instructions.addWidget(self.button_load_instructions_folder)
-
-
-        self.verticalLayout_3.addLayout(self.button_instructions)
-
-        self.label_description_wzsound = QTextEdit(self.frame_2_create_wzsound)
-        self.label_description_wzsound.setObjectName(u"label_description_wzsound")
-        self.label_description_wzsound.setFrameShape(QFrame.Shape.NoFrame)
-        self.label_description_wzsound.setReadOnly(True)
-
-        self.verticalLayout_3.addWidget(self.label_description_wzsound)
-
-
-        self.vertical_create.addWidget(self.frame_2_create_wzsound)
 
         self.frame_4_create_wzsound_hd = QFrame(self.centralwidget)
         self.frame_4_create_wzsound_hd.setObjectName(u"frame_4_create_wzsound_hd")
@@ -348,59 +332,31 @@ class Ui_WZSPI_MainWindow(object):
 
         self.verticalLayout.addLayout(self.buttons_patcher)
 
-        self.label_description_patcher_hd = QTextEdit(self.frame_4_create_wzsound_hd)
-        self.label_description_patcher_hd.setObjectName(u"label_description_patcher_hd")
-        self.label_description_patcher_hd.setFrameShape(QFrame.Shape.NoFrame)
-        self.label_description_patcher_hd.setReadOnly(True)
-
-        self.verticalLayout.addWidget(self.label_description_patcher_hd)
-
-
-        self.vertical_create.addWidget(self.frame_4_create_wzsound_hd)
-
-        self.frame_3_patch_wzsound_sd = QFrame(self.centralwidget)
-        self.frame_3_patch_wzsound_sd.setObjectName(u"frame_3_patch_wzsound_sd")
-        self.frame_3_patch_wzsound_sd.setFrameShape(QFrame.Shape.StyledPanel)
-        self.frame_3_patch_wzsound_sd.setFrameShadow(QFrame.Shadow.Raised)
-        self.frame_3_path_wzsound = QVBoxLayout(self.frame_3_patch_wzsound_sd)
-        self.frame_3_path_wzsound.setSpacing(4)
-        self.frame_3_path_wzsound.setObjectName(u"frame_3_path_wzsound")
-        self.frame_3_path_wzsound.setContentsMargins(6, 6, 6, 6)
         self.button_load_patcher = QHBoxLayout()
         self.button_load_patcher.setObjectName(u"button_load_patcher")
-        self.patch_hd = QPushButton(self.frame_3_patch_wzsound_sd)
+        self.patch_hd = QPushButton(self.frame_4_create_wzsound_hd)
         self.patch_hd.setObjectName(u"patch_hd")
 
         self.button_load_patcher.addWidget(self.patch_hd)
 
-        self.load_hd = QPushButton(self.frame_3_patch_wzsound_sd)
+        self.load_hd = QPushButton(self.frame_4_create_wzsound_hd)
         self.load_hd.setObjectName(u"load_hd")
 
         self.button_load_patcher.addWidget(self.load_hd)
 
 
-        self.frame_3_path_wzsound.addLayout(self.button_load_patcher)
-
-        self.label_description_patcher_sd = QTextEdit(self.frame_3_patch_wzsound_sd)
-        self.label_description_patcher_sd.setObjectName(u"label_description_patcher_sd")
-        self.label_description_patcher_sd.setFrameShape(QFrame.Shape.NoFrame)
-        self.label_description_patcher_sd.setReadOnly(True)
-
-        self.frame_3_path_wzsound.addWidget(self.label_description_patcher_sd)
+        self.verticalLayout.addLayout(self.button_load_patcher)
 
 
-        self.vertical_create.addWidget(self.frame_3_patch_wzsound_sd)
+        self.vertical_create.addWidget(self.frame_4_create_wzsound_hd)
 
-        self.vertical_create.setStretch(0, 1)
         self.vertical_create.setStretch(1, 3)
-        self.vertical_create.setStretch(2, 3)
-        self.vertical_create.setStretch(3, 3)
-        self.vertical_create.setStretch(4, 3)
 
         self.horizontal_2_main_content.addLayout(self.vertical_create)
 
-        self.horizontal_2_main_content.setStretch(1, 3)
-        self.horizontal_2_main_content.setStretch(2, 1)
+        self.horizontal_2_main_content.setStretch(0, 1)
+        self.horizontal_2_main_content.setStretch(1, 2)
+        self.horizontal_2_main_content.setStretch(2, 2)
 
         self.vertical_main.addLayout(self.horizontal_2_main_content)
 
@@ -422,72 +378,33 @@ class Ui_WZSPI_MainWindow(object):
 
     def retranslateUi(self, WZSPI_MainWindow):
         WZSPI_MainWindow.setWindowTitle(QCoreApplication.translate("WZSPI_MainWindow", u"WZSPI_MainWindow", None))
-        self.button_create_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u" Create SD Project", None))
-        self.button_load_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load SD Project", None))
-        self.button_convert_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Convert Modified SD WZSound to Project", None))
-        self.button_create_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create RWAV Extraction Instructions", None))
-        self.button_edit_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Edit RWAV Extraction Instructions", None))
+        self.button_create_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u" Create Project", None))
+        self.button_load_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load Project", None))
+        self.button_convert_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Convert Modified WZSound to Project", None))
+#if QT_CONFIG(tooltip)
+        self.button_settings.setToolTip(QCoreApplication.translate("WZSPI_MainWindow", u"Settings", None))
+#endif // QT_CONFIG(tooltip)
+        self.button_settings.setText(QCoreApplication.translate("WZSPI_MainWindow", u"\u26ef", None))
+        self.button_create_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create Instructions", None))
+        self.button_edit_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Edit Instructions", None))
+        self.button_explore_sounds.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Explore Sounds", None))
+        self.button_extract_instructions.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Extract Instructions", None))
         self.label_options.setText(QCoreApplication.translate("WZSPI_MainWindow", u"All Options", None))
         self.button_move.setText(QCoreApplication.translate("WZSPI_MainWindow", u"<-Move->", None))
         self.label_project.setText(QCoreApplication.translate("WZSPI_MainWindow", u"NO PROJECT LOADED", None))
         self.button_save_changes.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Save Changes", None))
         self.button_cancel_changes.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Cancel Changes", None))
-        self.button_upload_sd_cutscene.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload SD Cutscene Folder", None))
-        self.button_upload_hd_cutscene.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload HD Cutscene Folder", None))
+        self.button_back.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Back", None))
+        self.button_upload_sd_cutscene.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload SD WZSound", None))
+        self.button_upload_sd_cutscene_folder.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload SD Cutscene Folder", None))
+        self.button_upload_hd_cutscene.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload HD WZSound", None))
+        self.button_upload_hd_cutscene_folder.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Upload HD Cutscene Folder", None))
         self.combo_allow_cutscene.setItemText(0, QCoreApplication.translate("WZSPI_MainWindow", u"Allow Cutscene Instructions", None))
         self.combo_allow_cutscene.setItemText(1, QCoreApplication.translate("WZSPI_MainWindow", u"Disallow Cutscene Instructions", None))
 
-        self.button_create_brwsd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create SD Project BRWSD", None))
-        self.button_load_brwsd_folder.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load Project Folder", None))
-        self.label_description_brwsd.setHtml(QCoreApplication.translate("WZSPI_MainWindow", u"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
-"<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\n"
-"p, li { white-space: pre-wrap; }\n"
-"hr { height: 1px; border-width: 0; }\n"
-"li.unchecked::marker { content: \"\\2610\"; }\n"
-"li.checked::marker { content: \"\\2612\"; }\n"
-"</style></head><body style=\" font-family:'Segoe UI'; font-size:9pt; font-weight:400; font-style:normal;\">\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-weight:700; font-style:italic; text-decoration: underline;\">Create SD Project BRWSD</span> Requirements:</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> - Moved at least one instruction file to the right</p></body></html>", None))
-        self.button_create_wzsound.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Create SD WZSound Patcher Instructions", None))
-        self.button_load_instructions_folder.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load Instructions Folder", None))
-        self.label_description_wzsound.setHtml(QCoreApplication.translate("WZSPI_MainWindow", u"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
-"<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\n"
-"p, li { white-space: pre-wrap; }\n"
-"hr { height: 1px; border-width: 0; }\n"
-"li.unchecked::marker { content: \"\\2610\"; }\n"
-"li.checked::marker { content: \"\\2612\"; }\n"
-"</style></head><body style=\" font-family:'Segoe UI'; font-size:9pt; font-weight:400; font-style:normal;\">\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-weight:700; font-style:italic; text-decoration: underline;\">Create SD WZSound Patcher Instructions</span> Requirements:</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> - Moved at least one instruction file to the right</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-rig"
-                        "ht:0px; -qt-block-indent:0; text-indent:0px;\"> - Created BRWSD Project</p></body></html>", None))
         self.patch_sd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Patch SD WZSound", None))
         self.load_sd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load SD WZSound Folder", None))
-        self.label_description_patcher_hd.setHtml(QCoreApplication.translate("WZSPI_MainWindow", u"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
-"<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\n"
-"p, li { white-space: pre-wrap; }\n"
-"hr { height: 1px; border-width: 0; }\n"
-"li.unchecked::marker { content: \"\\2610\"; }\n"
-"li.checked::marker { content: \"\\2612\"; }\n"
-"</style></head><body style=\" font-family:'Segoe UI'; font-size:9pt; font-weight:400; font-style:normal;\">\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-weight:700; font-style:italic; text-decoration: underline;\">Patch to SD</span> Requirements:</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> - Moved at least one instruction file to the right</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0;"
-                        " text-indent:0px;\"> - Created BRWSD Project</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> - Created WZSound Patcher Instructions</p></body></html>", None))
         self.patch_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Patch HD WZSound", None))
         self.load_hd.setText(QCoreApplication.translate("WZSPI_MainWindow", u"Load HD WZSound Folder", None))
-        self.label_description_patcher_sd.setHtml(QCoreApplication.translate("WZSPI_MainWindow", u"<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.0//EN\" \"http://www.w3.org/TR/REC-html40/strict.dtd\">\n"
-"<html><head><meta name=\"qrichtext\" content=\"1\" /><meta charset=\"utf-8\" /><style type=\"text/css\">\n"
-"p, li { white-space: pre-wrap; }\n"
-"hr { height: 1px; border-width: 0; }\n"
-"li.unchecked::marker { content: \"\\2610\"; }\n"
-"li.checked::marker { content: \"\\2612\"; }\n"
-"</style></head><body style=\" font-family:'Segoe UI'; font-size:9pt; font-weight:400; font-style:normal;\">\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"><span style=\" font-weight:700; font-style:italic; text-decoration: underline;\">Patch to HD</span> Requirements:</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> - Moved at least one instruction file to the right</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0;"
-                        " text-indent:0px;\"> - Created BRWSD Project</p>\n"
-"<p style=\" margin-top:0px; margin-bottom:0px; margin-left:0px; margin-right:0px; -qt-block-indent:0; text-indent:0px;\"> - Have HD WZSound</p></body></html>", None))
     # retranslateUi
 

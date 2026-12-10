@@ -1,37 +1,28 @@
 # WZSound Patcher Instruction Generator
 
-The WZSound Patcher Instruction program is a program design to make the modification of .brsar files, more specifically WZSound.brsar, much easier to do.
-This program is intended to be useful for SSRando by making the patching of the file easier and faster. 
-This program can be used to patch WZSound files for both SD and HD (If you have both WZSound files from their respective games.)
-It also creates a patch instruction folder for SD which creates a folder of all the rwav files you want to modify along with a file explaining where those rwavs should be patched.
+This program makes it easy to replace sounds in Skyward Sword's `WZSound.brsar` and its cutscene files, for both the Wii version (SD) and the Switch version (HD). It is intended to be useful for SSRando.
 
+You work in a project: you pick the sounds you want to change, give them replacements, and patch them into the game file.
 
-# The following is the steps of how the program operates:
+## How to use it
 
-1. Create a Project.
-    a. A project folder can be created by either creating a new project or converting a previously modified WZSound.
-    b. Creating a new project just creates a folder with the name you give it, to store all future changes.
-    c. Converting a project will ask for a modified WZSound. It will then convert that file into a project.
-    d. You can load any of your projects.
+1. **Create a project.** Start a new one, or use "Convert Modified WZSound to Project" to turn an already modified WZSound into a project. Projects you made before can be loaded again.
 
-2. Select instruction files to get the sounds you want to edit.
-    a. An instruction file is a YAML containing information on which RWAVs from which indexes need to be extracted.
-    b. The user can edit or create new instruction files if they wish, or can use the default ones.
-        1. The program itself has the ability to create and edit YAMLs.
-        2. When you give the WZSound, it will create an "Index" folder which will contain all indexes from WZSound.
-        3. You can use the information in that folder to create new instructions.
-    c. Instruction files can be created and shared with others.
+2. **Pick instruction files.** An instruction file lists a set of sounds, such as "Zelda Voice". Move the ones you want into your project and their sounds are listed. Standard ones are included, and you can create, edit and share your own.
 
-3. Create a project BRWSD.
-    a. A project BRWSD file is a BRWSD file with every RWAV file you want to modify in it.
-    b. BRWSD can be modified by BrawlCrate and saved (unlike .brsar files), which makes working on it easy.
+3. **Replace sounds.** Select a sound and click "Replace" to open the project's Sound Bank.
+    * Add your own sound files to the Sound Bank and listen to them next to the original.
+    * "Edit Clips" opens the editor, where you can join several clips, trim them, add silence and fades, and apply Muffle and Echo.
+    * The replacement can be made as loud as the original, on average or at its peak.
+    * "Use Clips" saves the replacement. Opening it again later brings back the clips and settings it was made with.
 
-4. Create the Patcher Instructions.
-    a. This creates a folder with the RWAV files you modified from the BRWSD project.
-    b. It also has an instruction file that says where one of those RWAV files needs to be patched in WZSound.
+4. **Patch.** "Patch SD WZSound" and "Patch HD WZSound" write your replacements into the game file. Each one only needs the files of its own version, and a replacement can be longer or shorter than the original.
 
-5. Patch to SD WZSound.
-    a. The sounds get patched by inserting the RWAV data at the location specified by the instruction file created in the last step.
+Hover over any button or control in the program to read what it does.
 
-6. Patch to HD WZSound.
-    a. This will basically just search for the unmodified RWAVs, and when found in the HD WZSound, will insert the modified RWAV at that location.
+## Good to know
+
+* The WZSound and cutscene files you upload have to be unmodified. They are checked when you upload them.
+* A sound that is used in several places only has to be replaced once: patching replaces every copy, in WZSound and in the cutscene files.
+* A WZSound patched by this program remembers its project's name and instruction files, so converting it gives that project back.
+* Replacements are WAV files in the project's `ModifiedWavs` folder. Your original sound files are never changed.

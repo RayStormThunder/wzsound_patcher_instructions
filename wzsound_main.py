@@ -1,14 +1,10 @@
-import yaml
 import os
 import sys
 import shutil
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
-from GUI.ui_form import Ui_WZSPI_MainWindow
-from rwar_extract import extract_rwar_files
-from rwav_extract import setup_extraction
-from GUI.wzspi_mainwindow import WZSPI_MainWindow, MissingBrsarDialog  # Assuming this is your main window class
+from PySide6.QtWidgets import QApplication
+from GUI.wzspi_mainwindow import WZSPI_MainWindow
 
 # Import version information
 try:
@@ -16,14 +12,18 @@ try:
 except ImportError:
 	VERSION, COMMIT_ID = "v0.0.0", "badcafe"
 
+# Only a build made with the local build script sets this.  It lets the hover
+# descriptions be edited in the program (see GUI/hover_editor.py).
+try:
+	from version import LOCAL_BUILD
+except ImportError:
+	LOCAL_BUILD = False
+
 # EXE location
 working_directory = os.path.dirname(sys.executable)
 
-# File/Folder Paths
-INSTRUCTIONS_FOLDER = os.path.join(working_directory, "Instructions")
-
 # Folders that need to be extracted
-bundled_folders = ["Instructions", "ProgramData"]
+bundled_folders = ["Instructions"]
 
 def check_or_create_version_txt() -> tuple[bool, str]:
 	"""
@@ -63,7 +63,8 @@ def check_or_create_version_txt() -> tuple[bool, str]:
 
 def backup_instructions(old_version_for_backup: str) -> None:
 	"""
-	COPIES existing Instructions/* (except Instructions/Backup) into:
+	COPIES existing Instructions/* (except Instructions/Backup and the extracted
+	sounds in Instructions/Sounds) into:
 	Instructions/Backup/<old_version_for_backup>/
 	Leaves the originals in place.
 	"""
@@ -76,7 +77,7 @@ def backup_instructions(old_version_for_backup: str) -> None:
 	os.makedirs(version_backup_dir, exist_ok=True)
 
 	for name in os.listdir(instructions_dir):
-		if name == "Backup":
+		if name in ("Backup", "Sounds"):
 			continue
 
 		src = os.path.join(instructions_dir, name)
@@ -132,20 +133,6 @@ def extract_folders(force_copy: bool = False):
 				print(f"Copied file: {item} -> {folder}")
 
 
-def check_wzsound_file(error_window):
-	program_data_dir = os.path.join(working_directory, "ProgramData")
-	wzsound_path = os.path.join(program_data_dir, "WZSound.brsar")
-
-	if not os.path.exists(wzsound_path):
-		print("WZSound.brsar not found. Prompting user to locate it...")
-		dialog = MissingBrsarDialog(program_data_dir, error_window)
-		result = dialog.exec()
-		if result != QDialog.Accepted:
-			QMessageBox.critical(error_window, "Missing File", "WZSound.brsar is required to continue.")
-			sys.exit(0)
-		else:
-			extract_rwar_files(wzsound_path, working_directory)
-
 def get_icon_path() -> str | None:
 	candidates: list[str] = []
 
@@ -180,18 +167,16 @@ def main():
 		icon = QIcon(icon_path)
 		app.setWindowIcon(icon)
 
-	window = WZSPI_MainWindow(working_directory)
-
+	window = WZSPI_MainWindow(working_directory, edit_descriptions=LOCAL_BUILD is True)
 	if icon_path:
 		window.setWindowIcon(QIcon(icon_path))
-
-	window = WZSPI_MainWindow(working_directory)
 	window.setWindowTitle(f"WZSound Main - {VERSION} - {COMMIT_ID}")
 	if VERSION == "":
 		window.setWindowTitle(f"WZSound Main - LOCAL - {COMMIT_ID}")
 	window.show()
 
-	check_wzsound_file(window)
+	# No WZSound is required to launch. The UI stays greyed out until the user
+	# uploads an SD or HD WZSound with the upload buttons.
 	sys.exit(app.exec())
 
 if __name__ == "__main__":
