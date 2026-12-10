@@ -1357,7 +1357,7 @@ def test_clips_are_joined_into_one_replacement():
 
     peak = lambda data: max(abs(value) for value in samples(data)[2])
     numpy = rc._np
-    echoes = []
+    echoes, limited = [], []
     for use_numpy in (True, False):
         rc._np = numpy if use_numpy else None
         try:
@@ -1416,8 +1416,33 @@ def test_clips_are_joined_into_one_replacement():
             # All channels by the same amount.
             assert samples(rc.match_level_wav_bytes(wav([100, -50, 100, -50], channels=2), quiet, rc.LEVEL_PEAK)) == (
                 8000, 2, [300, -150, 300, -150])
-            # Never past full scale: this one would have to be twice as loud, and is not.
-            assert as_loud(wav([20000, -100, -100, -100]), wav([20000] * 4), rc.LEVEL_AVERAGE) == [32767, -164, -164, -164]
+            # A sound whose peaks have no room for that is turned up all the same, to be as
+            # loud on average, and its peaks are held under full scale: this one has a
+            # single peak near full scale in a second of a quiet tone, and is to be eight
+            # times as loud.
+            tone = [1000, 1000, -1000, -1000] * 2000
+            tone[4000] = 30000
+            spiky, even = wav(tone), wav([8000, -8000] * 4000)
+            louder = rc.match_level_wav_bytes(spiky, even, rc.LEVEL_AVERAGE)
+            values = samples(louder)[2]
+            average, highest = rc.wav_levels(louder)
+            assert len(values) == 8000 and highest <= 32767
+            assert 8000 * rc.LEVEL_TOLERANCE <= average <= 8000 / rc.LEVEL_TOLERANCE
+            # Away from the peak it is all turned up alike, by more than eight times as
+            # the peak takes some away; the volume comes down ahead of the peak (over a
+            # fiftieth of a second: 160 samples here) and up again after it.
+            assert set(map(abs, values[:3800] + values[4200:])) == {abs(values[0])} and abs(values[0]) > 8000
+            assert abs(values[3900]) < abs(values[0]) and abs(values[4100]) < abs(values[0])
+            assert abs(values[3999]) < abs(values[3900]) and abs(values[4001]) < abs(values[4100])
+            assert values[4000] > 30000 and (values[3999] < 0) == (tone[3999] < 0)        # the wave is as it was
+            # At its peak only it is as loud as it has room for, no more.
+            assert max(map(abs, as_loud(spiky, even, rc.LEVEL_PEAK))) == 8000
+            # It is turned up by so much at most: a sound that is next to nothing but a
+            # peak stays quieter than what it is to be as loud as.
+            click = rc.match_level_wav_bytes(wav([32000] + [1] * 7999), even, rc.LEVEL_AVERAGE)
+            assert rc.wav_levels(click)[0] < 8000 * rc.LEVEL_TOLERANCE and rc.wav_levels(click)[1] <= 32767
+            assert max(map(abs, samples(click)[2][400:])) == round(32767 / 32000 * rc.LIMITER_MAX_DRIVE)
+            limited.append((louder, click))
             # Left as it is: when that is asked for, and when it or the other one is silent.
             silent = wav([0] * 4)
             assert rc.match_level_wav_bytes(quiet, loud, rc.LEVEL_NORMAL) == quiet
@@ -1458,7 +1483,7 @@ def test_clips_are_joined_into_one_replacement():
             assert rc.fade_plan([8, 8]) == (0, [(0, 0, 0)], 0) and rc.fade_plan([(3, 3)]) == (0, [], 0)
         finally:
             rc._np = numpy
-    assert echoes[0] == echoes[1]
+    assert echoes[0] == echoes[1] and limited[0] == limited[1]
 
     app = QApplication.instance() or QApplication([])
     with tempfile.TemporaryDirectory() as root:

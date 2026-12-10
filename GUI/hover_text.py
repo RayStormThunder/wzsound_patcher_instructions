@@ -560,8 +560,11 @@ def get_hover_descriptions() -> dict[str, str]:
                         The Replacement Sound is then turned up until the two match, or turned down if it was the louder
                         one. This is done last, after the clips are joined and the effects are applied, and Play lets
                         you hear the result.<br><br>
-                        It is never turned up so far that it would distort. If its loudest point reaches the maximum
-                        before the averages match, it stays quieter than the Original Sound.<br><br>
+                        If its loudest points reach the maximum before the averages match, it is turned up further
+                        anyway and those loud points are held just under the maximum, so they do not distort. The
+                        volume dips for a moment around each of them, which makes the Replacement Sound more even: its
+                        quiet parts come up more than its loud parts. A sound effect that would need far too much of
+                        that stays a little quieter than the Original Sound.<br><br>
                         Quiet parts count toward the average too: a Silence, a Fade or the end of an Echo makes the
                         average lower, so the rest is turned up more.<br><br>
                         This can not be picked when the Original Sound is not available.

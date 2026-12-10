@@ -1374,6 +1374,39 @@ def echo_wav_bytes(wav_bytes: bytes, amount: float = 0.5) -> bytes:
 LEVEL_NORMAL = "normal"
 LEVEL_AVERAGE = "average"
 LEVEL_PEAK = "peak"
+# A sound may have to be turned up further than its peaks have room for before
+# it is as loud on average as another.  Those peaks are then held under full
+# scale by a limiter: the volume comes down ahead of each of them, over this
+# long, stays down while there are more of them and comes up again as slowly.
+# That leaves the wave of the sound as it is, where clipping it would crackle.
+LIMITER_SECONDS = 0.02
+# It is not turned up by more than this past where its highest peak is at full
+# scale (24 dB): beyond that little is left of how the sound rises and falls.
+LIMITER_MAX_DRIVE = 16.0
+# How close to the level that is wanted is close enough (0.1 dB), and how many
+# times at most a volume is tried to get there.
+LEVEL_TOLERANCE = 0.9886
+LEVEL_STEPS = 24
+
+
+def _levels(channels):
+    """``(average, peak)`` of ``channels`` (the samples of each, as whole
+    numbers): the root of the mean of their squares and the largest of them,
+    whichever way it points.  ``(0.0, 0)`` when there are none."""
+    squares = count = peak = 0
+    for samples in channels:
+        if not len(samples):
+            continue
+        # Whole numbers, so the result is the same with numpy and without it.
+        if _np is not None:
+            values = _np.asarray(samples, dtype=_np.int64)
+            squares += int(_np.dot(values, values))
+            peak = max(peak, int(_np.abs(values).max()))
+        else:
+            squares += sum(sample * sample for sample in samples)
+            peak = max(peak, max(map(abs, samples)))
+        count += len(samples)
+    return (math.sqrt(squares / count) if count else 0.0), peak
 
 
 def wav_levels(wav_bytes: bytes):
@@ -1383,20 +1416,64 @@ def wav_levels(wav_bytes: bytes):
     of; the peak is the largest of them, whichever way it points.  A sound
     without samples has ``(0.0, 0)``."""
     _sample_rate, _num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
-    squares = count = peak = 0
-    for chan in channels:
-        if not len(chan.samples):
-            continue
-        # Whole numbers, so the result is the same with numpy and without it.
-        if _np is not None:
-            values = _np.asarray(chan.samples, dtype=_np.int64)
-            squares += int(_np.dot(values, values))
-            peak = max(peak, int(_np.abs(values).max()))
-        else:
-            squares += sum(sample * sample for sample in chan.samples)
-            peak = max(peak, max(map(abs, chan.samples)))
-        count += len(chan.samples)
-    return (math.sqrt(squares / count) if count else 0.0), peak
+    return _levels([chan.samples for chan in channels])
+
+
+def _peaks_ahead(channels, window):
+    """For each sample of ``channels`` (the samples of each), the largest
+    magnitude among it and the ``window`` samples after it, in any channel:
+    what a limiter has to have made room for by then."""
+    count = len(channels[0])
+    size = window + 1
+    if _np is not None:
+        # The largest of each ``size`` samples in a row, from two passes over blocks
+        # of that many: the largest from a sample to the end of its block, and from
+        # the start of the block the last of them is in up to that one.
+        padded = _np.zeros(-(-(count + window) // size) * size)
+        for samples in channels:
+            _np.maximum(padded[:count], _np.abs(_np.asarray(samples, dtype=_np.float64)), out=padded[:count])
+        blocks = padded.reshape(-1, size)
+        to_here = _np.maximum.accumulate(blocks, axis=1).ravel()
+        from_here = _np.maximum.accumulate(blocks[:, ::-1], axis=1)[:, ::-1].ravel()
+        return _np.maximum(from_here[:count], to_here[window:window + count])
+    loudest = [float(max(abs(samples[index]) for samples in channels)) for index in range(count)]
+    ahead = [0.0] * count
+    waiting = []        # the samples that may still be the largest one: later ones first, each larger than the next
+    first = 0           # where in ``waiting`` those that are near enough begin
+    for index in range(count - 1, -1, -1):
+        while len(waiting) > first and loudest[waiting[-1]] <= loudest[index]:
+            waiting.pop()
+        waiting.append(index)
+        if waiting[first] > index + window:
+            first += 1
+        ahead[index] = loudest[waiting[first]]
+    return ahead
+
+
+def _limited(channels, ahead, window, gain):
+    """``channels`` (the samples of each) turned up by ``gain``, their peaks
+    held under full scale: the volume is, at each sample, the mean of what
+    the peaks from ``window`` samples before it to ``window`` after it leave
+    room for (``ahead`` is ``_peaks_ahead`` of them).  Returns the samples of
+    each channel as 16-bit values."""
+    count = len(ahead)
+    if _np is not None:
+        with _np.errstate(divide="ignore"):
+            room = _np.minimum(1.0, 32767.0 / (ahead * gain))
+        total = _np.cumsum(_np.concatenate((_np.ones(window), room)))
+        before = _np.concatenate(([0.0], total[:count - 1]))
+        volume = (total[window:] - before) / (window + 1) * gain
+        return [_np.clip(_np.rint(_np.asarray(samples, dtype=_np.float64) * volume), -32768, 32767).astype(_np.int64)
+                for samples in channels]
+    total = []
+    running = 0.0
+    for part in [1.0] * window + [min(1.0, 32767.0 / (peak * gain)) if peak else 1.0 for peak in ahead]:
+        running += part
+        total.append(running)
+    volume = [(total[index + window] - (total[index - 1] if index else 0.0)) / (window + 1) * gain
+              for index in range(count)]
+    return [[_clamp16(int(round(sample * volume[index]))) for index, sample in enumerate(samples)]
+            for samples in channels]
 
 
 def match_level_wav_bytes(wav_bytes: bytes, reference_wav_bytes: bytes, level: str = LEVEL_AVERAGE) -> bytes:
@@ -1405,25 +1482,55 @@ def match_level_wav_bytes(wav_bytes: bytes, reference_wav_bytes: bytes, level: s
     (``LEVEL_PEAK``); see ``wav_levels``.  All channels are turned by the same
     amount; its length, sample rate and channels stay as they are.
 
-    It is never turned up past full scale, so a sound whose peak gets there
-    before its average is that of the reference stays quieter than it.  The
-    sound is returned as it is with ``LEVEL_NORMAL``, and when it or the
+    A sound that has to be turned up further than its peaks have room for, to
+    be as loud on average, is turned up all the same and its peaks are held
+    under full scale by a limiter (see ``LIMITER_SECONDS``), which makes it
+    more even: it is turned up until its average is that of the reference, or
+    as far as ``LIMITER_MAX_DRIVE`` lets it be.
+
+    The sound is returned as it is with ``LEVEL_NORMAL``, and when it or the
     reference is silent.
     """
     if level not in (LEVEL_AVERAGE, LEVEL_PEAK):
         return wav_bytes
     which = 1 if level == LEVEL_PEAK else 0
     wanted = wav_levels(reference_wav_bytes)[which]
-    levels = wav_levels(wav_bytes)
+    sample_rate, _num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+    sounds = [chan.samples for chan in channels]
+    levels = _levels(sounds)
     if not wanted or not levels[which]:
         return wav_bytes
     gain = wanted / levels[which]
+    room = 32767.0 / levels[1]      # how far it can be turned up before its highest peak is at full scale
+
+    if level == LEVEL_AVERAGE and gain > max(1.0, room):
+        window = max(1, int(round(LIMITER_SECONDS * sample_rate)))
+        ahead = _peaks_ahead(sounds, window)
+        # The limiter takes some of the loudness away again, so it has to be turned up
+        # more than that; the more, the louder.  The volume that gets the average
+        # there is looked for between this one, which is too little, and the most
+        # there may be, which is tried first: it may not be enough.
+        high = room * LIMITER_MAX_DRIVE
+        low = min(gain, high)
+        gain = high
+        for _step in range(LEVEL_STEPS):
+            limited = _limited(sounds, ahead, window, gain)
+            average = _levels(limited)[0]
+            if wanted * LEVEL_TOLERANCE <= average <= wanted / LEVEL_TOLERANCE or (gain == high and average < wanted):
+                break
+            if average < wanted:
+                low = gain
+            else:
+                high = gain
+            gain = math.sqrt(low * high)
+        for chan, values in zip(channels, limited):
+            chan.samples = values.tolist() if _np is not None else values
+        return _pcm_wav_bytes(sample_rate, channels)
+
     if gain > 1:
-        gain = max(1.0, min(gain, 32767.0 / levels[1]))
+        gain = max(1.0, min(gain, room))
     if gain == 1:
         return wav_bytes
-
-    sample_rate, _num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
     for chan in channels:
         if _np is not None:
             values = _np.asarray(chan.samples, dtype=_np.float64) * gain
