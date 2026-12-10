@@ -26,14 +26,3 @@ Hover over any button or control in the program to read what it does.
 * A sound that is used in several places only has to be replaced once: patching replaces every copy, in WZSound and in the cutscene files.
 * A WZSound patched by this program remembers its project's name and instruction files, so converting it gives that project back.
 * Replacements are WAV files in the project's `ModifiedWavs` folder. Your original sound files are never changed.
-
-## Instruction files
-
-Instruction files are YAML files in the `Instructions` folder. The easiest way to make one is "Create Instructions" in the program, where you listen to the sounds and tick the ones you want. Written by hand, one looks like this:
-
-```yaml
-Index_0043:
-  - 1 - 13
-```
-
-`Index_0043` is the index the sounds are in and `1 - 13` is the range of sounds in it (that one is Beedle's voice). Cutscene sounds use a key like `Demo05_01_0000` instead. The numbers are always the SD ones, also when you patch HD.
