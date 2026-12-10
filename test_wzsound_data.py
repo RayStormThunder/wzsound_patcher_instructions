@@ -1079,6 +1079,16 @@ def test_default_volume_of_replacements():
             assert left.underMouse() and over.underMouse()
             assert window._clear_stale_hover(at) >= 1
             assert not left.underMouse() and over.underMouse()
+            # So is a list, whose own ``update`` is another one than a widget's.
+            enter(window.ui.list_options)
+            assert window._clear_stale_hover(at) == 1 and not window.ui.list_options.underMouse()
+            # Every kind of widget there is in the window can be told.
+            everything = window.findChildren(gui.QWidget)
+            for widget in everything:
+                enter(widget)
+            assert window._clear_stale_hover(None) >= len(everything)
+            assert not any(widget.underMouse() for widget in everything)
+            enter(over)
             # That is looked into once the mouse is over something else.
             enter(left)
             window._hover_at, window._hover_ticks = left, 0

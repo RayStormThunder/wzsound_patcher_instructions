@@ -2285,7 +2285,7 @@ class WZSPI_MainWindow(QMainWindow):
                         QApplication.sendEvent(widget, QEvent(QEvent.Leave))
                         if widget.testAttribute(Qt.WA_Hover):
                                 QApplication.sendEvent(widget, QHoverEvent(QEvent.HoverLeave, away, away, away))
-                        widget.update()
+                        QWidget.update(widget)      # a list's own ``update`` wants an item
                         told += 1
                 return told
 
