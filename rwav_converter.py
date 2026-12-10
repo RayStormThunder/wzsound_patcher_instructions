@@ -1368,6 +1368,71 @@ def echo_wav_bytes(wav_bytes: bytes, amount: float = 0.5) -> bytes:
     return _pcm_wav_bytes(sample_rate, channels)
 
 
+# How loud a sound is made compared with another one (see
+# ``match_level_wav_bytes``): left as it is, as loud on average, or with the
+# same peak.
+LEVEL_NORMAL = "normal"
+LEVEL_AVERAGE = "average"
+LEVEL_PEAK = "peak"
+
+
+def wav_levels(wav_bytes: bytes):
+    """How loud a WAV (bytes) is: ``(average, peak)`` of its samples as 16-bit
+    values, all of its channels together.  The average is the root of the mean
+    of their squares (RMS), which is what an average level in decibels is taken
+    of; the peak is the largest of them, whichever way it points.  A sound
+    without samples has ``(0.0, 0)``."""
+    _sample_rate, _num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+    squares = count = peak = 0
+    for chan in channels:
+        if not len(chan.samples):
+            continue
+        # Whole numbers, so the result is the same with numpy and without it.
+        if _np is not None:
+            values = _np.asarray(chan.samples, dtype=_np.int64)
+            squares += int(_np.dot(values, values))
+            peak = max(peak, int(_np.abs(values).max()))
+        else:
+            squares += sum(sample * sample for sample in chan.samples)
+            peak = max(peak, max(map(abs, chan.samples)))
+        count += len(chan.samples)
+    return (math.sqrt(squares / count) if count else 0.0), peak
+
+
+def match_level_wav_bytes(wav_bytes: bytes, reference_wav_bytes: bytes, level: str = LEVEL_AVERAGE) -> bytes:
+    """Return the WAV (bytes) turned up or down to be as loud as
+    ``reference_wav_bytes``: on average (``LEVEL_AVERAGE``) or at its peak
+    (``LEVEL_PEAK``); see ``wav_levels``.  All channels are turned by the same
+    amount; its length, sample rate and channels stay as they are.
+
+    It is never turned up past full scale, so a sound whose peak gets there
+    before its average is that of the reference stays quieter than it.  The
+    sound is returned as it is with ``LEVEL_NORMAL``, and when it or the
+    reference is silent.
+    """
+    if level not in (LEVEL_AVERAGE, LEVEL_PEAK):
+        return wav_bytes
+    which = 1 if level == LEVEL_PEAK else 0
+    wanted = wav_levels(reference_wav_bytes)[which]
+    levels = wav_levels(wav_bytes)
+    if not wanted or not levels[which]:
+        return wav_bytes
+    gain = wanted / levels[which]
+    if gain > 1:
+        gain = max(1.0, min(gain, 32767.0 / levels[1]))
+    if gain == 1:
+        return wav_bytes
+
+    sample_rate, _num_samples, channels = _read_wav(io.BytesIO(wav_bytes))
+    for chan in channels:
+        if _np is not None:
+            values = _np.asarray(chan.samples, dtype=_np.float64) * gain
+            chan.samples = _np.clip(_np.rint(values), -32768, 32767).astype(_np.int64).tolist()
+        else:
+            chan.samples = [_clamp16(int(round(sample * gain))) for sample in chan.samples]
+    return _pcm_wav_bytes(sample_rate, channels)
+
+
 # --------------------------------------------------------------------------- #
 # CLI                                                                          #
 # --------------------------------------------------------------------------- #

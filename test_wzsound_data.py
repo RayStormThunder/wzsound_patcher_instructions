@@ -1401,6 +1401,29 @@ def test_clips_are_joined_into_one_replacement():
             assert values[0] == round(30000 * 32767 / 48000) and values[2000] == 32767
             echoes.append(long)
 
+            # Volume: how loud a sound is, on average (the root of the mean of the squares
+            # of its samples) and at its peak...
+            quiet, loud = wav([100, -300, 100, -300]), wav([3000, -1000, 3000, -1000, 0, 0, 0, 0])
+            assert rc.wav_levels(quiet) == (math.sqrt(50000), 300) and rc.wav_levels(loud) == (math.sqrt(2500000), 3000)
+            assert rc.wav_levels(wav([])) == (0.0, 0)
+            # ...and a sound turned up or down to be as loud as another in one of those.
+            as_loud = lambda sound, other, level: samples(rc.match_level_wav_bytes(sound, other, level))[2]
+            assert as_loud(quiet, loud, rc.LEVEL_AVERAGE) == [707, -2121, 707, -2121]
+            assert as_loud(quiet, loud, rc.LEVEL_PEAK) == [1000, -3000, 1000, -3000]
+            assert as_loud(loud, quiet, rc.LEVEL_AVERAGE) == [424, -141, 424, -141, 0, 0, 0, 0]
+            assert as_loud(loud, quiet, rc.LEVEL_PEAK) == [300, -100, 300, -100, 0, 0, 0, 0]
+            assert abs(rc.wav_levels(rc.match_level_wav_bytes(loud, quiet, rc.LEVEL_AVERAGE))[0] - rc.wav_levels(quiet)[0]) < 1
+            # All channels by the same amount.
+            assert samples(rc.match_level_wav_bytes(wav([100, -50, 100, -50], channels=2), quiet, rc.LEVEL_PEAK)) == (
+                8000, 2, [300, -150, 300, -150])
+            # Never past full scale: this one would have to be twice as loud, and is not.
+            assert as_loud(wav([20000, -100, -100, -100]), wav([20000] * 4), rc.LEVEL_AVERAGE) == [32767, -164, -164, -164]
+            # Left as it is: when that is asked for, and when it or the other one is silent.
+            silent = wav([0] * 4)
+            assert rc.match_level_wav_bytes(quiet, loud, rc.LEVEL_NORMAL) == quiet
+            assert rc.match_level_wav_bytes(silent, loud, rc.LEVEL_AVERAGE) == silent
+            assert rc.match_level_wav_bytes(loud, silent, rc.LEVEL_PEAK) == loud
+
             # Fading: a fade among the parts is no sound.  It tells how far it reaches into
             # the sound ahead of it and into the sound after it.
             up, down = wav([1000] * 8), wav([-3000] * 8)
@@ -1447,7 +1470,7 @@ def test_clips_are_joined_into_one_replacement():
             os.path.join(root, "Instructions", "Mine.yaml"): b"Index_0005:\n  - 0 - 1\n",
             os.path.join(project, "instructions.yaml"): b"- Mine\n",
             os.path.join(root, "ProgramData", "WZSoundSD", "WZSound.brsar"): b"",
-            os.path.join(root, "Indexes", "Index_0005", "Audio_0000.wav"): wav([0] * 50),
+            os.path.join(root, "Indexes", "Index_0005", "Audio_0000.wav"): wav([400, -400] * 25),
         }
         files.update({os.path.join(bank, name): data for name, data in sounds.items()})
         for path, data in files.items():
@@ -1493,7 +1516,16 @@ def test_clips_are_joined_into_one_replacement():
                 assert view.original_play_btn.isEnabled() and view.original_seek.isEnabled()
                 panels = [view.original_play_btn.parentWidget(), view.play_btn.parentWidget()]
                 assert panels[0] is not panels[1] and all(isinstance(panel, gui.QFrame) for panel in panels)
-                assert [panel.findChild(gui.QLabel).text() for panel in panels] == ["Original Sound", "Replacement"]
+                assert [panel.findChild(gui.QLabel).text() for panel in panels] == ["Original Sound", "Replacement Sound"]
+                # Between the two is how loud the replacement is made, one of three: as it is to begin with.
+                levels = list(view.level_buttons.values())
+                assert [button.text() for button in levels] == ["Normal DB", "Match AVG DB", "Match Peak DB"]
+                assert [button.isChecked() for button in levels] == [True, False, False]
+                assert all(button.isEnabled() for button in levels)
+                section = levels[0].parentWidget()
+                assert isinstance(section, gui.QFrame) and all(button.parentWidget() is section for button in levels)
+                order = [view.layout().indexOf(widget) for widget in (panels[0], section, panels[1])]
+                assert order == sorted(order) and order[2] - order[0] == 2
                 assert view.original_seek.clip_spans == []                # the colours are those of the clips
                 # Only one of the two plays at a time (told here by what the players are asked
                 # to do, which does not depend on a sound device).
@@ -1541,7 +1573,7 @@ def test_clips_are_joined_into_one_replacement():
                 view.clip_list.setCurrentRow(0)
                 assert not view.bar.fixed_start                           # a sound again
                 # The effects are a slider each, with none of it to begin with.
-                assert vars(view.effects()) == {"muffle": 0, "echo": 0}
+                assert vars(view.effects()) == {"muffle": 0, "echo": 0, "level": "normal"}
                 assert [slider.minimum() for slider in (view.muffle_slider, view.echo_slider)] == [0, 0]
                 assert not view.findChildren(gui.QCheckBox)
                 # The bar that trims has the colour its clip has in the seek bar: the first
@@ -1628,7 +1660,7 @@ def test_clips_are_joined_into_one_replacement():
             gui.ClipsView.exec = back
             window.panel_replace.click()                                  # b is picked: it joins the clips
             assert [clip.name for clip in window._bank_clips] == ["Fade", "Silence", "c.wav", "b.wav"]
-            assert window._bank_clips[2].length == 2000 and vars(window._bank_effects) == {"muffle": 45, "echo": 100}
+            assert window._bank_clips[2].length == 2000 and vars(window._bank_effects) == {"muffle": 45, "echo": 100, "level": "normal"}
             assert clip_marks() == {"a.wav": "", "b.wav": "Clip 2", "c.wav": "Clip 1"}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
 
@@ -1637,7 +1669,7 @@ def test_clips_are_joined_into_one_replacement():
             gui.ClipsView.exec = lambda view: (
                 effects.append(vars(view.effects())) or view.reject() or view.result())
             window.panel_replace.click()
-            assert effects == [{"muffle": 45, "echo": 100}]
+            assert effects == [{"muffle": 45, "echo": 100, "level": "normal"}]
             assert window._bank_effects is None
             assert window._bank_clips == [] and set(clip_marks().values()) == {""}
             assert not os.path.exists(replacement) and window.panel_test.text() == "Back"
@@ -1667,7 +1699,7 @@ def test_clips_are_joined_into_one_replacement():
             assert window.panel_test.text() == "Replace" and window.count_label.text() == "1/2 replaced"
             assert wp.load_sound_bank_uses(project) == {target: ["c.wav", "a.wav"]}
             assert wp.sound_bank_users(project) == {os.path.normcase(c): [target], os.path.normcase(a): [target]}
-            echo_only = {"muffle": 0, "echo": 30}
+            echo_only = {"muffle": 0, "echo": 30, "level": "normal"}
             assert wp.sound_bank_recipe(project, target) == ([
                 {"path": c, "start": 400, "length": 1600, "total": 2400}, {"silence": 0.25},
                 {"path": a, "start": 0, "length": 800, "total": 800}, {"fade": {"out": 0.125, "in": 0.125}}], echo_only)
@@ -1707,7 +1739,7 @@ def test_clips_are_joined_into_one_replacement():
             # A fade kept while it had one length, for which its clips overlapped: it still does.
             kept = gui.Clip.from_record({"fade": 0.25})
             assert (kept.fade_out, kept.fade_in) == (125, 125)
-            assert vars(window._bank_effects) == {"muffle": 35, "echo": 0}
+            assert vars(window._bank_effects) == {"muffle": 35, "echo": 0, "level": "normal"}      # as it is: nothing else was kept
             # Before that the slider was in percent of half a second, and had a checkbox.
             assert gui.Effects.fade_seconds_of({"fade": 50}) == 0.25
             assert gui.Effects.fade_seconds_of({"fade": True, "fade_amount": 16}) == 0.08
@@ -1723,7 +1755,9 @@ def test_clips_are_joined_into_one_replacement():
             assert clip_marks() == {"a.wav": "Clip 2", "b.wav": "Clip 1", "c.wav": ""}
             # One made while an effect had a checkbox next to its slider: none of an effect that was not ticked.
             assert vars(gui.Effects.from_record({"muffle": False, "muffle_amount": 100, "echo": True, "echo_amount": 30})) == {
-                "muffle": 0, "echo": 30}
+                "muffle": 0, "echo": 30, "level": "normal"}
+            assert gui.Effects.from_record({"level": "peak"}).level == "peak"
+            assert gui.Effects.from_record({"level": "loudest"}).level == "normal"
 
             # Muffle applies to what is used: to all the clips joined...
             def use_muffled(view):
@@ -1774,6 +1808,51 @@ def test_clips_are_joined_into_one_replacement():
                 used = f.read()
             assert used == rc.echo_wav_bytes(rc.muffle_wav_bytes(rc.join_wav_bytes([(sounds["c.wav"], 0, 1200)]), 0.3), 0.8)
             assert rc.wav_info(used) == (8000, 1, 1200 + 5 * 2000)
+
+            # The volume: last of all the replacement is made as loud as the original, which is
+            # 400 all through here, at its peak or on average.
+            def as_loud_as_the_original(view):
+                assert [clip.name for clip in view.clips()] == ["c.wav", "a.wav"]
+                view.muffle_slider.setValue(0)
+                view.echo_slider.setValue(0)
+                assert view.level_buttons["normal"].isChecked()
+                assert samples(view._preview_wav())[2] == [3] * 1200 + [1] * 800
+                view.play_btn.click()
+                view.level_buttons["peak"].click()                        # what is played is made anew
+                assert view._preview_stale and view.player.playbackState() == gui.QMediaPlayer.StoppedState
+                assert samples(view._preview_wav())[2] == [400] * 1200 + [133] * 800
+                view.level_buttons["average"].click()
+                assert samples(view._preview_wav())[2] == [498] * 1200 + [166] * 800
+                view.muffle_slider.setValue(100)                          # after the effects
+                assert view._preview_wav() == rc.match_level_wav_bytes(
+                    rc.muffle_wav_bytes(view._trimmed_wav()), view._original_wav, rc.LEVEL_AVERAGE)
+                view.muffle_slider.setValue(0)
+                assert vars(view.effects()) == {"muffle": 0, "echo": 0, "level": "average"}
+                view._use_clips()
+                return view.result()
+
+            gui.ClipsView.exec = as_loud_as_the_original
+            window.panel_test.click()
+            window._select_bank_sound(a)
+            window.panel_replace.click()
+            with open(replacement, "rb") as f:
+                assert samples(f.read()) == (8000, 1, [498] * 1200 + [166] * 800)
+            # It is kept with how the sound was made, and is back with that.
+            assert wp.sound_bank_recipe(project, target)[1] == {"muffle": 0, "echo": 0, "level": "average"}
+            window.panel_test.click()
+            assert window._bank_effects.level == "average"
+            choices = []
+            gui.ClipsView.exec = lambda view: choices.append(
+                [(button.isChecked(), button.isEnabled()) for button in view.level_buttons.values()]) or view._back_to_bank()
+            window.panel_replace.click()
+            # Without the original there is nothing to be as loud as: the sound is left as it is.
+            window._original_wav = lambda keys: None
+            try:
+                window.panel_replace.click()
+            finally:
+                del window._original_wav
+            assert choices == [[(False, True), (True, True), (False, True)], [(True, True), (False, False), (False, False)]]
+            window.panel_test.click()       # Back
 
             # A sound that was not made on the sound bank has nothing to bring back.
             wp.set_sound_bank_use(project, target)
@@ -1918,7 +1997,7 @@ def test_clips_are_joined_into_one_replacement():
             # Under what it is for come the clips, the original sound and the replacement with
             # its effects, each panel under its name: nothing explains it there.
             assert seen["clips"] == [2] and seen["texts"] == [
-                "Replacing " + window._row_buttons[target][0].text(), "Original Sound", "Replacement",
+                "Replacing " + window._row_buttons[target][0].text(), "Original Sound", "Replacement Sound",
                 "Muffle", "0%", "Echo", "0%", "b.wav", "0.20s of 0.20s kept", "0.00s / 0.30s"], seen["texts"]
             assert state() == [True, True, False, False, True]         # used: the project's sounds again
             with open(replacement, "rb") as f:

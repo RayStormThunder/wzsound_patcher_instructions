@@ -820,18 +820,33 @@ class ClipSeekBar(QSlider):
                 painter.end()
 
 
-class Effects:
-        """How much of each effect there is where a replacement is trimmed, as its
-        slider says, in percent: "Muffle" and "Echo".  At 0 there is none of it."""
+# How loud a replacement is made compared with the sound it replaces: what that is
+# kept as, what its button says and the description of that button.
+LEVELS = (
+        (rwav_converter.LEVEL_NORMAL, "Normal DB", "trim_level_normal"),
+        (rwav_converter.LEVEL_AVERAGE, "Match AVG DB", "trim_level_average"),
+        (rwav_converter.LEVEL_PEAK, "Match Peak DB", "trim_level_peak"),
+)
 
-        def __init__(self, muffle=0, echo=0):
+
+class Effects:
+        """How the effects are set where a replacement is trimmed.  ``muffle`` and
+        ``echo`` are how much of "Muffle" and "Echo" there is, as its slider says,
+        in percent: at 0 there is none of it.  ``level`` is how loud the
+        replacement is made compared with the sound it replaces: one of ``LEVELS``."""
+
+        def __init__(self, muffle=0, echo=0, level=rwav_converter.LEVEL_NORMAL):
                 self.muffle = muffle
                 self.echo = echo
+                self.level = level
 
         @classmethod
         def from_record(cls, record):
                 """The effects that ``record`` (``vars`` of them) was kept of."""
-                return cls(cls._percent(record, "muffle"), cls._percent(record, "echo"))
+                level = record.get("level")
+                if level not in [kept for kept, _name, _hover_key in LEVELS]:
+                        level = rwav_converter.LEVEL_NORMAL     # kept before there was such a thing, or not one of them
+                return cls(cls._percent(record, "muffle"), cls._percent(record, "echo"), level)
 
         @staticmethod
         def _percent(record, name):
@@ -861,14 +876,16 @@ class _TrimView(QWidget):
         From top to bottom it has what it is for (``title``), the clips the
         replacement is made of, and two panels where the player was, each with
         its name: "Original Sound", which plays the sound that is replaced as
-        the game has it (``original``, the path of its WAV), and "Replacement":
-        the effects (a slider each), the bar that trims the sound, the row that
-        plays it and the buttons that end the trimming.  Only one of the two
-        plays at a time.
+        the game has it (``original``, the path of its WAV), and "Replacement
+        Sound": the effects (a slider each), the bar that trims the sound, the
+        row that plays it and the buttons that end the trimming.  Only one of
+        the two plays at a time.  Between the two panels is how loud the
+        replacement is made, one of three (``LEVELS``): as it is, or as loud as
+        the original on average or at its peak.
 
         The replacement is played as it would be used (``_preview_wav``), from
         a temporary file.  ``result_wav`` holds the chosen audio once the view
-        is accepted.  ``effects`` is how the sliders start."""
+        is accepted.  ``effects`` is how the sliders and that choice start."""
 
         def __init__(self, parent=None, effects=None, title="", original=None):
                 super().__init__(parent)
@@ -896,6 +913,31 @@ class _TrimView(QWidget):
                 self.original_output = QAudioOutput()
                 self.original_player = QMediaPlayer()
                 self.original_player.setAudioOutput(self.original_output)
+                self._original_wav = None       # its WAV (bytes), when it can be read
+                if self._original:
+                        try:
+                                with open(self._original, "rb") as f:
+                                        data = f.read()
+                                rwav_converter.wav_levels(data)
+                                self._original_wav = data
+                        except Exception as e:
+                                print(f"[WARN] Could not read the original sound: {e}")
+
+                # How loud what would be used is made: as it is, or as loud as the original,
+                # which takes having that one.
+                normal = rwav_converter.LEVEL_NORMAL
+                wanted = effects.level if self._original_wav is not None else normal
+                self.level_buttons = {}     # by what they are kept as
+                self._level_group = QButtonGroup(self)
+                for level, name, hover_key in LEVELS:
+                        button = QRadioButton(name, self)
+                        button.setChecked(level == wanted)
+                        button.setEnabled(level == normal or self._original_wav is not None)
+                        self._hook_hover(button, hover_key)
+                        self._level_group.addButton(button)
+                        self.level_buttons[level] = button
+                for button in self.level_buttons.values():
+                        button.toggled.connect(lambda on: self._preview_changed(self._seconds) if on else None)
 
         def _effect_row(self, name, amount, hover_key):
                 """A row of the effects: the name of an effect, the slider for how much of
@@ -948,12 +990,21 @@ class _TrimView(QWidget):
                         for widget in (self.original_play_btn, self.original_seek):
                                 widget.setEnabled(False)
 
+                # Between the two: how loud the replacement is made, compared with the original.
+                levels = QFrame(self)
+                levels.setFrameShape(QFrame.StyledPanel)
+                choice = QHBoxLayout(levels)
+                choice.setContentsMargins(6, 4, 6, 4)
+                for button in self.level_buttons.values():
+                        choice.addWidget(button, 1)
+                layout.addWidget(levels)
+
                 panel = QFrame(self)
                 panel.setFrameShape(QFrame.StyledPanel)
                 box = QVBoxLayout(panel)
                 box.setContentsMargins(6, 4, 6, 4)
                 box.setSpacing(4)
-                box.addWidget(self._panel_name("Replacement", panel))
+                box.addWidget(self._panel_name("Replacement Sound", panel))
 
                 effects = QGridLayout()
                 effects.setHorizontalSpacing(10)
@@ -1043,8 +1094,9 @@ class _TrimView(QWidget):
                         super().keyPressEvent(event)
 
         def effects(self):
-                """How the sliders are set now."""
-                return Effects(self.muffle_slider.value(), self.echo_slider.value())
+                """How the effects are set now."""
+                level = next(level for level, button in self.level_buttons.items() if button.isChecked())
+                return Effects(self.muffle_slider.value(), self.echo_slider.value(), level)
 
         def _player_row(self, player, toggle, tip):
                 """A row that plays what ``player`` holds: the play button (which calls
@@ -1090,17 +1142,21 @@ class _TrimView(QWidget):
 
         def _preview_wav(self):
                 """The sound as it would be used now, as a WAV (bytes): trimmed, then
-                muffled and given an echo as much as their sliders say."""
+                muffled and given an echo as much as their sliders say and, last of
+                all, made as loud as the original if that is chosen."""
                 wav = self._trimmed_wav()
-                muffle, echo = self.muffle_slider.value(), self.echo_slider.value()
-                if not (muffle or echo):
+                effects = self.effects()
+                matched = effects.level != rwav_converter.LEVEL_NORMAL and self._original_wav is not None
+                if not (effects.muffle or effects.echo or matched):
                         return wav
                 QApplication.setOverrideCursor(Qt.WaitCursor)
                 try:
-                        if muffle:
-                                wav = rwav_converter.muffle_wav_bytes(wav, muffle / 100)
-                        if echo:
-                                wav = rwav_converter.echo_wav_bytes(wav, echo / 100)
+                        if effects.muffle:
+                                wav = rwav_converter.muffle_wav_bytes(wav, effects.muffle / 100)
+                        if effects.echo:
+                                wav = rwav_converter.echo_wav_bytes(wav, effects.echo / 100)
+                        if matched:
+                                wav = rwav_converter.match_level_wav_bytes(wav, self._original_wav, effects.level)
                         return wav
                 finally:
                         QApplication.restoreOverrideCursor()

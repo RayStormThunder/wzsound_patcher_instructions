@@ -518,8 +518,8 @@ def get_hover_descriptions() -> dict[str, str]:
         "trim_seek_slider": """
                 <div style='font-size:14pt;'>Seek Slider<br></div>
                 <div>
-                        Allows you to move to where in the Replacement you want to listen, along with telling you how long
-                        the Replacement is. Its colours show which clip you hear when: the first clip is purple, the
+                        Allows you to move to where in the Replacement Sound you want to listen, along with telling you how
+                        long the Replacement Sound is. Its colours show which clip you hear when: the first clip is purple, the
                         second yellow, the third purple again, and so on. Where a clip fades its colour fades too, so
                         where two clips fade into each other you see one colour turn into the other. A Silence or the
                         end of an Echo has no colour.
@@ -530,8 +530,8 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div style='font-size:14pt;'>Play/Pause Original<br></div>
                 <div>
                         Will play or pause the Original Sound: the sound effect you are replacing, the way the game has
-                        it. Use it to compare the original with your Replacement below. Only one of the two plays at a
-                        time, so playing one pauses the other.
+                        it. Use it to compare the original with your Replacement Sound below. Only one of the two plays
+                        at a time, so playing one pauses the other.
                 </div>
         """,
 
@@ -540,7 +540,44 @@ def get_hover_descriptions() -> dict[str, str]:
                 <div>
                         Allows you to move to where in the Original Sound you want to listen, along with telling you how
                         long the original sound effect is. It has no colours: those belong to the clips of your
-                        Replacement.
+                        Replacement Sound.
+                </div>
+        """,
+
+        "trim_level_normal": """
+                <div style='font-size:14pt;'>Normal DB<br></div>
+                <div>
+                        Leaves the volume of the Replacement Sound the way your clips and effects made it. Nothing is
+                        compared with the Original Sound.
+                </div>
+        """,
+
+        "trim_level_average": """
+                <div style='font-size:14pt;'>Match AVG DB<br></div>
+                <div>
+                        Makes the Replacement Sound as loud as the Original Sound on average. The average volume (in dB)
+                        of the whole Original Sound is compared with the average volume of the whole Replacement Sound.
+                        The Replacement Sound is then turned up until the two match, or turned down if it was the louder
+                        one. This is done last, after the clips are joined and the effects are applied, and Play lets
+                        you hear the result.<br><br>
+                        It is never turned up so far that it would distort. If its loudest point reaches the maximum
+                        before the averages match, it stays quieter than the Original Sound.<br><br>
+                        Quiet parts count toward the average too: a Silence, a Fade or the end of an Echo makes the
+                        average lower, so the rest is turned up more.<br><br>
+                        This can not be picked when the Original Sound is not available.
+                </div>
+        """,
+
+        "trim_level_peak": """
+                <div style='font-size:14pt;'>Match Peak DB<br></div>
+                <div>
+                        Makes the loudest point of the Replacement Sound as loud as the loudest point of the Original
+                        Sound. Only those two peaks (in dB) are compared. The Replacement Sound is then turned up until
+                        its peak matches, or turned down if its peak was the higher one. This is done last, after the
+                        clips are joined and the effects are applied, and Play lets you hear the result.<br><br>
+                        Two sound effects with the same peak can still sound differently loud, for example when one of
+                        them has a single short spike. Match AVG DB compares how loud they are overall.<br><br>
+                        This can not be picked when the Original Sound is not available.
                 </div>
         """,
 
@@ -628,9 +665,9 @@ def get_hover_descriptions() -> dict[str, str]:
         "clips_play_pause": """
                 <div style='font-size:14pt;'>Play/Pause<br></div>
                 <div>
-                        Will play or pause the Replacement: all of the clips, one after another in the order of the list,
-                        each one cropped the way you set it, with the effects applied. Playing it pauses the Original
-                        Sound above.
+                        Will play or pause the Replacement Sound: all of the clips, one after another in the order of the
+                        list, each one cropped the way you set it, with the effects and the volume option applied.
+                        Playing it pauses the Original Sound above.
                 </div>
         """,
 
