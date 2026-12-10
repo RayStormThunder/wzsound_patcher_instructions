@@ -50,9 +50,11 @@ jobs:
         with:
           python-version: "3.10"
 
+      # The versions the program is tested with.  Left to the newest ones, a build
+      # gets a newer Qt (PySide6), whose player lets sounds clip slightly.
       - name: Install Dependencies
         run: |
-          pip install pyinstaller pyyaml PySide6 numpy
+          pip install pyinstaller==6.14.2 pyyaml==6.0.2 PySide6==6.8.0.2 numpy==2.2.4
 
       - name: Build Executable
         shell: cmd
