@@ -319,20 +319,11 @@ def test_setup_again_keeps_replacements_of_renamed_sounds():
         for name in old:
             with open(os.path.join(modified, name), "wb") as f:
                 f.write(name.encode())
-        # What the first one was made as, kept while the default volume has it louder.
-        normal = os.path.join(root, wp.NORMAL_LEVEL_DIR)
-        os.makedirs(normal)
-        with open(os.path.join(normal, "Audio_0200_0003.wav"), "wb") as f:
-            f.write(b"as made")
-        wp._save_levelled(root, {"Audio_0200_0003.wav": "digest"})
 
         assert wp.carry_replacements("SD", old, new, root) == 1
         assert sorted(os.listdir(modified)) == ["Audio_0005_0000.wav", "Audio_0005_0001.wav"]
         with open(os.path.join(modified, "Audio_0005_0000.wav"), "rb") as f:
             assert f.read() == b"Audio_0200_0003.wav"
-        # That goes along with it.
-        assert sorted(os.listdir(normal)) == ["Audio_0005_0000.wav", wp._LEVELLED_NAME]
-        assert wp._load_levelled(root) == {"Audio_0005_0000.wav": "digest"}
 
         # A replacement already stored under the new name is not overwritten.
         with open(os.path.join(modified, "Audio_0200_0003.wav"), "wb") as f:
@@ -937,9 +928,8 @@ def test_load_offers_the_project_opened_last():
 
 def test_default_volume_of_replacements():
     """The setting "Default DB": where the volume of a replacement is chosen it starts
-    as that says, and the replacements that never had one chosen are made as loud as
-    it says when it changes, and are back as they were made with "Normal DB".  Also:
-    a widget the mouse is no longer over is told so."""
+    as that says, unless one was chosen for it before; the replacements there are stay
+    as they are.  Also: a widget the mouse is no longer over is told so."""
     import io
     import json
     import sys
@@ -962,11 +952,6 @@ def test_default_volume_of_replacements():
             handle.writeframes(struct.pack(f"<{len(values)}h", *values))
         return out.getvalue()
 
-    def heard(path):
-        with wave.open(path) as handle:
-            count = handle.getnframes()
-            return list(struct.unpack(f"<{count}h", handle.readframes(count)))
-
     def read(path):
         with open(path, "rb") as f:
             return f.read()
@@ -984,58 +969,35 @@ def test_default_volume_of_replacements():
         made_as = wav([100] * 30 + [50] * 70)
         a_name, b_name = "Audio_0005_0000.wav", "Audio_0005_0001.wav"
         a, b = (os.path.join(project, wp.MODIFIED_DIR, name) for name in (a_name, b_name))
-        normal_dir = os.path.join(project, wp.NORMAL_LEVEL_DIR)
         for path, data in {
             os.path.join(root, "Instructions", "Mine.yaml"): b"Index_0005:\n  - 0 - 1\n",
             os.path.join(project, "instructions.yaml"): b"- Mine\n",
             os.path.join(root, "ProgramData", "WZSoundSD", "WZSound.brsar"): b"",
-            # The original of A is 400 all through; that of B cannot be had.
             os.path.join(root, "Indexes", "Index_0005", "Audio_0000.wav"): wav([400, -400] * 25),
             in_bank: wav([3] * 100), a: made_as, b: made_as,
         }.items():
             write(path, data)
 
         window = gui.WZSPI_MainWindow(root)
-        show_clips, warn = gui.ClipsView.exec, gui.QMessageBox.warning
-        warned = []
-        gui.QMessageBox.warning = staticmethod(lambda _parent, _title, text, *more: warned.append(text))
+        show_clips = gui.ClipsView.exec
         try:
             window.audio_output.setVolume(0)
             window._open_project("Pack")
             assert window.settings["default_level"] == "normal"
-            # Neither replacement ever had a volume chosen for it.
-            assert set(wp.default_level_followers(project)) == {a_name, b_name}
-
-            # Another default: they are made as loud as their original at once, and what
-            # they were made as is kept.  B, whose original cannot be had, is left.
-            window.set_default_level("peak")
-            assert heard(a) == [400] * 30 + [200] * 70 and read(os.path.join(normal_dir, a_name)) == made_as
-            assert read(b) == made_as and len(warned) == 1 and b_name in warned[0] and a_name not in warned[0]
-            with open(os.path.join(root, "ProgramData", "settings.json")) as f:
-                assert json.load(f)["default_level"] == "peak"
-            # Yet another: made from what it was made as, not from what the last one left.
+            # Another one is kept, and changes no replacement there is.
+            unchanged = lambda: (read(a) == made_as and read(b) == made_as and sorted(os.listdir(project)) == in_project
+                                 and os.listdir(os.path.join(project, wp.MODIFIED_DIR)) == [a_name, b_name])
+            in_project = sorted(os.listdir(project))
             window.set_default_level("average")
-            assert heard(a) == [580] * 30 + [290] * 70 and read(os.path.join(normal_dir, a_name)) == made_as
-            # Changed by something else in the meantime: that is what it is made from now.
-            other = wav([10] * 50)
-            write(a, other)
-            window.set_default_level("peak")
-            assert heard(a) == [400] * 50 and read(os.path.join(normal_dir, a_name)) == other
-            # "Normal DB": as they were made, and nothing is kept any more.
-            window.set_default_level("normal")
-            assert read(a) == other and read(b) == made_as and not os.path.exists(normal_dir)
-            assert len(warned) == 3     # no original is needed to leave a sound as it is
+            with open(os.path.join(root, "ProgramData", "settings.json")) as f:
+                assert json.load(f)["default_level"] == "average"
+            assert unchanged()
+            window.set_default_level("loudest")     # not one of the three
+            assert window.settings["default_level"] == "average"
 
-            # A replacement that has a volume of its own keeps it, whatever the default.
-            window.set_default_level("peak")
-            assert heard(a) == [400] * 50
-            write(a, made_as)
             its_own = {"muffle": 0, "echo": 0, "level": "normal"}
             wp.set_sound_bank_use(project, a_name, [{"path": in_bank, "start": 0, "length": 100, "total": 100}], its_own)
-            assert set(wp.default_level_followers(project)) == {b_name}
-            window.set_default_level("average")
-            assert read(a) == made_as and not os.path.exists(os.path.join(normal_dir, a_name))
-
+            in_project = sorted(os.listdir(project))
             # Where the volume is chosen, a replacement starts with its own and one that
             # never had one with the default.
             starts = []
@@ -1058,7 +1020,7 @@ def test_default_volume_of_replacements():
             assert [choice.itemText(index) for index in range(choice.count())] == ["Normal DB", "Match AVG DB", "Match Peak DB"]
             assert choice.currentData() == "average"
             choice.setCurrentIndex(2)
-            assert window.settings["default_level"] == "peak" and heard(a) == [400] * 30 + [200] * 70
+            assert window.settings["default_level"] == "peak" and unchanged()
             dialog.deleteLater()
             # One that is not one of the three is not taken from the file.
             with open(os.path.join(root, "ProgramData", "settings.json"), "w") as f:
@@ -1095,7 +1057,7 @@ def test_default_volume_of_replacements():
             window._check_hover()
             assert not left.underMouse() and over.underMouse() and window._hover_at is over
         finally:
-            gui.ClipsView.exec, gui.QMessageBox.warning = show_clips, warn
+            gui.ClipsView.exec = show_clips
             window.project_state_timer.stop()
             window.media_player.setSource(gui.QUrl())
             window.close()

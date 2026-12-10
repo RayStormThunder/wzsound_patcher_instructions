@@ -78,7 +78,7 @@ SETTINGS_DEFAULTS = {
         "auto_play_on_click": False,
         "start_on_modified": True,
         "start_expanded": True,
-        # How loud a replacement is made when it does not say itself: one of ``LEVELS``.
+        # How loud a replacement is made to begin with, where that is chosen: one of ``LEVELS``.
         "default_level": rwav_converter.LEVEL_NORMAL,
 }
 
@@ -406,7 +406,7 @@ class SettingsDialog(QDialog):
                 checkbox("Start Expanded", settings["start_expanded"], "settings_start_expanded",
                          lambda on: window._set_setting("start_expanded", on))
 
-                # How loud a replacement is made to begin with, and those that do not say themselves.
+                # How loud a replacement is made to begin with, where that is chosen.
                 level_label = QLabel("Default DB")
                 self.combo_default_level = QComboBox()
                 for level, name, _hover_key in LEVELS:
@@ -3138,47 +3138,11 @@ class WZSPI_MainWindow(QMainWindow):
 
         def set_default_level(self, level):
                 """Keep ``level`` (one of ``rwav_converter.LEVELS``) as how loud a
-                replacement is made when it does not say itself, and make the
-                replacements of the open project that do not say as loud as that."""
-                if level not in rwav_converter.LEVELS or level == self.settings["default_level"]:
-                        return
-                self.settings["default_level"] = level
-                self._save_settings(self.settings)
-                self._apply_default_level()
-
-        def _apply_default_level(self):
-                """Make the replacements of the open project that have no volume of their
-                own as loud as the setting says (see ``wav_project.apply_default_level``)."""
-                if not self.project_name:
-                        return
-                project_dir = self._project_dir()
-                if not wp.default_level_followers(project_dir):
-                        return
-                version, level = self._project_version(), self.settings["default_level"]
-                # The player may have one of them open: it is let go of before they are written.
-                self.media_player.stop()
-                self.media_player.setSource(QUrl())
-                try:
-                        summary, _cancelled = self._run_task(
-                                "Default DB", "Setting the volume of the replacements...",
-                                lambda run: wp.apply_default_level(self.working_directory, version, project_dir, level,
-                                                                   run.update, run.cancel))
-                except Exception as e:
-                        QMessageBox.critical(QApplication.activeModalWidget() or self, "Error",
-                                             f"Could not set the volume of the replacements:\n{e}")
-                        return
-                finally:
-                        self._load_media(autoplay=False)
-                name = next(name for kept, name, _hover_key in LEVELS if kept == level)
-                print(f"{name}: {summary['changed']} of {summary['followers']} replacements without a setting of their own "
-                      f"changed ({summary['own']} have their own)")
-                left = summary["no_original"] + summary["failed"]
-                if left:
-                        names = "\n".join(left[:15]) + (f"\n... and {len(left) - 15} more" if len(left) > 15 else "")
-                        QMessageBox.warning(
-                                QApplication.activeModalWidget() or self, "Default DB",
-                                f"{len(left)} replacement(s) were left as they are, because the original sound "
-                                f"could not be read or the replacement could not be written:\n{names}")
+                replacement is made to begin with, where that is chosen for it.  The
+                replacements there are stay as they are."""
+                if level in rwav_converter.LEVELS and level != self.settings["default_level"]:
+                        self.settings["default_level"] = level
+                        self._save_settings(self.settings)
 
         def _run_hd_reduction(self):
                 """Reduce whatever HD files still need it (WZSound and/or demos).

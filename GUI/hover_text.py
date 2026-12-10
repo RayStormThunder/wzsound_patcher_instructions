@@ -88,12 +88,9 @@ def get_hover_descriptions() -> dict[str, str]:
                         AVG DB or Match Peak DB. Those three are described where you pick them, between the Original
                         Sound and the Replacement Sound. A replacement that you made with a volume option keeps the
                         one it was made with.<br><br>
-                        Changing this also changes the replacements of the open project that never had a volume option
-                        picked for them: the ones made before there were volume options, and the ones that did not
-                        come from the Sound Bank. They are made again right away, as loud as the new option says, each
-                        from the way it was made. Pick Normal DB to get them back exactly as they were made.<br><br>
-                        Replacements that have their own volume option are not changed, and neither are other
-                        projects.
+                        Changing this does not change any replacement you already have. It only decides where the
+                        volume option starts the next time you edit the clips of a sound effect that never had one
+                        picked.
                 </div>
         """,
 
